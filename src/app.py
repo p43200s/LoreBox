@@ -1138,9 +1138,12 @@ class Handler(BaseHTTPRequestHandler):
                     "time": time.strftime("%m-%d %H:%M", time.localtime(p.stat().st_mtime))}
             try:   # 讀檔顯示主角與回合數；壞掉的存檔照樣列出，讀取時才報錯
                 data = json.loads(p.read_text(encoding="utf-8"))
-                last = data["turns"][-1].get("state") or data["initial_state"]
-                item.update(player=last["player"]["name"], turns=len(data["turns"]) - 1,
-                            version=data.get("version"), ending=(last.get("ending") or {}).get("name"))
+                sm = data.get("summary")
+                if not isinstance(sm, dict):   # 第 1 版存檔沒有 summary：從最後的快照取
+                    last = data["turns"][-1].get("state") or data["initial_state"]
+                    sm = {"player": last["player"]["name"], "turns": len(data["turns"]) - 1,
+                          "ending": (last.get("ending") or {}).get("name")}
+                item.update(player=sm["player"], turns=sm["turns"], version=data.get("version"), ending=sm.get("ending"))
             except Exception:
                 item["broken"] = True
             out.append(item)

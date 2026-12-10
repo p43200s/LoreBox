@@ -252,6 +252,7 @@ class GameTests(unittest.TestCase):
         d = _paths.temp_dir(self)
         path = self.game.save(d / f"{SID}__t.json")
         data = json.loads(path.read_text(encoding="utf-8"))
+        saves.unpack(data)   # 直接改檔案內容：先還原成完整快照
         npc = next(iter(self.game.state["npcs"]))
         for st in saves.snapshots(data):   # 模擬世界改過：存檔裡有世界已經沒有的東西
             ghost = {**st["npcs"][npc], "id": "幽靈", "name": "幽靈"}
@@ -319,6 +320,30 @@ class GameTests(unittest.TestCase):
         self.assertEqual(len(g2.turns), 1)
         self.assertEqual(g2.game_id, self.game.game_id)   # 讀檔沿用同一局的識別碼
         self.assertTrue(g2.autosave(auto))
+
+    def test_snapshot_diff(self):
+        """存檔只存快照差異：增、刪、改、型別改變、$ 開頭的鍵都要能還原。"""
+        a = {"x": 1, "d": {"p": 1, "q": [1, 2], "r": {"s": 1}}, "gone": 1, "t": {"k": 1}, "m": {"$player": 1}}
+        b = {"x": 2, "d": {"p": 1, "q": [1, 2, 3], "r": {"s": 2, "u": None}}, "new": {"n": 1}, "t": 5,
+             "m": {"$player": 2}, "z": {}}
+        d = saves.diff(a, b)
+        self.assertEqual(saves.patch(a, d), b)
+        self.assertEqual(a["d"]["r"], {"s": 1})            # 不修改原本的快照
+        self.assertEqual(saves.diff(b, b), {})
+
+    def test_save_is_compact_and_round_trips(self):
+        """多回合存檔再讀檔：每一份快照都和存檔前相同，撤回照常；檔案裡不再每回合存完整狀態。"""
+        for _ in range(4):
+            self.game.play("測試", lambda t: None, forced=self.first_action())
+        d = _paths.temp_dir(self)
+        path = self.game.save(d / f"{SID}__t.json")
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        self.assertTrue(all("state_diff" in t and "state" not in t for t in raw["turns"][1:]))
+        self.assertEqual(raw["summary"]["turns"], 4)
+        g2 = Game.load(path, _paths.DATA, None, config())
+        self.assertEqual([t.get("state") for t in g2.turns], [t.get("state") for t in self.game.turns])
+        g2.undo()
+        self.assertEqual(g2.state, self.game.turns[-2]["state"])
 
     def test_migrate_autosaves(self):
         """舊版每個劇本各一份自動存檔：最新的變成 autosave.json，其餘改名保留，不刪任何進度。"""

@@ -432,7 +432,12 @@ class Game:
     def to_dict(self) -> dict:
         with self._mem_lock:
             summaries = list(self.summaries)
-        return {"version": saves.SAVE_VERSION, "app_version": appinfo.VERSION, "scenario": self.scen.id, "game_id": self.game_id, "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        s = self.state
+        return {"version": saves.SAVE_VERSION, "app_version": appinfo.VERSION, "scenario": self.scen.id,
+                "game_id": self.game_id, "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                # 存檔清單顯示用（不必還原整份狀態）
+                "summary": {"player": s["player"]["name"], "turns": len(self.turns) - 1,
+                            "ending": (s.get("ending") or {}).get("name")},
                 "initial_state": self.initial_state, "turns": self.turns,
                 "summaries": summaries}
 
@@ -447,7 +452,8 @@ class Game:
     def save(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.write_text(json.dumps(saves.pack(self.to_dict()), ensure_ascii=False, separators=(",", ":")),
+                       encoding="utf-8")
         tmp.replace(path)
         return path
 
@@ -455,6 +461,7 @@ class Game:
     def load(cls, path: Path, data_dir: Path, llm: LLMClient | None, cfg: dict) -> "Game":
         data = json.loads(path.read_text(encoding="utf-8"))
         saves.check_version(data)
+        saves.unpack(data)
         scen = load_scenario(data_dir, saves.scenario_id(data))
         upgraded = saves.upgrade(scen, data, path)
         # 世界改過時把每一份快照對齊目前的世界（撤回時也不會讀到不存在的人物或地點）；

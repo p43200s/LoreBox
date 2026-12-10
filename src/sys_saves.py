@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import copy
 import shutil
 from pathlib import Path
 from typing import Callable
@@ -15,11 +16,15 @@ from typing import Callable
 import sys_appinfo as appinfo
 from game_scenario import Scenario
 
-SAVE_VERSION = 1
+SAVE_VERSION = 2
 # 1 V0.4.0 的格式（時間含刻度 time.tick、焦點 focus、模式 mode、已撿走的環境物 taken、上一章傳承 legacy；0.4.0 前的存檔不再支援）
+# 2 V0.6.0：每回合的狀態快照改存「和上一份快照的差異」（turns[i].state_diff，見 pack／unpack），
+#   檔案最上層加 summary（存檔清單用）與 game_id。快照內容不變，所以 1→2 不必轉換快照。
 
-# 版本 N 升到 N+1 的函式；目前沒有
-UPGRADES: dict[int, Callable[[Scenario, dict], None]] = {}
+# 版本 N 升到 N+1 的函式（轉換一份狀態快照）
+UPGRADES: dict[int, Callable[[Scenario, dict], None]] = {
+    1: lambda scen, st: None,
+}
 
 
 AUTOSAVE_NAME = "autosave"   # 自動存檔在存檔清單、讀檔與刪除 API 裡的名稱（玩家不能用這個名稱手動存檔）
@@ -77,6 +82,84 @@ def check_version(data: dict) -> int:
     if v > SAVE_VERSION:
         raise ValueError(f"存檔版本 {v} 比程式支援的 {SAVE_VERSION} 新，請更新 {appinfo.NAME}")
     return v
+
+
+# === 快照差異（存檔瘦身）===
+# 每回合的完整快照大多和上一回合相同（人物、關係表），檔案裡只存差異：
+#   {"鍵": 新值（非物件）, "鍵": {巢狀差異}, "鍵": {"$set": 整個新物件}, "$del": [刪掉的鍵]}
+# 物件裡有 $ 開頭的鍵時不做巢狀差異，整個用 $set 取代（避免和標記混淆）。
+
+def _dollar(d: dict) -> bool:
+    return any(str(k).startswith("$") for k in d)
+
+
+def diff(a: dict, b: dict) -> dict:
+    out = {}
+    for k, v in b.items():
+        if k in a and a[k] == v:
+            continue
+        if isinstance(v, dict) and isinstance(a.get(k), dict) and not _dollar(v) and not _dollar(a[k]):
+            out[k] = diff(a[k], v)
+        elif isinstance(v, dict):
+            out[k] = {"$set": v}
+        else:
+            out[k] = v
+    gone = [k for k in a if k not in b]
+    if gone:
+        out["$del"] = gone
+    return out
+
+
+def patch(base: dict, d: dict) -> dict:
+    """依差異產生新的快照（不修改 base）。"""
+    out = copy.deepcopy(base)
+    _apply(out, d)
+    return out
+
+
+def _apply(base: dict, d: dict) -> None:
+    for k in d.get("$del", []):
+        base.pop(k, None)
+    for k, v in d.items():
+        if k == "$del":
+            continue
+        if isinstance(v, dict) and set(v) == {"$set"}:
+            base[k] = copy.deepcopy(v["$set"])
+        elif isinstance(v, dict):
+            if not isinstance(base.get(k), dict):
+                base[k] = {}
+            _apply(base[k], v)
+        else:
+            base[k] = copy.deepcopy(v)
+
+
+def pack(data: dict) -> dict:
+    """寫檔前：每回合的 state 換成 state_diff（不修改傳入的資料）。"""
+    prev = data["initial_state"]
+    turns = []
+    for t in data["turns"]:
+        if "state" not in t:
+            turns.append(t)
+            continue
+        st = t["state"]
+        row = {k: v for k, v in t.items() if k != "state"}
+        if _dollar(prev) or _dollar(st):
+            row["state"] = st
+        else:
+            row["state_diff"] = diff(prev, st)
+        turns.append(row)
+        prev = st
+    return {**data, "turns": turns}
+
+
+def unpack(data: dict) -> None:
+    """讀檔後：state_diff 還原成完整的 state（就地修改；舊版存檔沒有 state_diff，不做事）。"""
+    prev = data["initial_state"]
+    for t in data["turns"]:
+        if "state_diff" in t:
+            t["state"] = patch(prev, t.pop("state_diff"))
+        if "state" in t:
+            prev = t["state"]
 
 
 def scenario_id(data: dict) -> str:
