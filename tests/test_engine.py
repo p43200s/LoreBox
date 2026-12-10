@@ -185,7 +185,7 @@ class MiniWorldTests(unittest.TestCase):
         g = Game(self.scen, None, config())
         a = app.App.__new__(app.App)   # 畫面資料（view）也要能產生
         a.cfg, a.load_problem, a.clients, a._game, a.debug, a.offline = config(), "", {}, g, False, True
-        a.engine, a._next_cache, a.llm = {"state": "offline", "message": ""}, (None, None), None
+        a.engine, a._next_cache, a.llm, a.frozen = {"state": "offline", "message": ""}, (None, None), None, None
         for i in range(10):
             a.view()
             a.current()
@@ -413,6 +413,23 @@ class GameTests(unittest.TestCase):
         self.assertTrue(a.current()["no_game"])
         with self.assertRaisesRegex(InvalidAction, "沒有可以遊玩的劇本"):
             a.view()
+
+    def test_reads_during_turn_use_snapshot(self):
+        """回合進行中（狀態正在改）：主選單的目前進度、人物卡讀回合開始前的快照。"""
+        import copy
+        import app
+        a = app.App.__new__(app.App)
+        a.cfg, a.load_problem, a.clients, a._game, a.debug, a.offline = config(), "", {}, self.game, False, True
+        a.engine, a._next_cache, a.llm, a.frozen = {"state": "offline", "message": ""}, (None, None), None, None
+        a.view()
+        a.frozen = {"game": self.game, "state": copy.deepcopy(self.game.state), "turns": len(self.game.turns)}
+        pid = self.game.state["player"]["id"]
+        self.game.state["player"]["name"] = "改到一半"
+        self.game.turns.append({"turn": 99})
+        self.assertNotEqual(a.current()["player"], "改到一半")
+        self.assertEqual(a.current()["turns"], 0)
+        self.assertNotEqual(a.card_view(pid, a.frozen["state"])["name"], "改到一半")
+        self.assertIsNotNone(a.last_view)
 
     def test_migrate_autosaves(self):
         """舊版每個劇本各一份自動存檔：最新的變成 autosave.json，其餘改名保留，不刪任何進度。"""

@@ -63,6 +63,7 @@ SRC = Path(__file__).resolve().parent
 sys.path.insert(0, str(SRC))
 
 import argparse  # noqa: E402
+import copy  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
@@ -257,6 +258,10 @@ class App:
         self.engine = {"state": "offline" if offline else "loading", "message": "離線模式（點人名、地點、物品選擇行動）" if offline else "準備載入模型…"}
         self.debug = False   # 除錯資訊（只限這次執行，不寫入設定檔）
         self.load_problem = ""   # 啟動時自動存檔讀不進來的原因（主選單提示；原檔已改名保留）
+        # 回合進行中（佔著 lock）時，讀取畫面不必等回合結束：frozen 是回合開始前的狀態快照，
+        # last_view 是上一次產生的畫面資料
+        self.frozen: dict | None = None
+        self.last_view: dict | None = None
         self._game: Game | None = self._initial_game()
         # 開著的視窗：client id → {"page", "beat", "bye"}；全部關閉時伺服器才結束（同時開兩個視窗也算得出來）
         self.clients: dict[str, dict] = {}
@@ -650,6 +655,11 @@ class App:
         return out
 
     def view(self) -> dict:
+        """畫面資料（同時記成 last_view，回合進行中的讀取請求回傳它）。"""
+        self.last_view = self._view()
+        return self.last_view
+
+    def _view(self) -> dict:
         g, s, scen = self.game, self.game.state, self.game.scen
         present = present_npcs(s)
         pid, party = s["player"]["id"], s.get("party", [])
@@ -736,9 +746,10 @@ class App:
             self._next_cache = (key, next_chapters(g.scen, g.state["player"]["id"]))
         return self._next_cache[1]
 
-    def card_view(self, cid: str) -> dict:
-        """人物檢視：描述（全部欄位，標出不送給說書人的）、數值（主角另有背包）、與主角之間的雙向關係。不含位置。"""
-        g, s, scen = self.game, self.game.state, self.game.scen
+    def card_view(self, cid: str, state: dict | None = None) -> dict:
+        """人物檢視：描述（全部欄位，標出不送給說書人的）、數值（主角另有背包）、與主角之間的雙向關係。不含位置。
+        state：用這份狀態（回合進行中用回合開始前的快照）；沒給時用目前的遊戲狀態。"""
+        s, scen = state or self.game.state, self.game.scen
         if cid not in scen.characters:
             raise InvalidAction(f"沒有「{cid}」這個人物")
         c = card(scen, s, cid)
@@ -819,9 +830,10 @@ class App:
         if not self._game:
             return {"scenario": "", "scenario_id": "", "player": "", "time": "", "turns": 0, "ending": None,
                     "no_game": True, "load_problem": self.load_problem, "pages": sorted(set(self.alive_pages().values()))}
-        g, s = self.game, self.game.state
+        g, fz = self.game, self.frozen   # 回合進行中讀快照，不會讀到改到一半的狀態
+        s, turns = (fz["state"], fz["turns"]) if fz and fz["game"] is g else (g.state, len(g.turns))
         return {"scenario": g.scen.name, "scenario_id": g.scen.id, "player": s["player"]["name"],
-                "time": time_text(g.scen, s), "turns": len(g.turns) - 1,
+                "time": time_text(g.scen, s), "turns": turns - 1,
                 "ending": (s.get("ending") or {}).get("name"),
                 "load_problem": self.load_problem,
                 "pages": sorted(set(self.alive_pages().values()))}
@@ -906,8 +918,14 @@ class Handler(BaseHTTPRequestHandler):
         app = self.app
         try:
             if path == "/api/state":
-                with app.lock:
+                if not app.lock.acquire(blocking=False):
+                    if app.frozen and app.last_view:   # 回合進行中：回傳回合開始前的畫面，不等生成結束
+                        return self.send_json({**app.last_view, "busy": True})
+                    app.lock.acquire()
+                try:
                     return self.send_json(app.view())
+                finally:
+                    app.lock.release()
             if path == "/api/saves":
                 return self.send_json(self.list_saves())
             if path == "/api/scenarios":
@@ -917,8 +935,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/debug/prompt":
                 return self.send_json(app.game.last_messages)
             if path == "/api/card":
+                cid = self.query().get("id", "")
+                fz = app.frozen
+                if fz and fz["game"] is app._game:   # 回合進行中：用回合開始前的快照
+                    return self.send_json(app.card_view(cid, fz["state"]))
                 with app.lock:
-                    return self.send_json(app.card_view(self.query().get("id", "")))
+                    return self.send_json(app.card_view(cid))
             if path == "/api/config":
                 return self.send_json(app.config_view())
             if path.startswith("/api/workshop/"):
@@ -1220,6 +1242,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.error("正在處理上一個操作，請稍候", 409)
         try:
             g = app.game
+            app.view()   # 先記下回合開始前的畫面（回合進行中別的請求用）
+            app.frozen = {"game": g, "state": copy.deepcopy(g.state), "turns": len(g.turns)}
             stop = app.stop_event = threading.Event()
             send = self.start_stream()
             on_token = lambda t: send({"type": "token", "text": t})  # noqa: E731
@@ -1238,6 +1262,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise InvalidAction("請輸入行動")
                     rec = g.play(text, on_token, forced=forced, stop=stop, defer_memory=True,
                                  before_narrate=lambda r: send({"type": "verdict", "turn": turn_view(r)}))
+                # 回合已經定案：之後產生建議、整理記憶、存檔時，別的讀取請求拿回合結束後的畫面
+                app.view()
+                app.frozen = {"game": g, "state": copy.deepcopy(g.state), "turns": len(g.turns)}
                 send({"type": "done", "turn": turn_view(rec)})
                 if not reroll and app.settings_view()["suggestions"] == "auto" and app.llm and not stop.is_set():
                     send({"type": "suggesting"})
@@ -1254,6 +1281,7 @@ class Handler(BaseHTTPRequestHandler):
             send({"type": "state", "view": app.view()})
         finally:
             app.stop_event = None
+            app.frozen = None
             app.lock.release()
 
 

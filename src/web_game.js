@@ -633,6 +633,7 @@ function setBusy(b, msg = "") {
 // === 操作 ===
 
 async function refresh(full = true) {
+  if (busy) return;   // 這個視窗正在串流：畫面由串流更新，不重畫（伺服器此時回傳的是回合開始前的畫面）
   view = await api("/api/state");
   buildNames();
   if (full) renderStory();
