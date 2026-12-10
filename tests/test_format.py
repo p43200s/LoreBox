@@ -91,8 +91,9 @@ class ValidationRobustnessTest(unittest.TestCase):
             ensure_ascii=False), encoding="utf-8")
         scen = load_scenario(self.data, SID)
         self.assertTrue(any("孤島" in w and "走不到" in w for w in scenario_warnings(scen)))
+        edit(self.data, "scn_屠龍遠征.json", lambda m: {**m, "cast": [c for c in m["cast"] if c != "艾德蒙"]})
         ch2 = load_scenario(self.data, f"{W}.屠龍遠征")
-        self.assertTrue(any("集結啟程" in w for w in scenario_warnings(ch2)))
+        self.assertTrue(any("集結啟程" in w and "艾德蒙" in w for w in scenario_warnings(ch2)))
 
 
 class NarrationSettingsTest(unittest.TestCase):

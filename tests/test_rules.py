@@ -553,6 +553,23 @@ class SampleWorldTests(unittest.TestCase):
         self.ch1 = load_scenario(_paths.DATA, SID)
         self.ch2 = load_scenario(_paths.DATA, _paths.SID2)
 
+    def test_chapter_boundaries(self):
+        """第一章：森林可以去（精靈遺跡），但不能直接走向灰燼荒原與龍巢；生命歸零是失敗結局。
+        第二章：第一章可能同行的艾德蒙、瑟琳娜也出場（同行時會跟來）。"""
+        from game_geo import open_exits
+        from game_rules import _check_endings
+        from game_scenario import scenario_warnings
+        st = new_state(self.ch1)
+        st["location"] = "迷霧森林"
+        exits = open_exits(self.ch1, st, build_ctx(self.ch1, st))
+        self.assertIn("精靈遺跡", exits)
+        self.assertNotIn("灰燼荒原", exits)
+        st["player"]["status"]["生命"] = 0
+        self.assertEqual(_check_endings(self.ch1, st, rng())["name"], "壯志未酬")
+        self.assertIn("艾德蒙", self.ch2.characters)
+        self.assertIn("瑟琳娜", self.ch2.characters)
+        self.assertEqual(scenario_warnings(self.ch1) + scenario_warnings(self.ch2), [])
+
     # --- WeatherTests ---
     def test_weather(self):
         st = new_state(self.ch1, rng=rng())

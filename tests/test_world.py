@@ -120,9 +120,10 @@ def world_problems() -> list[str]:
         need(lambda: s2.meta["continues"] == ["集結啟程"] and s2.meta["inherit"].get("party") is True
              and s2.meta["start"]["location"] == "山腳營地" and s2.meta["start"]["party"] == ["莉莉絲", "希爾薇"],
              "第二章接續集結啟程、繼承同行者、從山腳營地開始、預設同行莉莉絲與希爾薇", "test_rules SampleWorldTests")
-        need(lambda: [e["name"] for e in s.meta["endings"]] == ["同伴齊聚", "結伴上路", "孤身上路"]
+        need(lambda: [e["name"] for e in s.meta["endings"]] == ["壯志未酬", "同伴齊聚", "結伴上路", "孤身上路"]
              and s.action("出發遠征")["where"] == ["北門哨站"],
-             "第一章結局是同伴齊聚、結伴上路、孤身上路，在北門哨站「出發遠征」", "test_rules SampleWorldTests")
+             "第一章結局是壯志未酬（生命歸零）、同伴齊聚、結伴上路、孤身上路，在北門哨站「出發遠征」",
+             "test_rules SampleWorldTests")
     # 陣營
     need(lambda: list(s.factions) == ["王國", "精靈", "矮人", "龍"], "陣營依序是王國、精靈、矮人、龍", "test_format、test_rules")
     need(lambda: [st["player"]["factions"], *(st["npcs"][c]["factions"] for c in ("莉莉絲", "巴林", "伊格尼斯"))]

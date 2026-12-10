@@ -31,6 +31,12 @@
     ],
     "endings": [
         {
+            "name": "壯志未酬",
+            "kind": "bad",
+            "when": "player.status.生命 <= 0",
+            "text": "還沒來得及踏出橡木鎮的北門，{player.name}便倒下了。鎮民把這位勇者葬在神殿後的小丘上，北方的濃煙依舊遮蔽著半邊天空，酒館牆上的巨龍懸賞令，仍在等待下一個挺身而出的人。"
+        },
+        {
             "name": "同伴齊聚",
             "kind": "good",
             "when": "flags.已啟程 and len(party) >= 2",
