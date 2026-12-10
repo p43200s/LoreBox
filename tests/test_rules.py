@@ -383,6 +383,22 @@ class GameFlowTests(unittest.TestCase):
         self.assertTrue((game.legacy_dir / rec["legacy"]).is_file())
 
 
+class ChronicleTests(unittest.TestCase):
+    """分級變化：都告訴說書人；狀態預設不寫進大事記（免得戰鬥時洗版），其他預設要寫；欄位的 chronicle 可以改。"""
+
+    def test_tier_changes(self):
+        from game_rules import _tier_facts
+        scen = load_scenario(_paths.DATA, SID)
+        hp = {"owner": "status", "stat": "生命", "before": 90, "after": 50, "who": "亞瑟", "label": "生命"}
+        trust = {"owner": "relation", "stat": "信任", "before": 0, "after": 30, "who": "莉莉絲", "whom": "亞瑟",
+                 "label": "信任"}
+        got = _tier_facts(scen, [hp, trust])
+        self.assertEqual([keep for _, keep in got], [False, True])
+        self.assertIn("重傷", got[0][0])
+        scen.status_defs["生命"]["chronicle"] = True
+        self.assertTrue(_tier_facts(scen, [hp])[0][1])
+
+
 class PartyTests(unittest.TestCase):
     """同行：邀請（世界加了信任門檻、敵對陣營不行）、跟著主角移動、不照行程、分道揚鑣後留在原地。"""
 

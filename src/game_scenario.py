@@ -91,7 +91,8 @@ KEYWORD_KEYS = ("id", "name", "type", "keys", "exclude", "scan", "when", "always
 ENDING_KEYS = ("id", "name", "kind", "for", "when", "text")
 MODE_KEYS = ("id", "name", "exit", "exit_when", "time", "ticks")
 MODE_EXIT_KEYS = ("name", "cost", "effects", "fact")
-STAT_KEYS = ("id", "name", "type", "min", "max", "init", "hidden", "tiers", "grow", "options", "on_min", "on_max")
+STAT_KEYS = ("id", "name", "type", "min", "max", "init", "hidden", "tiers", "grow", "options", "on_min", "on_max",
+             "chronicle")
 TAG_OPTION_KEYS = ("name", "check", "disables", "time", "lasts", "per_slot", "on_expire")
 LASTS_KEYS = ("time", "ticks")             # 標籤選項的持續時間，寫法同行動的耗時
 WEATHER_EFFECT_KEYS = ("set", "until")     # 天氣覆寫效果
@@ -913,6 +914,8 @@ def _check_sheet(scen: Scenario, e: list[str]) -> None:
         for sid, sd in scen.sheet[g].items():
             where = f"world.json sheet.{g}「{sd['name']}」"
             check_keys(sd, STAT_KEYS, where, e)
+            if "chronicle" in sd and not isinstance(sd["chronicle"], bool):
+                e.append(f"{where}：chronicle（分級變化要不要寫進大事記）必須是 true 或 false")
             if g == "status" and is_tag(sd):
                 opts = sd.get("options")
                 if not (isinstance(opts, list) and opts and all(isinstance(o, dict) and o.get("name") for o in opts)):

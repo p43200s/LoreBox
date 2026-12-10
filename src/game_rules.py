@@ -473,25 +473,27 @@ def _merge_deltas(deltas: list[dict]) -> list[dict]:
     return [d for d in merged.values() if d["before"] != d["after"]]
 
 
-def _tier_facts(scen: Scenario, deltas: list[dict]) -> list[str]:
-    """數值跨越文字分級時產生事實（例如好感由「友善」轉為「傾心」、琵琶晉升為「小成」），讓說書人有感地描寫變化。"""
-    facts = []
+def _tier_facts(scen: Scenario, deltas: list[dict]) -> list[tuple[str, bool]]:
+    """數值跨越文字分級時產生事實（例如好感由「友善」轉為「傾心」、琵琶晉升為「小成」），讓說書人有感地描寫變化。
+    回傳 [(事實, 要不要寫進大事記)]：陣營、關係標籤、關係值、技能、能力值預設寫進大事記；
+    狀態（生命、傷勢這類一場戰鬥就跳好幾次的）預設不寫，免得大事記被洗版。欄位寫了 chronicle 時照它的。"""
+    out: list[tuple[str, bool]] = []
     for d in deltas:
         if d["owner"] == "factions":
             for f in d["after"]:
                 if f not in d["before"]:
-                    facts.append(f"{d['who']}加入了「{relations.faction_names(scen, [f])}」")
+                    out.append((f"{d['who']}加入了「{relations.faction_names(scen, [f])}」", True))
             for f in d["before"]:
                 if f not in d["after"]:
-                    facts.append(f"{d['who']}退出了「{relations.faction_names(scen, [f])}」")
+                    out.append((f"{d['who']}退出了「{relations.faction_names(scen, [f])}」", True))
             continue
         if d["owner"] == "tags":
             for t in d["after"]:
                 if t not in d["before"]:
-                    facts.append(f"{d['who']}與{d['whom']}之間，從此多了一層「{t}」的關係")
+                    out.append((f"{d['who']}與{d['whom']}之間，從此多了一層「{t}」的關係", True))
             for t in d["before"]:
                 if t not in d["after"]:
-                    facts.append(f"{d['who']}與{d['whom']}之間，不再是「{t}」的關係")
+                    out.append((f"{d['who']}與{d['whom']}之間，不再是「{t}」的關係", True))
             continue
         if d["owner"] not in ("attrs", "skills", "status", "relation") or isinstance(d["after"], bool):
             continue
@@ -499,14 +501,15 @@ def _tier_facts(scen: Scenario, deltas: list[dict]) -> list[str]:
         after_t = scen.tier_label(d["owner"], d["stat"], d["after"])
         if not (before_t and after_t and before_t != after_t):
             continue
+        keep = (scen.stat_def(d["owner"], d["stat"]) or {}).get("chronicle", d["owner"] != "status")
         if d["owner"] == "skills" and d["after"] > d["before"]:
-            facts.append(f"{d['who']}的{d['label']}晉升為「{after_t}」")
+            out.append((f"{d['who']}的{d['label']}晉升為「{after_t}」", keep))
         elif d["owner"] == "status" and is_tag(scen.status_defs.get(d["stat"])):
-            facts.append(f"{d['who']}的{d['label']}變為「{after_t}」")
+            out.append((f"{d['who']}的{d['label']}變為「{after_t}」", keep))
         else:
             rel = f"對{d['whom']}的" if d.get("whom") else ""
-            facts.append(f"{d['who']}{rel}{d['label']}由「{before_t}」轉為「{after_t}」")
-    return facts
+            out.append((f"{d['who']}{rel}{d['label']}由「{before_t}」轉為「{after_t}」", keep))
+    return out
 
 
 # === 狀態計時 ===
@@ -1085,9 +1088,10 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
             facts.append(f"進入「{mode_after}」" + (f"，對手：{who}" if who else ""))
 
     merged = _merge_deltas(deltas)
-    for text in _tier_facts(scen, merged):
+    for text, keep in _tier_facts(scen, merged):
         facts.append(text)
-        chronicle(scen, state, text)
+        if keep:
+            chronicle(scen, state, text)
     facts += items.change_facts(scen, state, merged)
     revealed, revealed_names = [], []
     for entry in memory.reveal_secrets(scen, state, player_input):

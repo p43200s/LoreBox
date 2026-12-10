@@ -540,6 +540,7 @@ const Editors = (() => {
       { key: "max", label: "最大", type: "int", width: "70px", init: 100 },
       { key: "init", label: "預設", type: "int", width: "70px", init: 0 },
       { key: "hidden", label: "隱藏", type: "bool", width: "44px", title: "不在畫面上顯示" },
+      { key: "chronicle", label: "大事記", type: "bool", default: true, width: "50px", title: "分級變化寫進大事記（說書人長期記得）" },
       { key: "tiers", label: "分級 [[門檻, 名稱], …]", type: "json" },
     ],
   });
@@ -559,6 +560,7 @@ const Editors = (() => {
       { key: "max", label: "最大", type: "value", width: "64px", init: 100, title: "可以寫運算式，self 代表人物本身" },
       { key: "init", label: "預設", type: "value", width: "64px", init: 0, title: "標籤型狀態寫選項名稱" },
       { key: "hidden", label: "隱藏", type: "bool", width: "40px", title: "不在畫面上顯示" },
+      { key: "chronicle", label: "大事記", type: "bool", width: "50px", title: "分級變化寫進大事記（預設不寫：狀態變化太頻繁）" },
       { key: "tiers", label: "分級", type: "json", title: "[[門檻, 名稱], …]" },
       { key: "options", label: "選項（標籤型，JSON）", type: "json" },
       { key: "on_min", label: "觸及下限", type: "json", title: "效果 JSON，例如 {\"self.status.傷勢\": \"瀕死\"}" },
