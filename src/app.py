@@ -16,7 +16,8 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
                      target 是對象 ref：self、here、npc:<id>、absent:<id>、item:<id>、object:<id>、exit:<id>、skill:<id>
   POST /api/reroll                    NDJSON 串流
   POST /api/stop | /api/undo | /api/suggest | /api/settings | /api/save | /api/load
-  POST /api/new      {scenario, protagonist, legacy}   legacy：data/legacy 裡的傳承包檔名（劇本有 continues 時可選）
+  POST /api/new      {scenario, protagonist, player_name, legacy}   player_name：這一局主角的名字（留空＝人物卡的名字）；
+                     legacy：data/legacy 裡的傳承包檔名（劇本有 continues 時可選）
   POST /api/settings {debug}                       除錯資訊（只限這次執行）；遊戲設定一律走 /api/config
   GET  /api/card?id=<人物>            人物檢視：描述、數值、雙向關係（不含位置）
   POST /api/card     {id, brief, desc, stats}   修改人物：brief／desc 文字（撤回不還原）、stats {效果路徑: 新值}（隨撤回還原）
@@ -147,6 +148,11 @@ def scenario_catalog() -> list[dict]:
             item["error"] = str(e)
         out.append(item)
     return out
+
+
+def clean_name(raw) -> str:
+    """玩家輸入的主角名字：去掉頭尾空白與換行，最多 20 字。"""
+    return " ".join(str(raw or "").split())[:20]
 
 
 def load_error_text(e: Exception) -> str:
@@ -1163,7 +1169,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.error("找不到這份傳承")
                 legacy = game_export.read_legacy(lp)
             app.game = Game(load_scenario(DATA, sid), app.llm, app.cfg, protagonist=body.get("protagonist") or "",
-                            legacy=legacy)
+                            player_name=clean_name(body.get("player_name")), legacy=legacy)
             app.load_problem = ""
             return self.send_json(app.view())
         return self.error("not found", 404)

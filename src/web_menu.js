@@ -129,6 +129,7 @@ async function startNew() {
   $("#btn-new").disabled = true;
   try {
     await api("/api/new", { scenario: $("#new-scenario").value, protagonist: $("#new-protagonist").value,
+      player_name: $("#new-player-name").value.trim(),
       legacy: $("#new-legacy-row").hidden ? "" : $("#new-legacy").value });
     LB.show("game", { reload: true });
   } catch (e) {

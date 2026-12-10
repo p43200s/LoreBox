@@ -397,6 +397,7 @@ def main() -> int:
     ap.add_argument("--new", action="store_true", help="忽略自動存檔，開新局")
     ap.add_argument("--scenario", help="劇本 id（世界ID.劇本ID）")
     ap.add_argument("--as", dest="protagonist", default="", help="開新局時的主角人物 id")
+    ap.add_argument("--name", default="", help="開新局時主角的名字（留空＝人物卡的名字）")
     ap.add_argument("--legacy", action="store_true", help="開新局時帶入上一章最新的傳承（劇本有寫 continues 時）")
     ap.add_argument("--config", type=Path, help="改用其他設定檔（測試用）")
     args = ap.parse_args()
@@ -459,7 +460,7 @@ def main() -> int:
             legacy = game_export.read_legacy(found[0]["path"])
             print(f"帶入傳承：{found[0]['scenario_name']}・{found[0]['ending']}（{found[0]['time']}）")
         try:
-            game = Game(scen, llm, cfg, protagonist=args.protagonist, legacy=legacy)
+            game = Game(scen, llm, cfg, protagonist=args.protagonist, player_name=args.name.strip()[:20], legacy=legacy)
         except ValueError as e:
             print(e, "可選主角：", ", ".join(p["id"] for p in scen.playable))
             return 1

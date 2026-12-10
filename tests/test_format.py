@@ -110,6 +110,14 @@ class NarrationSettingsTest(unittest.TestCase):
         res = {"builtin": "other", "facts": []}
         return build_narrator_system(scen, st, False), build_turn_message(scen, st, "x", res)
 
+    def test_renamed_protagonist(self):
+        from game_prompts import build_narrator_system
+        from game_state import new_state
+        scen = load_scenario(self.data, SID)
+        system = build_narrator_system(scen, new_state(scen, "小明", "亞瑟"), False)
+        self.assertIn("主角改名為「小明」", system)
+        self.assertNotIn("主角改名", build_narrator_system(scen, new_state(scen, "", "亞瑟"), False))
+
     def test_defaults(self):
         system, turn = self.prompts()
         self.assertIn("以第三人稱敘事", system)

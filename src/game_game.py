@@ -27,14 +27,11 @@ from game_state import build_ctx, new_state, time_text, update_ages
 
 class Game:
     def __init__(self, scen: Scenario, llm: LLMClient | None, cfg: dict, state: dict | None = None,
-                 protagonist: str = "", player_name: str | None = None, legacy: dict | None = None):
+                 protagonist: str = "", player_name: str = "", legacy: dict | None = None):
         """legacy：上一章的傳承包（game_export.read_legacy），開新局時依劇本的 inherit 帶入。"""
         self.scen = scen
         self.llm = llm
         self.cfg = cfg
-        gcfg = cfg.get("game", {})
-        if player_name is None:
-            player_name = gcfg.get("player_name", "")
         self.initial_state = state or new_state(scen, player_name, protagonist, legacy)
         self.legacy_dir: Path = appinfo.LEGACY   # 結局時傳承包寫到這裡（測試可改）
         self.state = copy.deepcopy(self.initial_state)

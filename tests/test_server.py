@@ -97,6 +97,13 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(self.api("/api/save", {"name": "同名", "overwrite": True})["ok"])
         self.api("/api/delete_save", {"scenario": _paths.SID, "name": "同名"})
 
+    def test_a1_new_game_player_name(self):
+        """開新局時輸入主角名字：只套用在這一局的主角；說書人知道原名指的就是主角。"""
+        st = self.api("/api/new", {"scenario": _paths.SID, "protagonist": "亞瑟", "player_name": "  小明\n"})
+        self.assertEqual(st["player"]["name"], "小明")
+        st = self.api("/api/new", {"scenario": _paths.SID, "protagonist": "亞瑟"})
+        self.assertEqual(st["player"]["name"], "亞瑟")
+
     def test_a_state_and_offline_turn(self):
         st = self.api("/api/state")
         self.assertTrue(st["actions"])

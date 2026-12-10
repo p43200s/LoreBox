@@ -268,6 +268,9 @@ def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool =
     m = scen.meta
     pname = state["player"]["name"]
     pcard = card(scen, state, state["player"]["id"])
+    orig = scen.characters[state["player"]["id"]].get("name", "")
+    renamed = (f"\n  （這一局主角改名為「{pname}」：其他人物資料、開場白與設定裡提到的「{orig}」就是主角，"
+               f"敘事一律稱「{pname}」）" if orig and orig != pname else "")
     main = _main_npcs(scen, state)
     if layer:
         chars = [brief_text(scen, card(scen, state, cid), state["npcs"][cid].get("age")) for cid in main]
@@ -297,7 +300,7 @@ def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool =
 {m['world']}
 
 {prev}【主角】
-{card_text(scen, pcard, pname, state["player"].get("age"))}
+{card_text(scen, pcard, pname, state["player"].get("age"))}{renamed}
 
 【登場人物】
 {chr(10).join(chars)}
