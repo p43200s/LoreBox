@@ -1040,8 +1040,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error("存檔名稱無效")
             if saves.is_autosave_name(name):
                 return self.error(f"「{name}」是自動存檔專用的名稱，請換一個")
+            dest = SAVES / f"{g.scen.id}__{name}.json"
+            if dest.exists() and not body.get("overwrite"):   # 畫面確認後帶 overwrite 再送一次
+                return self.send_json({"error": f"已經有名為「{name}」的存檔", "exists": True, "name": name}, 409)
             g.wait_memory()
-            g.save(SAVES / f"{g.scen.id}__{name}.json")
+            g.save(dest)
             return self.send_json({"ok": True, "name": name})
         if path == "/api/load":
             p = self.save_path(body)

@@ -1224,12 +1224,19 @@ function bind() {
   $("#btn-settings").onclick = () => Settings.open("game");
   LB.on("config", () => { onConfig().catch(() => {}); });
   $("#btn-save").onclick = async () => {
+    const name = $("#save-name").value.trim();
     try {
-      const r = await api("/api/save", { name: $("#save-name").value.trim() });
+      let r;
+      try {
+        r = await api("/api/save", { name });
+      } catch (e) {
+        if (e.status !== 409 || !confirm(`已經有名為「${e.data.name}」的存檔，要覆蓋嗎？`)) throw e;
+        r = await api("/api/save", { name, overwrite: true });
+      }
       $("#save-name").value = "";
       $("#status-msg").textContent = `已存檔：${r.name}`;
       loadSaveList();
-    } catch (e) { alert(e.message); }
+    } catch (e) { if (e.status !== 409) alert(e.message); }
   };
   $("#btn-menu").onclick = () => LB.show("menu");   // 進度每回合都已自動存檔
   for (const b of root.querySelectorAll("#dlg-saves .tabs button")) b.onclick = () => saveTab(b.dataset.tab);

@@ -14,7 +14,7 @@ const LB = (() => {
     };
     const r = await fetch(path, opt);
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { status: r.status, data });
     return data;
   }
 

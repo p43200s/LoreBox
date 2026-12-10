@@ -90,6 +90,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.api("/api/current")["scenario_id"], before["scenario_id"])
         with self.assertRaises(ApiError):
             self.api("/api/save", {"name": "AutoSave"})
+        self.api("/api/save", {"name": "同名"})                      # 同名存檔：要明確要求覆蓋
+        with self.assertRaises(ApiError) as cm:
+            self.api("/api/save", {"name": "同名"})
+        self.assertEqual(cm.exception.status, 409)
+        self.assertTrue(self.api("/api/save", {"name": "同名", "overwrite": True})["ok"])
+        self.api("/api/delete_save", {"scenario": _paths.SID, "name": "同名"})
 
     def test_a_state_and_offline_turn(self):
         st = self.api("/api/state")

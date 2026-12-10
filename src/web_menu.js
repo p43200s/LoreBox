@@ -115,7 +115,17 @@ async function exportLegacy() {
   }
 }
 
+// 有進度時先確認：自動存檔只有一份，新局（或讀進來的存檔）玩了一回合就會取代它
+function confirmReplace(what) {
+  if (!current || current.turns <= 0 || current.ending) return true;
+  return confirm(`${what}？
+
+目前「${current.scenario}・${current.player}」的進度在自動存檔裡；`
+    + "之後再玩一回合，自動存檔就會換成新的這一局。想保留目前的進度，請先在遊戲中另存一份。");
+}
+
 async function startNew() {
+  if (!confirmReplace("開始新局")) return;
   $("#btn-new").disabled = true;
   try {
     await api("/api/new", { scenario: $("#new-scenario").value, protagonist: $("#new-protagonist").value,
@@ -147,6 +157,7 @@ async function fillSaves() {
     info.append(el("div", "small", `${detail}　${s.time}`));
     const load = el("button", "primary", "讀取");
     load.onclick = async () => {
+      if (s.name !== "autosave" && !confirmReplace(`讀取「${title}」`)) return;
       try {
         await api("/api/load", { scenario: s.scenario, name: s.name });
         LB.show("game", { reload: true });
