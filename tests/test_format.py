@@ -95,6 +95,47 @@ class ValidationRobustnessTest(unittest.TestCase):
         self.assertTrue(any("集結啟程" in w for w in scenario_warnings(ch2)))
 
 
+class NarrationSettingsTest(unittest.TestCase):
+    """說書設定：預設和原本一樣；世界可以改人稱、字數、追加規則、不在場的說法；劇本蓋過世界。"""
+
+    def setUp(self):
+        self.data = _paths.copy_data(self)
+
+    def prompts(self):
+        from game_prompts import build_narrator_system, build_turn_message
+        from game_state import new_state
+        scen = load_scenario(self.data, SID)
+        st = new_state(scen)
+        st["npcs"]["巴林"]["location"] = "away"   # 不在任何地點的人物
+        res = {"builtin": "other", "facts": []}
+        return build_narrator_system(scen, st, False), build_turn_message(scen, st, "x", res)
+
+    def test_defaults(self):
+        system, turn = self.prompts()
+        self.assertIn("以第三人稱敘事", system)
+        self.assertIn("150～350 字", system)
+        self.assertNotIn("10. ", system)
+        self.assertIn("巴林（不在附近）", turn)
+
+    def test_world_and_scenario_override(self):
+        edit(self.data, "world.json", lambda w: {**w, "narrator_person": "second", "narrator_rules": ["人物說話帶古風"],
+                                                 "narrate_length": {"min": 80}, "away_text": "不在城裡"})
+        edit(self.data, SCN, lambda m: {**m, "narrate_length": {"max": 200}})
+        system, turn = self.prompts()
+        self.assertIn("用「你」稱呼主角", system)
+        self.assertIn("80～200 字", system)
+        self.assertIn("10. 人物說話帶古風", system)
+        self.assertIn("不在城裡", turn)
+
+    def test_invalid(self):
+        edit(self.data, "world.json", lambda w: {**w, "narrator_person": "first", "narrator_rules": "x",
+                                                 "narrate_length": {"min": 500, "max": 100}, "away_text": ""})
+        with self.assertRaises(ValueError) as cm:
+            load_scenario(self.data, SID)
+        for key in ("narrator_person", "narrator_rules", "narrate_length", "away_text"):
+            self.assertIn(key, str(cm.exception))
+
+
 class IdTest(unittest.TestCase):
     def test_make_id(self):
         self.assertEqual(make_id("瑪麗・安"), "瑪麗安")

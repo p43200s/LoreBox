@@ -29,7 +29,7 @@ from game_prompts import OUTCOME_TEXT  # noqa: E402
 from game_rules import (InvalidAction, RuleError, actions_now, available_actions, dice_rules,  # noqa: E402
                         mode_name, success_chance, target_options, visible)
 from game_rules import target_name as rules_target_name  # noqa: E402
-from game_scenario import list_scenarios, load_scenario  # noqa: E402
+from game_scenario import list_scenarios, load_scenario, narration_settings  # noqa: E402
 from game_state import present_npcs, time_text  # noqa: E402
 from eng_llm import LLMClient, LLMError  # noqa: E402
 from eng_server import LlamaServer, ServerError  # noqa: E402
@@ -86,7 +86,7 @@ class CLI:
                 v = relations.to_player(g.scen, s, cid)[k]
                 tier = g.scen.tier_label("relation", k, v)
                 parts.append(f"{sd['name']} {v}" + (f"（{tier}）" if tier else ""))
-            loc = g.scen.locations.get(npc["location"], {}).get("name", "不在鎮上")
+            loc = g.scen.locations.get(npc["location"], {}).get("name") or narration_settings(g.scen)["away_text"]
             self.out(f"  {npc['name']} @ {loc}：" + "  ".join(parts))
         cat = items.catalog(g.scen)
         held = [cat[i]["name"] + (f"×{n}" if n > 1 else "") for i, n in s.get("inv", {}).items() if i in cat]

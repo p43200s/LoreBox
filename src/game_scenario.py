@@ -61,12 +61,17 @@ GROW_FACTOR = {None: 1, "crit": 2, "success": 1, "failure": 1, "fumble": 0}
 
 # === 各種格式可用的欄位（不認得的欄位一律報錯，避免拼錯或用到舊格式卻沒發現） ===
 
+# 說書的設定：world.json 與劇本都可以寫，劇本寫了就蓋過世界的（見 narration_settings）
+NARRATION_KEYS = ("narrator_person", "narrate_length", "narrator_rules", "away_text")
+NARRATION_DEFAULTS = {"narrator_person": "third", "narrate_length": {"min": 150, "max": 350},
+                      "narrator_rules": [], "away_text": "不在附近"}
 WORLD_KEYS = ("name", "description", "world", "narrator_style", "calendar", "dice", "default_action_time",
-              "default_action_ticks", "sheet", "fields", "modes", "factions")
+              "default_action_ticks", "sheet", "fields", "modes", "factions", *NARRATION_KEYS)
 CALENDAR_KEYS = ("time_slots", "day_start", "ticks", "tick_unit", "time_mult", "era", "days_per_year", "months",
                  "seasons", "weather", "format")
 SCENARIO_KEYS = ("name", "description", "opening", "cast", "playable", "start", "endings", "dice",
-                 "narrator_style", "default_action_time", "default_action_ticks", "continues", "inherit")
+                 "narrator_style", "default_action_time", "default_action_ticks", "continues", "inherit",
+                 *NARRATION_KEYS)
 START_KEYS = ("location", "year", "month", "date", "day_of_year", "day", "slot", "tick", "items", "flags", "party")
 PLAYABLE_KEYS = ("id", "location", "home", "items", "opening")
 CARD_KEYS = ("id", "name", "gender", "age", "birthday", "brief", "minor", "factions", "desc", "status", "attrs", "skills",
@@ -834,9 +839,37 @@ def _check_outcome(scen: Scenario, block: dict, where: str, errors: list[str]) -
     _check_template(block.get("fact", ""), f"{where} 的 fact", errors)
 
 
+def narration_settings(scen: "Scenario") -> dict:
+    """說書設定：預設值 ← world.json ← 劇本（劇本寫了的欄位蓋過世界；字數的 min、max 各自覆蓋）。"""
+    out = dict(NARRATION_DEFAULTS)
+    out.update({k: scen.meta[k] for k in NARRATION_KEYS if k in scen.meta})
+    out["narrate_length"] = {**NARRATION_DEFAULTS["narrate_length"], **(scen.world.get("narrate_length") or {}),
+                             **(scen.meta.get("narrate_length") or {})}
+    return out
+
+
+def _check_narration(obj: dict, where: str, e: list[str]) -> None:
+    if "narrator_person" in obj and obj["narrator_person"] not in ("third", "second"):
+        e.append(f"{where} 的 narrator_person 必須是 third（第三人稱）或 second（第二人稱，用「你」稱呼主角）")
+    nl = obj.get("narrate_length")
+    if nl is not None:
+        if not isinstance(nl, dict) or set(nl) - {"min", "max"}:
+            e.append(f"{where} 的 narrate_length 必須是 {{\"min\": 最少字數, \"max\": 最多字數}}")
+        else:
+            lo, hi = nl.get("min", 150), nl.get("max", 350)
+            if not all(isinstance(x, int) and not isinstance(x, bool) and 10 <= x <= 5000 for x in (lo, hi)) or lo > hi:
+                e.append(f"{where} 的 narrate_length：字數要是 10～5000 的整數，而且 min 不大於 max")
+    rules = obj.get("narrator_rules")
+    if rules is not None and not (isinstance(rules, list) and all(isinstance(x, str) and x.strip() for x in rules)):
+        e.append(f"{where} 的 narrator_rules 必須是文字清單（每條一個規則）")
+    if "away_text" in obj and not (isinstance(obj["away_text"], str) and obj["away_text"].strip()):
+        e.append(f"{where} 的 away_text 必須是文字（例如「不在附近」「不在城裡」）")
+
+
 def _check_world(scen: Scenario, e: list[str]) -> None:
     w = scen.world
     check_keys(w, WORLD_KEYS, "world.json", e)
+    _check_narration(w, "world.json", e)
     for key in ("name", "world"):
         if not (isinstance(w.get(key), str) and w[key].strip()):
             e.append(f"world.json 缺少「{key}」（{'世界名稱' if key == 'name' else '世界觀'}，必填）")
@@ -1315,6 +1348,7 @@ def _validate(scen: Scenario, raw_scenario: dict) -> None:
     with _Guard(e, "world.json"):
         _check_world(scen, e)
     check_keys(raw_scenario, SCENARIO_KEYS, "劇本", e)
+    _check_narration(raw_scenario, "劇本", e)
     fatal = False   # 缺了這些，後面的檢查都沒有意義
     for key, label in (("name", "劇本名稱"), ("opening", "開場白")):
         if not (isinstance(m.get(key), str) and m[key].strip()):

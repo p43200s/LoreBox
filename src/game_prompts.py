@@ -7,7 +7,7 @@ import game_geo as geo
 import game_items as items
 import game_relations as relations
 from game_rules import available_actions, learned_skills, mode_name, parse_ref, target_name, with_item_options
-from game_scenario import Scenario, is_tag
+from game_scenario import Scenario, is_tag, narration_settings
 from game_state import build_ctx, card, current_weather, present_npcs, season_info, slot_name, time_text
 
 OUTCOME_TEXT = {"crit": "大成功", "success": "成功", "failure": "失敗", "fumble": "大失敗"}
@@ -267,6 +267,11 @@ def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool =
     rating = ("【內容分級】本作為虛構的成人向作品。劇情發展到親密情節時，可以直接而細膩地描寫，不需迴避、淡化或說教。"
               if nsfw else
               "【內容分級】一般向。親密情節點到為止，以含蓄筆法帶過。")
+    ns = narration_settings(scen)
+    person = (f"以第二人稱敘事，用「你」稱呼主角（{pname}），不要寫出主角的名字。" if ns["narrator_person"] == "second"
+              else f"以第三人稱敘事，主角稱為「{pname}」。")
+    length = f"{ns['narrate_length']['min']}～{ns['narrate_length']['max']}"
+    extra = "".join(f"\n{10 + i}. {r.strip()}" for i, r in enumerate(ns["narrator_rules"]))
     return f"""你是一位說書人，以「{m.get('narrator_style', '生動的小說筆法')}」講述一個互動故事。玩家扮演主角{pname}。
 
 【世界觀】
@@ -282,15 +287,15 @@ def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool =
 {locs}
 
 {fac}【寫作規則】
-1. 以第三人稱敘事，主角稱為「{pname}」。
+1. {person}
 2. 每回合的「本回合裁定」是遊戲系統已經決定的結果，必須如實呈現：不可改變成敗，也不可自行添加裁定以外的實質進展（例如關係突破、得到財物、新的秘密）。失敗要寫在出錯的那一瞬間並交代後果；不合理的行動就寫出嘗試與失敗。
 3. 嚴禁寫出任何數字分數或系統用語（好感度、信任值、檢定、骰子、成功、失敗等字眼），人物態度只能透過神態、語氣與行為表現。時間用天色、鐘聲、飢餓等感官呈現，不寫幾點幾分。
 4. 人物的態度要符合「人物現況」，但表現方式以人物的性格為準；情緒激動時可以打破平常的說話方式，不要重複同一句口頭禪。只有「在場人物」能出現與說話；玩家若找不在場的人，就寫主角沒見到對方（可以從旁人或環境得知對方去向）。
 5. 時間與地點以「目前情境」為準。主角只有在裁定中出現「來到了某地」時才會移動，否則整回合都留在目前地點，不可自行走去別處。「前情摘要」與「大事記」是已經發生的事，敘事不可與之矛盾；「相關設定」是背景資料，自然融入即可，不要整段照抄。
 6. 接著上一段的結尾寫下去：不重新進場、不回顧之前的經過，也不要複述玩家輸入，而是把它改寫成故事。
 7. 主角的言行以玩家輸入為準：不替主角做玩家沒寫的後續動作或重要決定，也不要讓主角說太多話。主角不知道還沒得知的秘密，最多只能推測。
-8. 每回合約 150～350 字，以人物台詞（用「」）與動作神態為主；結尾停在玩家可以介入的時刻，並寫出對方的初步反應。
-9. 只輸出故事正文，不要標題、不要列點、不要任何說明或後記。
+8. 每回合約 {length} 字，以人物台詞（用「」）與動作神態為主；結尾停在玩家可以介入的時刻，並寫出對方的初步反應。
+9. 只輸出故事正文，不要標題、不要列點、不要任何說明或後記。{extra}
 
 {rating}"""
 
@@ -342,12 +347,13 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
     party = "、".join(state["npcs"][c]["name"] for c in state.get("party", []) if c in state["npcs"])
     pfac = relations.faction_names(scen, relations.factions_of(state, state["player"]["id"]))
     absent = []
+    away = narration_settings(scen)["away_text"]
     for cid, npc in state["npcs"].items():
         if scen.characters[cid].get("minor"):
             continue
         if cid not in present and (absent_only is None or cid in absent_only):
-            where = scen.locations.get(npc["location"], {}).get("name", "不在鎮上")
-            absent.append(f"{npc['name']}（在{where}）" if npc["location"] in scen.locations else f"{npc['name']}（不在鎮上）")
+            loc = scen.locations.get(npc["location"])
+            absent.append(f"{npc['name']}（在{loc['name']}）" if loc else f"{npc['name']}（{away}）")
     between = relations.scene_lines(scen, state, present)
     exits = ""
     if geo.has_map(scen):
