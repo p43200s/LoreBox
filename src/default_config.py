@@ -42,7 +42,7 @@ DATA = {
         },
     },
     "game": {
-        "scenario": "赤焰龍谷.屠龍遠征",
+        "scenario": "",   # 沒有自動存檔時開新局用的劇本（世界ID.劇本ID）；空白或無效時用第一個載入得了的劇本
         "player_name": "",
         "intent_reason": False,
         "suggestions": "auto",

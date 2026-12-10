@@ -233,6 +233,10 @@ class Busy(Exception):
     """正在處理其他操作（回應 409）。"""
 
 
+class NoGame(InvalidAction):
+    """沒有可以遊玩的劇本（所有劇本都有錯誤）：主選單與工坊照常可用。"""
+
+
 class App:
     def __init__(self, cfg: dict, offline: bool, config_path: Path | None = None):
         self.cfg = cfg
@@ -246,7 +250,7 @@ class App:
         self.engine = {"state": "offline" if offline else "loading", "message": "離線模式（點人名、地點、物品選擇行動）" if offline else "準備載入模型…"}
         self.debug = False   # 除錯資訊（只限這次執行，不寫入設定檔）
         self.load_problem = ""   # 啟動時自動存檔讀不進來的原因（主選單提示；原檔已改名保留）
-        self.game = self._initial_game()
+        self._game: Game | None = self._initial_game()
         # 開著的視窗：client id → {"page", "beat", "bye"}；全部關閉時伺服器才結束（同時開兩個視窗也算得出來）
         self.clients: dict[str, dict] = {}
         self.httpd: ThreadingHTTPServer | None = None
@@ -265,8 +269,23 @@ class App:
         if os.name == "nt":
             os.startfile(str(path))   # noqa: S606
 
-    def _initial_game(self) -> Game:
-        """啟動時接續自動存檔（不論是哪個劇本）；沒有自動存檔時以設定的劇本開新局。"""
+    @property
+    def game(self) -> Game:
+        if self._game is None:
+            raise NoGame("目前沒有可以遊玩的劇本：" + (self.load_problem or "請到「自訂工坊」修正劇本的錯誤"))
+        return self._game
+
+    @game.setter
+    def game(self, g: Game) -> None:
+        self._game = g
+
+    @property
+    def has_game(self) -> bool:
+        return self._game is not None
+
+    def _initial_game(self) -> Game | None:
+        """啟動時接續自動存檔（不論是哪個劇本）；沒有自動存檔時以設定的劇本開新局。
+        設定的劇本不存在或有錯誤時，改用第一個載入得了的劇本；全部都不行時回傳 None（主選單與工坊照常可用）。"""
         if SAVES.is_dir():
             for msg in saves.migrate_autosaves(SAVES, AUTOSAVE):
                 log(f"自動存檔改為單一檔案：{msg}")
@@ -279,9 +298,33 @@ class App:
                 AUTOSAVE.replace(kept)
                 self.load_problem = f"自動存檔讀不進來（{load_error_text(e)}），已改名保留為 {kept.name}，先開新局。"
                 log(f"{self.load_problem}\n{traceback.format_exc()}")
-        return Game(load_scenario(DATA, self.cfg["game"]["scenario"]), None, self.cfg)
+        preferred = self.cfg["game"].get("scenario") or ""
+        tried, errors = set(), []
+        for sid in [preferred, *(s for s, _ in list_scenarios(DATA))]:
+            if not sid or sid in tried:
+                continue
+            tried.add(sid)
+            try:
+                g = Game(load_scenario(DATA, sid), None, self.cfg)
+            except Exception as e:   # 這個劇本有錯誤：試下一個
+                errors.append(f"{sid}：{load_error_text(e)}")
+                continue
+            if sid != preferred and preferred:
+                log(f"設定的劇本「{preferred}」無法載入，改用「{sid}」")
+            return g
+        problem = "找不到可以遊玩的劇本" if not errors else f"所有劇本都有錯誤（{errors[0].splitlines()[0]}…）"
+        self.load_problem = f"{self.load_problem} {problem}".strip()
+        log("\n".join([self.load_problem, *errors]))
+        return None
 
     # --- 推論引擎 ---
+
+    def _detach_llm(self) -> None:
+        """停模型前：等背景摘要結束，遊戲改成沒有模型。"""
+        if self._game:
+            self._game.wait_memory()
+            self._game.llm = None
+        self.llm = None
 
     @property
     def bin_dir(self) -> Path:
@@ -302,7 +345,8 @@ class App:
                 return
             self.server.start(on_status=status)
             self.llm = LLMClient(self.server.port, no_think=bool(self.running_server.get("disable_thinking", True)))
-            self.game.llm = self.llm
+            if self._game:
+                self._game.llm = self.llm
             self.engine = {"state": "ready", "message": "模型已就緒"}
         except ServerError as e:
             self.engine = {"state": "error", "message": str(e)}
@@ -320,8 +364,7 @@ class App:
             raise Busy("正在處理上一個操作，請稍候")
         try:
             self.engine = {"state": "loading", "message": "正在停止模型…"}
-            self.game.wait_memory()
-            self.llm = self.game.llm = None
+            self._detach_llm()
             if self.server:
                 self.server.stop()
                 self.server = None
@@ -435,9 +478,8 @@ class App:
         if not (self.server and self.server.proc and self.server.exe.resolve().parent == llama_dir.resolve()):
             return False
         with self.lock:
-            self.game.wait_memory()
             self.engine = {"state": "loading", "message": "更新 llama.cpp 中…"}
-            self.llm = self.game.llm = None
+            self._detach_llm()
             self.server.stop()
             self.server = None
         return True
@@ -764,6 +806,9 @@ class App:
 
     def current(self) -> dict:
         """啟動介面顯示的「目前進度」。"""
+        if not self._game:
+            return {"scenario": "", "scenario_id": "", "player": "", "time": "", "turns": 0, "ending": None,
+                    "no_game": True, "load_problem": self.load_problem, "pages": sorted(set(self.alive_pages().values()))}
         g, s = self.game, self.game.state
         return {"scenario": g.scen.name, "scenario_id": g.scen.id, "player": s["player"]["name"],
                 "time": time_text(g.scen, s), "turns": len(g.turns) - 1,
@@ -779,8 +824,9 @@ class App:
             self.stop_event.set()
         if self.lock.acquire(timeout=10):
             try:
-                self.game.wait_memory()
-                self.autosave()
+                if self._game:
+                    self._game.wait_memory()
+                    self.autosave()
             finally:
                 self.lock.release()
         if self.server:
@@ -1022,7 +1068,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(f"伺服器錯誤：{e}", 500)
 
     def locked_post(self, path: str, body: dict):
-        app, g = self.app, self.app.game
+        app = self.app
+        # 開新局、讀檔、刪存檔在沒有可玩的劇本時也能用；其他操作需要進行中的遊戲（沒有時回報原因）
+        g = app._game if path in ("/api/new", "/api/load", "/api/delete_save") else app.game
         if path == "/api/undo":
             rec = g.undo()
             if rec is None:
@@ -1050,7 +1098,8 @@ class Handler(BaseHTTPRequestHandler):
             p = self.save_path(body)
             if p is None:
                 return self.error("找不到存檔")
-            g.wait_memory()
+            if g:
+                g.wait_memory()
             try:
                 app.game = Game.load(p, DATA, app.llm, app.cfg)
             except Exception as e:   # 目前的遊戲不受影響
@@ -1097,9 +1146,12 @@ class Handler(BaseHTTPRequestHandler):
             p.unlink()
             return self.send_json({"ok": True})
         if path == "/api/new":
-            sid = body.get("scenario") or g.scen.id
-            g.wait_memory()
-            app.autosave()
+            sid = body.get("scenario") or (g.scen.id if g else "")
+            if not sid:
+                return self.error("請選擇劇本")
+            if g:
+                g.wait_memory()
+                app.autosave()
             legacy = None
             if body.get("legacy"):
                 lp = LEGACY / str(body["legacy"])
@@ -1108,6 +1160,7 @@ class Handler(BaseHTTPRequestHandler):
                 legacy = game_export.read_legacy(lp)
             app.game = Game(load_scenario(DATA, sid), app.llm, app.cfg, protagonist=body.get("protagonist") or "",
                             legacy=legacy)
+            app.load_problem = ""
             return self.send_json(app.view())
         return self.error("not found", 404)
 
@@ -1120,7 +1173,7 @@ class Handler(BaseHTTPRequestHandler):
     def save_path(self, body: dict) -> Path | None:
         if saves.is_autosave_name(body.get("name", "")):
             return AUTOSAVE if AUTOSAVE.is_file() else None
-        p = SAVES / f"{body.get('scenario', self.app.game.scen.id)}__{body.get('name', '')}.json"
+        p = SAVES / f"{body.get('scenario') or self.app.game.scen.id}__{body.get('name', '')}.json"
         if not p.is_file() or SAVES.resolve() not in p.resolve().parents:
             return None
         return p

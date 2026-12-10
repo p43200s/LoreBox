@@ -406,9 +406,18 @@ def main() -> int:
         for msg in saves.migrate_autosaves(SAVES, AUTOSAVE):
             print(f"自動存檔改為單一檔案：{msg}")
     # 沒有指定劇本時接續自動存檔（不論是哪個劇本）；指定了劇本時，自動存檔屬於那個劇本才接續
-    resume = AUTOSAVE.exists() and not args.new and not args.script         and (not args.scenario or saves.file_scenario(AUTOSAVE) == args.scenario)
-    sid = args.scenario or (resume and saves.file_scenario(AUTOSAVE)) or cfg["game"]["scenario"]
+    resume = (AUTOSAVE.exists() and not args.new and not args.script
+              and (not args.scenario or saves.file_scenario(AUTOSAVE) == args.scenario))
+    sid = args.scenario or (resume and saves.file_scenario(AUTOSAVE)) or cfg["game"].get("scenario") or ""
     available = dict(list_scenarios(DATA))
+    if not sid:   # 設定沒有指定劇本：用第一個載入得了的
+        for cand in available:
+            try:
+                load_scenario(DATA, cand)
+            except (ValueError, FileNotFoundError):
+                continue
+            sid = cand
+            break
     if sid not in available:
         print(f"找不到劇本「{sid}」。可用劇本：{', '.join(available) or '無'}")
         return 1

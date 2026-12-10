@@ -345,6 +345,32 @@ class GameTests(unittest.TestCase):
         g2.undo()
         self.assertEqual(g2.state, self.game.turns[-2]["state"])
 
+    def test_startup_without_valid_scenario(self):
+        """設定的劇本不存在時改用載入得了的劇本；全部劇本都有錯誤時照樣啟動（沒有遊戲，主選單說明原因）。"""
+        from unittest import mock
+        import app
+        data = _paths.copy_data(self)
+        a = app.App.__new__(app.App)
+        a.cfg, a.load_problem, a.clients = config(), "", {}
+        a.cfg["game"]["scenario"] = "不存在的世界.劇本"
+        patches = (mock.patch.object(app, "DATA", data), mock.patch.object(app, "SAVES", data / "saves"),
+                   mock.patch.object(app, "AUTOSAVE", data / "saves" / "autosave.json"),
+                   mock.patch.object(app, "log", lambda m: None))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        a._game = a._initial_game()
+        self.assertTrue(a.has_game)
+        self.assertIn(a.game.scen.id, dict(list_scenarios(data)))
+        for f in (data / "worlds" / _paths.WORLD).glob("scn_*.json"):   # 每個劇本都壞掉
+            f.write_text("{壞掉", encoding="utf-8")
+        a._game = a._initial_game()
+        self.assertFalse(a.has_game)
+        self.assertIn("劇本", a.load_problem)
+        self.assertTrue(a.current()["no_game"])
+        with self.assertRaisesRegex(InvalidAction, "沒有可以遊玩的劇本"):
+            a.view()
+
     def test_migrate_autosaves(self):
         """舊版每個劇本各一份自動存檔：最新的變成 autosave.json，其餘改名保留，不刪任何進度。"""
         import os
