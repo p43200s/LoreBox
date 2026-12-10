@@ -253,22 +253,22 @@
     </details>
   </div>
 
+  <!-- 編輯某個世界：上方分頁切換要編輯的部分；角色、地點、劇本分頁左邊另有清單 -->
+  <div id="ws-top" hidden>
+    <button type="button" id="btn-home" class="link" title="回到世界清單">← 世界清單</button>
+    <h1 id="world-title"></h1>
+    <nav id="tabs"></nav>
+    <button type="button" id="btn-menu">回主選單</button>
+  </div>
   <div id="frame" hidden>
     <nav id="side">
-      <div class="top">
-        <button type="button" id="btn-home" class="link">← 世界清單</button>
-        <h1 id="world-title"></h1>
-      </div>
       <div id="tree"></div>
-      <div class="bottom">
-        <button type="button" id="btn-menu">回主選單</button>
-      </div>
     </nav>
 
     <main id="main">
       <div id="empty" class="pane">
         <h2>編輯世界</h2>
-        <p>從左邊選擇要編輯的項目。世界放「這個世界有什麼、規則是什麼」，劇本放「這次發生什麼故事」。</p>
+        <p>從上方分頁選擇要編輯的部分；角色、地點、劇本再從左邊的清單選一項。世界放「這個世界有什麼、規則是什麼」，劇本放「這次發生什麼故事」。</p>
         <p class="small">修改後約 1 秒自動存檔（Ctrl+Z 撤銷、Ctrl+Y 重做），並用遊戲的載入器檢查所有劇本，有問題的欄位會標紅。修改不會影響正在進行的遊戲；開新局或讀檔時才會載入新的內容。</p>
         <p class="small">新建劇本按「劇本」旁的「＋」，可以從空白範本開始，或複製現有的劇本。新增、複製、匯出或刪除整個世界，請回到「世界清單」。</p>
       </div>
@@ -279,7 +279,7 @@
             <h2 id="doc-title"></h2>
             <div class="small"><span id="doc-path"></span> <span id="dirty" hidden>・存檔中…</span></div>
           </div>
-          <div id="mode" class="seg"><button type="button" data-mode="form">表單</button><button type="button" data-mode="json">JSON</button></div>
+          <button type="button" id="btn-json" class="adv" title="進階：直接編輯整個檔案的 JSON（表單沒有的欄位在這裡改）">{ } JSON</button>
           <span id="doc-msg" class="small"></span>
           <button type="button" id="btn-undo" title="撤銷（Ctrl+Z）">↶ 撤銷</button>
           <button type="button" id="btn-redo" title="重做（Ctrl+Y）">↷ 重做</button>

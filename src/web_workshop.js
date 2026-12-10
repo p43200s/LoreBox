@@ -568,9 +568,21 @@ const Editors = (() => {
     ],
   });
 
-  function world() {
+  // world.json 分成四個分頁（ctx.part：world、rules、calendar、factions），每個 section 的 tab 決定放在哪一頁
+  function world(ctx) {
+    const out = [];
+    let keep = true;
+    for (const f of worldFields()) {
+      if (f.type === "section") keep = !ctx.part || f.tab === ctx.part;
+      if (keep) out.push(f);
+    }
+    return out;
+  }
+
+  // default_action_time／default_action_ticks 不放在表單（行動自己寫耗時；舊資料照樣讀得懂，JSON 模式可改）
+  function worldFields() {
     return [
-      { type: "section", label: "基本" },
+      { type: "section", label: "基本", tab: "world" },
       { key: "name", label: "世界名稱", optional: false },
       { key: "description", label: "簡介", type: "textarea", rows: 2, note: "顯示在劇本清單，不給說書人" },
       { key: "world", label: "世界觀", type: "textarea", rows: 6, optional: false, note: "每回合都會給說書人" },
@@ -588,10 +600,8 @@ const Editors = (() => {
       { key: "summon.when", label: "安排出場的條件", type: "value",
         note: "運算式，npc 是要安排的人物，例如 npc.信任 >= 25；留空＝不限制" },
       { key: "summon.deny_text", label: "條件不成立時的說明", placeholder: "{npc.name}現在不會應你的安排而來" },
-      { key: "default_action_time", label: "行動預設耗時（時段）", type: "int", placeholder: 1 },
-      { key: "default_action_ticks", label: "行動預設耗時（刻度）", type: "int", placeholder: 0, note: "和上一欄相加；行動自己寫了耗時就不用這兩個" },
 
-      { type: "section", label: "曆法", note: "時段是一天切成的段落；有月份時一年天數＝各月天數相加。每個時段可以再分成幾個刻度（0＝不分）。" },
+      { type: "section", label: "曆法", tab: "calendar", note: "時段是一天切成的段落；有月份時一年天數＝各月天數相加。每個時段可以再分成幾個刻度（0＝不分）。" },
       { key: "calendar.time_slots", label: "時段（每行一個）", type: "lines", rows: 7, optional: false },
       { key: "calendar.ticks", label: "每個時段的刻度數", type: "int", placeholder: 0, note: "0～999；例如 8，社交行動就能寫「耗時 2 刻」" },
       { key: "calendar.tick_unit", label: "刻度的單位", placeholder: "刻" },
@@ -607,36 +617,36 @@ const Editors = (() => {
       { key: "calendar.format", label: "時間顯示格式", placeholder: "{era}{year_cn}年{month}{day_cn}・{slot}{tick_text}",
         note: "可用 {season} 顯示季節" },
 
-      { type: "section", label: "季節與天氣", note: "天氣依權重（相對比例）每跨一個時段骰一次。權重的優先順序：月份 → 季節 → 全年通用。天氣名稱就是權重裡寫的名字；只在特定地點出現的天氣（例如火山的「灼熱」）可在權重寫 0，再到地點設定固定天氣。季節需要月份；沒有月份的世界只用全年通用的權重。三者都沒寫時沒有天氣。" },
+      { type: "section", label: "季節與天氣", tab: "calendar", note: "天氣依權重（相對比例）每跨一個時段骰一次。權重的優先順序：月份 → 季節 → 全年通用。天氣名稱就是權重裡寫的名字；只在特定地點出現的天氣（例如火山的「灼熱」）可在權重寫 0，再到地點設定固定天氣。季節需要月份；沒有月份的世界只用全年通用的權重。三者都沒寫時沒有天氣。" },
       { key: "calendar.seasons", label: "季節", type: "table",
         keyed: { label: "季節", width: "14%" },
         columns: [{ key: "desc", label: "說明（給說書人與畫面）", width: "34%" },
           { key: "weather", label: "天氣權重", type: "weights", addLabel: "天氣", namePlaceholder: "天氣" }] },
       weights("calendar.weather", "全年通用的天氣權重", "月份與季節都沒寫權重時使用（沒有月份的世界用這個）"),
 
-      { type: "section", label: "擲骰", note: "劇本與行動可以再覆寫。爆擊／大失敗可寫 max、min、none 或點數門檻（例如 >=19）。" },
+      { type: "section", label: "擲骰", tab: "rules", note: "劇本與行動可以再覆寫。爆擊／大失敗可寫 max、min、none 或點數門檻（例如 >=19）。" },
       { key: "dice.default", label: "預設骰型", placeholder: "2d6" },
       { key: "dice.crit", label: "大成功", placeholder: "max" },
       { key: "dice.fumble", label: "大失敗", placeholder: "min" },
       { key: "dice.show_chance", label: "顯示行動成功率", type: "bool", default: true },
 
-      { type: "section", label: "人物卡欄位", note: "能力值、技能、狀態每個人物都有一套；關係值存在任兩人之間、有方向。分級是畫面上顯示的文字，例如 [[0, \"陌生\"], [15, \"友善\"]]。技能的成長公式（grow）請用 JSON 模式編輯。" },
+      { type: "section", label: "人物卡欄位", tab: "rules", note: "能力值、技能、狀態每個人物都有一套；關係值存在任兩人之間、有方向。分級是畫面上顯示的文字，例如 [[0, \"陌生\"], [15, \"友善\"]]。技能的成長公式（grow）請用 JSON 模式編輯。" },
       statTable("sheet.attrs", "能力值"),
       statTable("sheet.skills", "技能"),
       statusTable(),
       statTable("sheet.relation", "關係值"),
       fieldTable("sheet.desc", "描述"),
 
-      { type: "section", label: "自訂欄位", note: "地點、物品的文字欄位。" },
+      { type: "section", label: "自訂欄位", tab: "rules", note: "地點、物品的文字欄位。" },
       fieldTable("fields.location", "地點欄位"),
       fieldTable("fields.item", "物品欄位"),
 
-      { type: "section", label: "陣營", note: "人物可以加入多個陣營，第一個是主要陣營（戰鬥分邊、顯示用）。立場只要寫一邊，沒寫的是中立，同陣營一律是盟友；兩人的陣營之間同時有盟友與敵對時是「立場矛盾」。運算式可用 npc.stance 判斷人物對主角的立場。" },
+      { type: "section", label: "陣營", tab: "factions", note: "人物可以加入多個陣營，第一個是主要陣營（戰鬥分邊、顯示用）。立場只要寫一邊，沒寫的是中立，同陣營一律是盟友；兩人的陣營之間同時有盟友與敵對時是「立場矛盾」。運算式可用 npc.stance 判斷人物對主角的立場。" },
       { key: "factions", label: "陣營", type: "table",
         columns: [{ key: "name", label: "名稱", width: "16%" }, idCol, { key: "desc", label: "說明（給說書人）" }] },
       { key: "factions", label: "陣營之間的立場", type: "stances" },
 
-      { type: "section", label: "模式", note: "例如戰鬥：行動的 mode 效果進入模式，模式中只出現寫了這個模式的行動（檢視、其他到處都能用）。退出行動一定成功；exit_when 成立或對手全都離場時自動退出。" },
+      { type: "section", label: "模式", tab: "rules", note: "例如戰鬥：行動的 mode 效果進入模式，模式中只出現寫了這個模式的行動（檢視、其他到處都能用）。退出行動一定成功；exit_when 成立或對手全都離場時自動退出。" },
       { key: "modes", label: "模式", type: "table",
         columns: [
           { key: "name", label: "名稱", width: "14%" },
@@ -955,7 +965,8 @@ const S = {
   worlds: [],       // /api/workshop/worlds
   world: null,      // 目前的世界 id
   worldData: null,  // 目前世界的 world.json（表單需要它的欄位與數值定義）
-  doc: null,        // 編輯中的檔案：{world, path, kind, list, scenario, title, work, saved, savedMeta, entity, sel}
+  doc: null,        // 編輯中的檔案：{world, path, kind, list, part, tab, scenario, title, work, saved, savedMeta, entity, sel}
+  tab: "world",     // 上方分頁（TABS 的 id）
   mode: "form",     // form | json
   form: null,
   items: [],        // 劇本表單的物品選項 [[id, 名稱]]
@@ -980,16 +991,70 @@ async function loadWorlds(selectWorld) {
 }
 
 // 樹狀節點的識別：同一個檔案可能有兩個節點（劇本設定、結局都在 scenario.json），因此用「路徑#種類」
-const docKey = (d) => `${d.path}#${d.list || d.kind}`;
-const histKey = (d) => `${d.world}/${docKey(d)}`;
+const docKey = (d) => `${d.path}#${d.part || d.list || d.kind}`;
+// 撤銷／重做以檔案為單位：同一個檔案的不同分頁（世界設定、規則…；劇本設定、結局）共用一份紀錄
+const histKey = (d) => `${d.world}/${d.path}`;
+
+// 上方分頁。single：整頁就是一個檔案（世界設定的四頁是 world.json 的不同段落）；其他分頁左邊有清單
+const TABS = [
+  { id: "world", label: "世界設定", single: { path: "world.json", kind: "world", part: "world" } },
+  { id: "rules", label: "規則", single: { path: "world.json", kind: "world", part: "rules" } },
+  { id: "calendar", label: "季節", single: { path: "world.json", kind: "world", part: "calendar" } },
+  { id: "factions", label: "陣營", single: { path: "world.json", kind: "world", part: "factions" } },
+  { id: "characters", label: "角色" },
+  { id: "locations", label: "地點" },
+  { id: "items", label: "物品", single: { path: "items.json", kind: "list", list: "items" } },
+  { id: "actions", label: "行動", single: { path: "actions.json", kind: "list", list: "actions" } },
+  { id: "events", label: "事件", single: { path: "events.json", kind: "list", list: "events" } },
+  { id: "keywords", label: "關鍵字", single: { path: "keywords.json", kind: "list", list: "keywords" } },
+  { id: "scenarios", label: "劇本" },
+];
+// world.json 的哪些段落（表單的 section）在哪個分頁；驗證錯誤也依欄位路徑標到分頁上
+const WORLD_PART_OF = (fp) => /^calendar\b/.test(fp) ? "calendar" : /^factions\b/.test(fp) ? "factions"
+  : /^(dice|sheet|fields|modes)\b/.test(fp) ? "rules" : "world";
+
+// 檔案（與驗證錯誤的欄位路徑）屬於哪個分頁
+function tabOf(file, fp = "") {
+  if (file === "world.json") return WORLD_PART_OF(fp);
+  if (file.startsWith("scn_")) return "scenarios";
+  if (file.startsWith("chr_")) return "characters";
+  if (file.startsWith("loc_")) return "locations";
+  return file.replace(/\.json$/, "");
+}
 
 function treeItem(label, path, kind, extra = {}) {
   const b = el("button", "node", label);
   b.type = "button";
   b.dataset.path = path;
   b.dataset.key = docKey({ path, kind, ...extra });
-  b.onclick = () => openDoc({ path, kind, title: label, ...extra });
+  b.onclick = () => openDoc({ path, kind, title: label, tab: S.tab, ...extra });
   return b;
+}
+
+function renderTabs() {
+  const bad = invalidTabs();
+  $("#tabs").replaceChildren(...TABS.map((t) => {
+    const b = el("button", "tab" + (t.id === S.tab ? " active" : "") + (bad.has(t.id) ? " invalid" : ""), t.label);
+    b.type = "button";
+    b.dataset.tab = t.id;
+    b.onclick = () => showTab(t.id);
+    return b;
+  }));
+}
+
+// 切換分頁：單一檔案的分頁直接打開；有清單的分頁打開清單的第一項（或維持目前打開的那一項）
+async function showTab(id) {
+  const t = TABS.find((x) => x.id === id) || TABS[0];
+  S.tab = t.id;
+  $("#side").hidden = !!t.single;
+  renderTabs();
+  renderTree();
+  if (t.single) {
+    if (!S.doc || docKey(S.doc) !== docKey(t.single)) await openDoc({ ...t.single, title: t.label, tab: t.id });
+  } else if (!S.doc || S.doc.tab !== t.id) {
+    const first = $("#tree .node");
+    if (first) first.click(); else { S.doc = null; render(); }
+  }
 }
 
 const listItem = (label, path, list, extra = {}) => treeItem(label, path, "list", { list, ...extra });
@@ -1017,15 +1082,25 @@ function renderTree() {
     box.replaceChildren(el("p", "small", "（沒有世界）"));
     return;
   }
-  // 檔名由後端（tree）提供；新增時的檔名是「前綴＋ID」：chr_、loc_，劇本專屬再加 scn_<劇本>__
-  const main = group("主要人物", () => createEntity("character", {}), "chr_");
-  const minor = group("配角", () => createEntity("character", {}, true), "chr_minor");
-  for (const e of w.characters) (e.minor ? minor : main).append(treeItem(e.name, e.path, "character"));
-  const locs = group("地點", () => createEntity("location", {}), "loc_");
-  for (const e of w.locations) locs.append(treeItem(e.name, e.path, "location"));
-  const lg = group("規則與資料");
-  lg.append(listItem("物品", "items.json", "items"), listItem("行動", "actions.json", "actions"),
-    listItem("事件", "events.json", "events"), listItem("關鍵字與秘密", "keywords.json", "keywords"));
+  // 左邊清單只列目前分頁的項目。檔名由後端（tree）提供；新增時的檔名是「前綴＋ID」：chr_、loc_，劇本專屬再加 scn_<劇本>__
+  if (S.tab === "characters") {
+    const main = group("主要人物", () => createEntity("character", {}), "chr_");
+    const minor = group("配角", () => createEntity("character", {}, true), "chr_minor");
+    for (const e of w.characters) (e.minor ? minor : main).append(treeItem(e.name, e.path, "character"));
+    box.replaceChildren(main, minor);
+  } else if (S.tab === "locations") {
+    const locs = group("地點", () => createEntity("location", {}), "loc_");
+    for (const e of w.locations) locs.append(treeItem(e.name, e.path, "location"));
+    box.replaceChildren(locs);
+  } else if (S.tab === "scenarios") {
+    box.replaceChildren(scenarioTree(w));
+  } else {
+    box.replaceChildren();
+  }
+  markActive();
+}
+
+function scenarioTree(w) {
   const sg = group("劇本", newScenario, "scenario");
   for (const s of w.scenarios) {
     const f = s.files;
@@ -1046,14 +1121,18 @@ function renderTree() {
     }
     sg.append(el("div", "sname", s.name), sub);
   }
-  box.replaceChildren(treeItem("世界設定", "world.json", "world"), main, minor, locs, lg, sg);
-  markActive();
+  return sg;
 }
 
 function markActive() {
   const key = S.doc ? docKey(S.doc) : null;
   for (const b of root.querySelectorAll("#tree .node")) b.classList.toggle("active", b.dataset.key === key);
   markInvalid();
+}
+
+// 有驗證錯誤的分頁（分頁名稱旁標紅點）
+function invalidTabs() {
+  return new Set((S.validation ? S.validation.errors : []).filter((e) => e.file).map((e) => tabOf(e.file, e.field_path || e.path || "")));
 }
 
 // 有驗證錯誤的檔案在檔案樹標紅點（劇本檔的結局錯誤標在「結局」節點）
@@ -1068,6 +1147,8 @@ function markInvalid() {
     const list = b.dataset.key.endsWith("#endings");
     b.classList.toggle("invalid", bad.has(list ? b.dataset.key : b.dataset.path));
   }
+  const tabs = invalidTabs();
+  for (const b of root.querySelectorAll("#tabs .tab")) b.classList.toggle("invalid", tabs.has(b.dataset.tab));
 }
 
 // === 表單需要的參考資料 ===
@@ -1080,6 +1161,7 @@ function context(doc) {
   // 劇本中的人物：有 cast 時只列出場的世界人物（加上專屬人物）；表單打開時還沒讀 cast，因此先列全部
   return {
     world: S.worldData || {},
+    part: doc.part || "",
     locations: merge(w.locations, scen ? scen.locations : []),
     characters: merge(w.characters, scen ? scen.characters : []),
     worldCharacters: pairs(w.characters),
@@ -1146,7 +1228,7 @@ function render() {
   renderTitle(d);
   $("#doc-path").textContent = `${S.world}/${d.path}` + (d.list === "endings" ? "（endings）" : "");
   $("#btn-delete").hidden = !d.entity;
-  for (const b of root.querySelectorAll("#mode button")) b.classList.toggle("active", b.dataset.mode === S.mode);
+  $("#btn-json").classList.toggle("active", S.mode === "json");
   const body = $("#doc-body");
   if (S.mode === "json") {
     const ta = el("textarea", "mono json");
@@ -1453,7 +1535,6 @@ async function newWorld(copyFrom = "") {
   try {
     const r = await api("/api/workshop/new_world", v);
     await editWorld(r.world);
-    await openDoc({ path: "world.json", kind: "world", title: "世界設定" });
   } catch (e) {
     alert(e.message);
   }
@@ -1480,6 +1561,7 @@ async function showHome() {
   S.view = "home";
   S.doc = null;
   $("#home").hidden = false;
+  $("#ws-top").hidden = true;
   $("#frame").hidden = true;
   $("#validation").hidden = true;
   await fillHome();
@@ -1582,9 +1664,11 @@ async function editWorld(id) {
   S.view = "edit";
   homeMsg("");
   $("#home").hidden = true;
+  $("#ws-top").hidden = false;
   $("#frame").hidden = false;
   $("#validation").hidden = false;
-  render();
+  S.mode = "form";
+  await showTab("world");
   await validate();
 }
 
@@ -1596,7 +1680,8 @@ async function newScenario() {
     const r = await api("/api/workshop/new_scenario", { world: S.world, ...v });
     await loadWorlds();
     showValidation(r.validation);
-    await openDoc({ path: `scn_${r.path}.json`, kind: "scenario", title: "劇本設定", scenario: r.path });
+    await showTab("scenarios");
+    await openDoc({ path: `scn_${r.path}.json`, kind: "scenario", title: "劇本設定", scenario: r.path, tab: "scenarios" });
   } catch (e) {
     alert(e.message);
   }
@@ -1630,7 +1715,7 @@ async function createEntity(kind, extra, minor = false) {
     const r = await api("/api/workshop/create", { world: S.world, kind, name, scenario: extra.scenario || null });
     await loadWorlds();
     showValidation(r.validation);
-    await openDoc({ path: r.path, kind, title: name, ...extra });
+    await openDoc({ path: r.path, kind, title: name, tab: S.tab, ...extra });
     if (minor) {
       S.doc.work.minor = true;
       render();
@@ -1727,14 +1812,13 @@ function bind() {
   };
   $("#val-summary").onclick = () => { $("#validation").classList.toggle("open"); };
   $("#btn-menu").onclick = () => LB.show("menu");
-  for (const b of root.querySelectorAll("#mode button")) {
-    b.onclick = () => {
-      if (S.mode === b.dataset.mode || !S.doc) return;
-      if (S.form && S.form.errors().length) return showError("有格式錯誤的欄位，先修正再切換：\n" + S.form.errors().join("\n"));
-      S.mode = b.dataset.mode;
-      render();
-    };
-  }
+  // 進階：JSON 模式（整個檔案）。和表單互相切換
+  $("#btn-json").onclick = () => {
+    if (!S.doc) return;
+    if (S.form && S.form.errors().length) return showError("有格式錯誤的欄位，先修正再切換：\n" + S.form.errors().join("\n"));
+    S.mode = S.mode === "json" ? "form" : "json";
+    render();
+  };
   // Ctrl+S 立即存檔；Ctrl+Z 撤銷、Ctrl+Y（或 Ctrl+Shift+Z）重做（取代輸入欄本身的復原，整個檔案一起算）
   document.addEventListener("keydown", (e) => {
     if (LB.current() !== "workshop" || !(e.ctrlKey || e.metaKey) || root.querySelector("dialog[open]")) return;

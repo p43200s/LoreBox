@@ -497,24 +497,33 @@ class WebUITests(unittest.TestCase):
         p.screenshot(SHOTS / "05_workshop_home.png")
         p = self.ws_edit(_paths.WORLD)
         self.assertEqual(p.js("document.querySelector('#scr-workshop #world-title').textContent"), "赤焰龍谷")
-        # 逐一打開左邊樹狀的每個節點（世界設定、人物、地點、行動、事件、劇本設定……），表單都要畫得出來、沒有錯誤
-        p.wait("document.querySelectorAll('#scr-workshop button.node').length > 10", 10)
-        # 驗證結果（{ok, errors:[{file, path, field_path, msg}]}）：範例世界通過，檔案樹沒有紅點
+        # 驗證結果（{ok, errors:[{file, path, field_path, msg}]}）：範例世界通過，分頁沒有紅點
         p.wait("document.querySelector('#scr-workshop #val-summary').textContent.startsWith('驗證通過')", 10)
-        self.assertEqual(p.js("document.querySelectorAll('#scr-workshop #tree .node.invalid').length"), 0)
-        keys = p.js("[...document.querySelectorAll('#scr-workshop button.node')].map(b => b.dataset.key)")
-        self.assertGreater(len(keys), 10)
-        for k in keys:
-            with self.subTest(node=k):
-                p.click(f'#scr-workshop button.node[data-key="{k}"]')
-                p.wait(f"document.querySelector('#scr-workshop button.node[data-key=\"{k}\"]').classList.contains('active')", 10)
-                if p.js("!!document.querySelector('#scr-workshop .litem')"):   # 清單：打開第一筆的表單
-                    p.click("#scr-workshop .litem")
-                    if "actions" in k:
-                        p.screenshot(SHOTS / "06_workshop_action.png")
-                if "#world" in k:
-                    p.screenshot(SHOTS / "06_workshop_world.png")
-                self.no_errors(p)
+        tabs = p.js("[...document.querySelectorAll('#scr-workshop #tabs .tab')].map(b => b.dataset.tab)")
+        self.assertEqual(len(tabs), 11)
+        self.assertEqual(p.js("document.querySelectorAll('#scr-workshop #tabs .tab.invalid').length"), 0)
+        # 逐一打開每個分頁；有清單的分頁（角色、地點、劇本）再逐一打開左邊的每一項。表單都要畫得出來、沒有錯誤
+        opened = 0
+        for tab in tabs:
+            p.click(f'#scr-workshop #tabs [data-tab="{tab}"]')
+            p.wait(f"document.querySelector('#scr-workshop #tabs [data-tab=\"{tab}\"]').classList.contains('active') && !document.querySelector('#scr-workshop #editor').hidden", 10)
+            keys = p.js("[...document.querySelectorAll('#scr-workshop button.node')].map(b => b.dataset.key)") or [None]
+            for k in keys:
+                with self.subTest(tab=tab, node=k):
+                    if k:
+                        p.click(f'#scr-workshop button.node[data-key="{k}"]')
+                        p.wait(f"document.querySelector('#scr-workshop button.node[data-key=\"{k}\"]').classList.contains('active')", 10)
+                    if p.js("!!document.querySelector('#scr-workshop .litem')"):   # 清單：打開第一筆的表單
+                        p.click("#scr-workshop .litem")
+                    if tab in ("world", "rules", "calendar", "factions", "actions"):
+                        p.screenshot(SHOTS / f"06_workshop_{tab}.png")
+                    opened += 1
+                    self.no_errors(p)
+        self.assertGreater(opened, 20)
+        # 世界設定不顯示行動預設耗時（舊資料仍相容，只是表單不列）
+        p.click('#scr-workshop #tabs [data-tab="world"]')
+        p.wait("document.querySelector('#scr-workshop [data-fp=\"world\"]')", 10)
+        self.assertFalse(p.js("!!document.querySelector('#scr-workshop [data-fp=\"default_action_time\"]')"))
         p.screenshot(SHOTS / "06_workshop.png")
         self.go("menu")
         self.no_errors(p)
@@ -550,7 +559,9 @@ class WebUITests(unittest.TestCase):
                     self.fail("等待自動存檔逾時：" + what)
                 time.sleep(0.1)
 
-        # 陣營立場表：4 個陣營 → 6 格；改精靈—矮人為敵對，約 1 秒後自動存檔
+        # 陣營立場表（陣營分頁）：4 個陣營 → 6 格；改精靈—矮人為敵對，約 1 秒後自動存檔
+        p.click('#scr-workshop #tabs [data-tab="factions"]')
+        p.wait(f"{w}.querySelector('.stances select')", 10)
         self.assertEqual(p.js(f"{w}.querySelectorAll('.stances select').length"), 6)
         p.set_value('#scr-workshop .stances select[data-pair="精靈|矮人"]', "敵對", "change")
         self.assertFalse(p.js(f"{w}.querySelector('#dirty').hidden"))       # 存檔中…
@@ -568,21 +579,27 @@ class WebUITests(unittest.TestCase):
         wait_file(lambda: stance("精靈", "矮人") == "中立", "還原到開啟時")
         p.wait(f"{w}.querySelector('#btn-revert').disabled")
         # 驗證錯誤標紅：人物的陣營寫了不存在的陣營 → 檔案樹紅點、編輯區列出問題、表單的「陣營」欄位標紅
+        p.click('#scr-workshop #tabs [data-tab="characters"]')
+        p.wait(f"{w}.querySelector('button.node[data-path=\"chr_莉莉絲.json\"]')", 10)
+        self.assertTrue(p.js(f"[...{w}.querySelectorAll('#tree .ghead')].some(h => h.textContent.startsWith('配角'))"))
         p.click('#scr-workshop button.node[data-path="chr_莉莉絲.json"]')
         p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('chr_莉莉絲.json')")
         self.assertIn("（主要）", p.js(f"getComputedStyle({w}.querySelector('.multi label.primary'), '::after').content"))
-        p.click('#scr-workshop #mode [data-mode="json"]')
+        p.click("#scr-workshop #btn-json")
         data = json.loads(p.js(f"{w}.querySelector('textarea.json').value"))
         data["factions"] = ["不存在的陣營"]
         p.set_value("#scr-workshop textarea.json", json.dumps(data, ensure_ascii=False))
         p.wait(f"{w}.querySelector('#val-summary').classList.contains('bad')", 10)
-        p.click('#scr-workshop #mode [data-mode="form"]')
+        p.click("#scr-workshop #btn-json")
         p.wait(f"{w}.querySelector('.field.invalid[data-fp=\"factions\"]') && !{w}.querySelector('#doc-issues').hidden")
         self.assertTrue(p.js(f"{w}.querySelector('button.node[data-path=\"chr_莉莉絲.json\"]').classList.contains('invalid')"))
+        self.assertTrue(p.js(f"{w}.querySelector('#tabs [data-tab=\"characters\"]').classList.contains('invalid')"))
         p.screenshot(SHOTS / "06_workshop_invalid.png")
         p.click("#scr-workshop #btn-undo")
         p.wait(f"{w}.querySelector('#val-summary').textContent.startsWith('驗證通過') && !{w}.querySelector('.field.invalid')", 10)
         # 劇本：物品數量元件、開局即同行；赤焰龍谷有月份 → 開局日期是「月（下拉，月份物件的名稱）／日」
+        p.click('#scr-workshop #tabs [data-tab="scenarios"]')
+        p.wait(f"{w}.querySelector('button.node[data-key=\"scn_集結啟程.json#scenario\"]')", 10)
         p.click('#scr-workshop button.node[data-key="scn_集結啟程.json#scenario"]')
         p.wait(f"{w}.querySelector('[data-fp=\"start.items\"] .counts select')")
         self.assertEqual(p.js(f"{w}.querySelector('[data-fp=\"start.items\"] .counts select').value"), "治療藥水")
@@ -593,8 +610,7 @@ class WebUITests(unittest.TestCase):
         wait_file(lambda: json.loads((wdir / "scn_集結啟程.json").read_text(encoding="utf-8"))["start"]["items"] == {"治療藥水": 3, "金幣": 30}, "起始物品")
         p.js(f"{w}.querySelector('[data-fp=\"start.month\"]').scrollIntoView({{block: 'center'}})")
         p.screenshot(SHOTS / "06_workshop_scenario.png")
-        # 檔案樹分成主要人物、配角；換回赤焰龍谷
-        self.assertTrue(p.js(f"[...{w}.querySelectorAll('#tree .ghead')].some(h => h.textContent.startsWith('配角'))"))
+        # 換回赤焰龍谷
         p = self.ws_edit(_paths.WORLD)
         p.wait(f"{w}.querySelector('#val-summary').textContent.startsWith('驗證通過')", 10)
         self.go("menu")
