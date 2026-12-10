@@ -30,14 +30,23 @@ def is_autosave_name(name: str) -> bool:
     return str(name or "").strip().lower() == AUTOSAVE_NAME
 
 
-def file_scenario(path: Path) -> str | None:
-    """存檔裡記錄的劇本 ID（讀不出來時回傳 None）。"""
+def _file_field(path: Path, key: str) -> str | None:
     import json
     try:
-        sid = json.loads(path.read_text(encoding="utf-8")).get("scenario")
-        return sid if isinstance(sid, str) else None
+        v = json.loads(path.read_text(encoding="utf-8")).get(key)
+        return v if isinstance(v, str) else None
     except (OSError, ValueError, AttributeError):
         return None
+
+
+def file_scenario(path: Path) -> str | None:
+    """存檔裡記錄的劇本 ID（讀不出來時回傳 None）。"""
+    return _file_field(path, "scenario")
+
+
+def file_game_id(path: Path) -> str | None:
+    """存檔屬於哪一局（0.6.0 以前的存檔沒有，回傳 None）。"""
+    return _file_field(path, "game_id")
 
 
 def migrate_autosaves(saves_dir: Path, autosave: Path) -> list[str]:

@@ -729,8 +729,7 @@ class App:
 
     def autosave(self) -> None:
         g = self.game
-        if len(g.turns) > 1:
-            g.save(AUTOSAVE)
+        g.autosave(AUTOSAVE)
         if g.last_messages:
             LOGS.mkdir(exist_ok=True)
             (LOGS / "last_prompt.json").write_text(json.dumps(g.last_messages, ensure_ascii=False, indent=1), encoding="utf-8")

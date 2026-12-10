@@ -304,6 +304,22 @@ class GameTests(unittest.TestCase):
         self.assertEqual(kept[0].read_text(encoding="utf-8"), "{壞掉")
         self.assertIn("損毀", a.load_problem)
 
+    def test_autosave_rules(self):
+        """新局在第一回合前不覆蓋別局的自動存檔；同一局撤回到開場時要更新自動存檔。"""
+        d = _paths.temp_dir(self)
+        auto = d / "autosave.json"
+        self.game.play("測試", lambda t: None, forced=self.first_action())
+        self.assertTrue(self.game.autosave(auto))
+        other = Game(self.scen, None, config())
+        self.assertFalse(other.autosave(auto))            # 剛開的新局：上一局的自動存檔還在
+        self.assertEqual(saves.file_game_id(auto), self.game.game_id)
+        self.game.undo()
+        self.assertTrue(self.game.autosave(auto))          # 撤回到開場：同一局，照樣更新
+        g2 = Game.load(auto, _paths.DATA, None, config())
+        self.assertEqual(len(g2.turns), 1)
+        self.assertEqual(g2.game_id, self.game.game_id)   # 讀檔沿用同一局的識別碼
+        self.assertTrue(g2.autosave(auto))
+
     def test_migrate_autosaves(self):
         """舊版每個劇本各一份自動存檔：最新的變成 autosave.json，其餘改名保留，不刪任何進度。"""
         import os

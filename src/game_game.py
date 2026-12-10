@@ -7,6 +7,7 @@ import json
 import random
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Callable
 
@@ -39,6 +40,7 @@ class Game:
         self.state = copy.deepcopy(self.initial_state)
         self.upgraded_from: int | None = None   # 讀檔時從哪個舊版本升級上來（UI 可提示）
         self.load_notes: list[str] = []   # 讀檔時因為世界改過而做的調整（UI 提示一次）
+        self.game_id = uuid.uuid4().hex   # 這一局的識別碼（讀檔沿用）：判斷自動存檔是不是這一局的
         # 第 0 筆是開場白；之後每筆是一回合的完整紀錄（含回合結束後的狀態快照）
         self.turns: list[dict] = [{"turn": 0, "input": "", "at": self._at(self.initial_state),
                                    "narration": scen.opening_for(self.initial_state["player"]["id"])}]
@@ -425,9 +427,17 @@ class Game:
     def to_dict(self) -> dict:
         with self._mem_lock:
             summaries = list(self.summaries)
-        return {"version": saves.SAVE_VERSION, "app_version": appinfo.VERSION, "scenario": self.scen.id, "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        return {"version": saves.SAVE_VERSION, "app_version": appinfo.VERSION, "scenario": self.scen.id, "game_id": self.game_id, "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "initial_state": self.initial_state, "turns": self.turns,
                 "summaries": summaries}
+
+    def autosave(self, path: Path) -> bool:
+        """寫自動存檔。還沒玩過任何回合的新局不覆蓋別局的自動存檔（開新局後沒送出就關掉，上一局還在）；
+        已經是這一局的自動存檔時一律更新（撤回到開場、開場時安排出場或改人物卡都會存）。回傳有沒有寫入。"""
+        if len(self.turns) > 1 or saves.file_game_id(path) == self.game_id:
+            self.save(path)
+            return True
+        return False
 
     def save(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -454,5 +464,6 @@ class Game:
         g.state = copy.deepcopy(g.turns[-1].get("state", g.initial_state))
         g.upgraded_from = upgraded[0] if upgraded else None
         g.load_notes = notes
+        g.game_id = data.get("game_id") or g.game_id
         return g
 

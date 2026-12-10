@@ -176,7 +176,7 @@ class CLI:
 
     def autosave(self) -> None:
         if not self.scripted:  # 腳本測試不寫自動存檔
-            self.game.save(AUTOSAVE)
+            self.game.autosave(AUTOSAVE)
         if self.game.last_messages:
             LOGS.mkdir(exist_ok=True)
             (LOGS / "last_prompt.json").write_text(
