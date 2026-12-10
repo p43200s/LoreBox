@@ -1343,6 +1343,16 @@ def main() -> int:
     args = ap.parse_args()
 
     cfg_path = (args.config or appinfo.CONFIG).resolve()
+    lock = appinfo.InstanceLock(cfg_path)
+    if not lock.acquire():
+        url = lock.running_url()
+        if not url:
+            log("LoreBox 已經在執行，但還沒有回應；請稍候再試，或先關閉另一個 LoreBox")
+            return 1
+        log(f"LoreBox 已經在執行，改為開啟它的視窗：{url}")
+        if not args.no_browser:
+            open_window(url)
+        return 0
     cfg = appinfo.load_config(args.config)   # data\config.json 不存在或損毀時自動重建
     try:
         app = App(cfg, args.offline, cfg_path)
@@ -1363,6 +1373,7 @@ def main() -> int:
         return 1
     app.httpd.daemon_threads = True
     url = f"http://127.0.0.1:{port}/"
+    lock.write(url)
     log(f"{appinfo.TITLE} 網頁版：{url}")
 
     if not args.offline:

@@ -6,6 +6,7 @@ import http.server
 import json
 import os
 import shutil
+import subprocess
 import sys
 import threading
 import urllib.parse
@@ -57,6 +58,19 @@ class ServerTests(unittest.TestCase):
                                                     "driver": "560.0"}], "ram_gb": 16, "cpu": "Test", "threads": 8})}
         cls.srv = AppServer("--offline", "--port", "8790", "--config", str(cls.cfg), env=env,
                             log=_paths.OUT / "test_server.log")
+
+    def test_single_instance(self):
+        """同一份設定再啟動一次：不另開伺服器，回報（並開啟）執行中那一個的網址後結束。"""
+        second = AppServer("--offline", "--port", "8796", "--config", str(self.cfg))
+        self.assertEqual(second.proc.wait(30), 0)
+        self.assertEqual(second.url, self.srv.url)
+        self.assertTrue(any("已經在執行" in x for x in second.lines), second.lines)
+        # 終端機版也不能同時執行
+        r = subprocess.run([str(_paths.PYTHON), "-I", "-B", str(_paths.SRC / "main.py"), "--offline",
+                            "--config", str(self.cfg)], capture_output=True, timeout=60,
+                           env={**os.environ, "PYTHONIOENCODING": "utf-8"}, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("已經在執行", r.stdout.decode("utf-8"))
 
     @classmethod
     def tearDownClass(cls):

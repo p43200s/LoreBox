@@ -152,3 +152,48 @@ def sandbox() -> None:
     os.environ["PYTHONNOUSERSITE"] = "1"
     import tempfile
     tempfile.tempdir = None   # 讓 tempfile 重新讀取 TEMP
+
+
+class InstanceLock:
+    """同一份設定只允許一個 LoreBox 在執行（避免兩個都載入模型、搶著寫同一個自動存檔）。
+    鎖住設定檔旁的 <設定檔名>.lock（行程結束時系統自動解鎖），檔案內容是執行中那一個的網址。"""
+
+    def __init__(self, cfg_path: Path):
+        self.path = cfg_path.with_name(cfg_path.stem + ".lock")
+        self.f = None
+
+    def acquire(self) -> bool:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        f = os.fdopen(os.open(self.path, os.O_RDWR | os.O_CREAT), "r+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                f.seek(4096)   # 鎖在內容之後的位元組：別的行程還讀得到網址
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            return False
+        self.f = f
+        self.write("")
+        return True
+
+    def write(self, url: str) -> None:
+        self.f.seek(0)
+        self.f.truncate()
+        self.f.write(url.encode("utf-8"))
+        self.f.flush()
+
+    def running_url(self, timeout: float = 20) -> str:
+        """另一個執行中的網址（它可能還在啟動，最多等 timeout 秒）。"""
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                url = self.path.read_text(encoding="utf-8").strip()
+            except OSError:
+                url = ""
+            if url or time.monotonic() > end:
+                return url
+            time.sleep(0.3)

@@ -12,6 +12,7 @@ __pycache__/
 /data/legacy/
 /data/exports/
 /data/config.json
+/data/*.lock
 /data/config.json.bad-*
 /data/models_user.json
 /data/worlds/UI測試世界/

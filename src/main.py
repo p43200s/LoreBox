@@ -402,6 +402,12 @@ def main() -> int:
     ap.add_argument("--config", type=Path, help="改用其他設定檔（測試用）")
     args = ap.parse_args()
 
+    if not args.script:   # 和網頁版（或另一個終端機版）同時執行會搶著寫同一個自動存檔
+        lock = appinfo.InstanceLock((args.config or appinfo.CONFIG).resolve())
+        if not lock.acquire():
+            url = lock.running_url(timeout=0)
+            print("LoreBox 已經在執行" + (f"（{url}）" if url else "") + "，請先關閉它再開終端機版。")
+            return 1
     cfg = load_config(args.config)
     if SAVES.is_dir():
         for msg in saves.migrate_autosaves(SAVES, AUTOSAVE):
