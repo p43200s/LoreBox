@@ -78,10 +78,12 @@ def _read(p: Path):
         raise WorkshopError(f"{p.name} JSON 格式錯誤：第 {e.lineno} 行 {e.msg}") from None
 
 
-def _name_of(p: Path) -> str:
+def _name_of(p: Path, fallback: str | None = None) -> str:
+    """檔案裡的 name；沒寫時用 fallback（沒給時用檔名）。"""
+    fallback = fallback or p.stem
     try:
         obj = json.loads(p.read_text(encoding="utf-8-sig"))
-        return str(obj.get("name") or p.stem) if isinstance(obj, dict) else p.stem
+        return str(obj.get("name") or fallback) if isinstance(obj, dict) else fallback
     except (OSError, json.JSONDecodeError):
         return p.stem + "（讀取失敗）"
 
@@ -100,7 +102,12 @@ def _entities(wd: Path, kind: str, scenario: str | None) -> list[dict]:
     for p in sorted(wd.glob("*.json")):
         info = classify_file(p.name)
         if info and info["kind"] == kind and info.get("scenario") == scenario:
-            item = {"id": info["id"], "name": _name_of(p), "path": p.name}
+            fallback = info["id"]
+            if scenario:   # 劇本覆寫世界的人物、地點時常常只寫要改的欄位：沒寫名稱就沿用世界的
+                base = wd / file_name(kind, None, info["id"])
+                if base.is_file():
+                    fallback = _name_of(base, info["id"])
+            item = {"id": info["id"], "name": _name_of(p, fallback), "path": p.name}
             if kind == "character":
                 item["minor"] = _is_minor(p)
             out.append(item)

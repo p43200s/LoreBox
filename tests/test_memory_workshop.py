@@ -115,6 +115,8 @@ class WorkshopTests(unittest.TestCase):
         self.assertIn({"id": "巴林", "name": "巴林", "path": "chr_巴林.json", "minor": False}, world["characters"])
         scen = next(x for x in world["scenarios"] if x["path"] == "scn_集結啟程.json")
         self.assertEqual(scen["files"]["events"], "scn_集結啟程__events.json")
+        # 劇本只覆寫出口、沒寫名稱的地點：顯示世界的名稱，不是檔名
+        self.assertIn({"id": "迷霧森林", "name": "迷霧森林", "path": "scn_集結啟程__loc_迷霧森林.json"}, scen["locations"])
         v = workshop.validate(self.data, W)
         self.assertIn("沒有任何出口", str(v))
         self.assertEqual(workshop.references(self.data, W, rel), [])
