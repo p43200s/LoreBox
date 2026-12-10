@@ -148,6 +148,15 @@ def scenario_catalog() -> list[dict]:
     return out
 
 
+def load_error_text(e: Exception) -> str:
+    """讀檔失敗的原因給玩家看：已知的錯誤直接顯示，其他的附上類型（詳細內容在 app.log）。"""
+    if isinstance(e, (ValueError, FileNotFoundError)) and not isinstance(e, json.JSONDecodeError):
+        return str(e)
+    if isinstance(e, json.JSONDecodeError):
+        return "檔案內容損毀"
+    return f"{type(e).__name__}：{e}（詳見 app.log）"
+
+
 def next_chapters(scen, protagonist: str) -> list[dict]:
     """接續這個劇本的章節（同一世界、continues 寫了它）：[{id, name, protagonist}]；
     protagonist 是同一位主角能在下一章扮演時的 id，否則空字串（用下一章的預設主角）。"""
@@ -236,6 +245,7 @@ class App:
         self.llm: LLMClient | None = None
         self.engine = {"state": "offline" if offline else "loading", "message": "離線模式（點人名、地點、物品選擇行動）" if offline else "準備載入模型…"}
         self.debug = False   # 除錯資訊（只限這次執行，不寫入設定檔）
+        self.load_problem = ""   # 啟動時自動存檔讀不進來的原因（主選單提示；原檔已改名保留）
         self.game = self._initial_game()
         # 開著的視窗：client id → {"page", "beat", "bye"}；全部關閉時伺服器才結束（同時開兩個視窗也算得出來）
         self.clients: dict[str, dict] = {}
@@ -264,7 +274,11 @@ class App:
             try:
                 return Game.load(AUTOSAVE, DATA, None, self.cfg)
             except Exception as e:
-                log(f"自動存檔讀取失敗，開新局：{e}")
+                # 原檔改名保留（不會被新局的自動存檔蓋掉），主選單告訴玩家原因
+                kept = SAVES / f"autosave.讀取失敗-{time.strftime('%Y%m%d-%H%M%S')}.json"
+                AUTOSAVE.replace(kept)
+                self.load_problem = f"自動存檔讀不進來（{load_error_text(e)}），已改名保留為 {kept.name}，先開新局。"
+                log(f"{self.load_problem}\n{traceback.format_exc()}")
         return Game(load_scenario(DATA, self.cfg["game"]["scenario"]), None, self.cfg)
 
     # --- 推論引擎 ---
@@ -653,6 +667,7 @@ class App:
             "next_chapters": self.next_chapters() if s.get("ending") else [],
             "legacy": leg if leg.get("ending") or leg.get("summary") else None,   # 這一局帶入的上一章傳承
             "upgraded_from": g.upgraded_from,
+            "load_notes": g.load_notes,   # 讀檔時因世界改過而做的調整（玩一回合後清空）
             "turns": [turn_view(t) for t in g.turns],
             "memory": {"window": ms["window"], "summary": ms["summary"], "summary_count": ms["summary_count"],
                        "busy": ms["busy"], "chronicle": ms["chronicle"], "log": ms["log"]},
@@ -754,6 +769,7 @@ class App:
         return {"scenario": g.scen.name, "scenario_id": g.scen.id, "player": s["player"]["name"],
                 "time": time_text(g.scen, s), "turns": len(g.turns) - 1,
                 "ending": (s.get("ending") or {}).get("name"),
+                "load_problem": self.load_problem,
                 "pages": sorted(set(self.alive_pages().values()))}
 
     def shutdown(self) -> None:
@@ -1033,7 +1049,12 @@ class Handler(BaseHTTPRequestHandler):
             if p is None:
                 return self.error("找不到存檔")
             g.wait_memory()
-            app.game = Game.load(p, DATA, app.llm, app.cfg)
+            try:
+                app.game = Game.load(p, DATA, app.llm, app.cfg)
+            except Exception as e:   # 目前的遊戲不受影響
+                log(f"讀檔失敗：{p.name}\n{traceback.format_exc()}")
+                return self.error(f"這個存檔讀不進來：{load_error_text(e)}")
+            app.load_problem = ""
             return self.send_json(app.view())
         if path == "/api/card":
             return self.send_json({"card": app.edit_card(body), "view": app.view()})

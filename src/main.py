@@ -370,10 +370,16 @@ class CLI:
         if path is None:
             self.out("（找不到該存檔）")
             return
-        self.game = Game.load(path, DATA, self.game.llm, self.cfg)
+        try:
+            self.game = Game.load(path, DATA, self.game.llm, self.cfg)
+        except Exception as e:   # 目前的遊戲不受影響
+            self.out(f"（這個存檔讀不進來：{e}）")
+            return
         self.out(f"（已讀取 {arg}）\n\n{self.game.turns[-1]['narration']}\n")
         if self.game.upgraded_from:
             self.out(f"（舊格式存檔第 {self.game.upgraded_from} 版，已自動升級；原檔備份為 .bak）")
+        if self.game.load_notes:
+            self.out("（世界設定改過，存檔已自動調整：" + "；".join(self.game.load_notes) + "）")
         self.out(self.status_line())
 
 
@@ -424,9 +430,17 @@ def main() -> int:
             return 1
         llm = LLMClient(server.port, no_think=bool(cfg["server"].get("disable_thinking", True)))
 
+    game = None
     if resume:
-        game = Game.load(AUTOSAVE, DATA, llm, cfg)
-    else:
+        try:
+            game = Game.load(AUTOSAVE, DATA, llm, cfg)
+            if game.load_notes:
+                print("世界設定改過，存檔已自動調整：" + "；".join(game.load_notes))
+        except Exception as e:   # 原檔改名保留，不會被新局的自動存檔蓋掉
+            kept = SAVES / f"autosave.讀取失敗-{time.strftime('%Y%m%d-%H%M%S')}.json"
+            AUTOSAVE.replace(kept)
+            print(f"自動存檔讀不進來（{e}），已改名保留為 {kept.name}，先開新局。")
+    if game is None:
         legacy = None
         if args.legacy:
             found = game_export.find_legacy(appinfo.LEGACY, scen)

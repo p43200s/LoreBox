@@ -208,6 +208,64 @@ class GameTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             saves.check_version({"version": saves.SAVE_VERSION + 1})
 
+    def test_load_after_world_changed(self):
+        """世界刪改過人物、地點、物品、欄位、時段後，舊存檔仍讀得進來，並說明做了哪些調整。"""
+        self.game.play("測試", lambda t: None, forced=self.first_action())
+        d = _paths.temp_dir(self)
+        path = self.game.save(d / f"{SID}__t.json")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        npc = next(iter(self.game.state["npcs"]))
+        for st in saves.snapshots(data):   # 模擬世界改過：存檔裡有世界已經沒有的東西
+            ghost = {**st["npcs"][npc], "id": "幽靈", "name": "幽靈"}
+            st["npcs"]["幽靈"] = ghost
+            del st["npcs"][npc]            # 也模擬世界新增了人物（存檔裡沒有）
+            st["party"] = ["幽靈"]
+            st["location"] = "消失的城"
+            st["inv"]["失傳寶珠"] = 1
+            st["player"]["status"]["舊狀態"] = 3
+            st["time"]["slot"] = 99
+            st["mode"] = {"id": "不存在的模式", "with": [], "since": 0}
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        g2 = Game.load(path, _paths.DATA, None, config())
+        s = g2.state
+        self.assertNotIn("幽靈", s["npcs"])
+        self.assertIn(npc, s["npcs"])
+        self.assertEqual(s["party"], [])
+        self.assertIn(s["location"], self.scen.locations)
+        self.assertNotIn("失傳寶珠", s["inv"])
+        self.assertNotIn("舊狀態", s["player"]["status"])
+        self.assertLess(s["time"]["slot"], len(self.scen.time_slots))
+        self.assertIsNone(s["mode"])
+        self.assertTrue(any("幽靈" in n for n in g2.load_notes))
+        g2.undo()                                    # 撤回讀到的舊快照也已調整過
+        self.assertIn(g2.state["location"], self.scen.locations)
+        g2.play("測試", lambda t: None, forced={"action": available_actions(self.scen, g2.state)[0][0]["id"],
+                                                 "target": available_actions(self.scen, g2.state)[0][1][0]})
+        self.assertEqual(g2.load_notes, [])
+        data["turns"][-1]["state"]["player"]["id"] = "不存在的主角"
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "主角"):
+            Game.load(path, _paths.DATA, None, config())
+
+    def test_broken_autosave_kept(self):
+        """啟動時自動存檔讀不進來：原檔改名保留（不會被新局蓋掉），並記下原因給主選單顯示。"""
+        from unittest import mock
+        import app
+        d = _paths.temp_dir(self)
+        auto = d / "autosave.json"
+        auto.write_text("{壞掉", encoding="utf-8")
+        a = app.App.__new__(app.App)   # 只測啟動時載入存檔的部分
+        a.cfg, a.load_problem = config(), ""
+        a.cfg["game"]["scenario"] = SID
+        with mock.patch.object(app, "SAVES", d), mock.patch.object(app, "AUTOSAVE", auto),                 mock.patch.object(app, "log", lambda m: None):
+            g = a._initial_game()
+        self.assertEqual(g.scen.id, SID)
+        self.assertFalse(auto.exists())
+        kept = list(d.glob("autosave.讀取失敗-*.json"))
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0].read_text(encoding="utf-8"), "{壞掉")
+        self.assertIn("損毀", a.load_problem)
+
     def test_migrate_autosaves(self):
         """舊版每個劇本各一份自動存檔：最新的變成 autosave.json，其餘改名保留，不刪任何進度。"""
         import os

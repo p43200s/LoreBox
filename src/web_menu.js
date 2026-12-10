@@ -36,6 +36,8 @@ async function refreshCurrent() {
       `${current.scenario}・${current.player}・${current.ending ? "已結局：" + current.ending : current.time}`;
   }
   $("#new-warn").hidden = !has;
+  $("#load-problem").hidden = !current.load_problem;
+  $("#load-problem").textContent = current.load_problem || "";
 }
 
 // === 開始新局 ===

@@ -15,6 +15,7 @@
     <nav id="menu">
       <h1>{{APP_NAME}} <span class="ver">V{{APP_VERSION}}</span></h1>
       <div class="sub">AI 說書人互動故事</div>
+      <div id="load-problem" class="notice" hidden></div>
       <button id="btn-continue" class="item" hidden>
         繼續遊戲<small id="continue-info"></small>
       </button>
@@ -50,7 +51,7 @@
         <div id="new-preview" class="preview" hidden></div>
         <label id="new-legacy-row" hidden>上一章的傳承<select id="new-legacy"></select></label>
         <p id="new-legacy-tools" class="small" hidden><button type="button" id="btn-legacy-export" class="link">匯出這份傳承</button>（複製到 data\exports，可以分享給別人放進他的 data\legacy 接續遊玩）<span id="legacy-export-result"></span></p>
-        <p id="new-warn" class="small" hidden>目前的進度已自動存檔，開新局後可以從「讀取紀錄」找回（自動存檔）。</p>
+        <p id="new-warn" class="small" hidden>自動存檔只有一份：開新局後玩了第一回合，目前進度的自動存檔就會被新局取代。想保留請先在遊戲中存檔。</p>
         <div class="btns"><button id="btn-new" class="primary">開始</button></div>
       </div>
 

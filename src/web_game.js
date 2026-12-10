@@ -1245,6 +1245,7 @@ function onShow() {
   refresh().then(() => {
     $("#input").focus();
     if (view?.upgraded_from) notice(`這個存檔是舊格式（第 ${view.upgraded_from} 版），已自動升級；原檔備份為 .bak。`);
+    if (view?.load_notes?.length) notice("世界設定改過，存檔已自動調整：" + view.load_notes.join("；"));
   }).catch((e) => notice("無法連線遊戲伺服器：" + e.message));
 }
 

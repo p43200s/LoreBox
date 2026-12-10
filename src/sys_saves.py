@@ -95,3 +95,88 @@ def upgrade(scen: Scenario, data: dict, path: Path | None = None) -> list[int]:
     data["version"] = v
     data["scenario"] = scen.id
     return steps
+
+
+# === 世界改過之後讀舊存檔 ===
+
+def reconcile(scen: Scenario, state: dict) -> list[str]:
+    """把存檔狀態對齊目前的世界（工坊刪改了人物、地點、欄位、時段、物品之後，舊存檔仍讀得進來）。
+    就地修改，回傳給玩家看的說明（同一件事只說一次）。主角被刪掉時沒辦法接續，丟出 ValueError。"""
+    import game_items as items
+    from game_scenario import is_tag, stat_init, tag_option
+    from game_state import _holder
+
+    notes: list[str] = []
+    pid = state["player"]["id"]
+    if pid not in scen.characters:
+        raise ValueError(f"這個存檔的主角「{state['player'].get('name', pid)}」已經不在世界裡，沒辦法接續")
+    locs = scen.locations
+    start_loc = scen.meta["start"]["location"]
+
+    # 人物：刪掉的移除，新加的以人物卡初始值加入（先不在場，之後依行程出現）
+    npcs = state.setdefault("npcs", {})
+    for cid in [c for c in npcs if c not in scen.characters]:
+        notes.append(f"人物「{npcs[cid].get('name', cid)}」已從世界移除")
+        del npcs[cid]
+    for cid, card in scen.characters.items():
+        if cid != pid and cid not in npcs:
+            npcs[cid] = {**_holder(scen, cid, card), "location": "away"}
+            notes.append(f"新人物「{npcs[cid]['name']}」加入")
+
+    # 數值欄位：刪掉的移除、新加的補初始值；標籤狀態的值不在選項裡時回到初始值
+    for h in (state["player"], *npcs.values()):
+        for group, defs in (("skills", scen.skill_defs), ("status", scen.status_defs)):
+            vals = h.setdefault(group, {})
+            for k in [k for k in vals if k not in defs]:
+                del vals[k]
+            for k, sd in defs.items():
+                if k not in vals or (is_tag(sd) and not tag_option(sd, vals[k])):
+                    vals[k] = stat_init(sd)
+        for k, sd in scen.attr_defs.items():
+            if k not in h:
+                h[k] = stat_init(sd)
+
+    # 地點
+    if state.get("location") not in locs:
+        notes.append(f"所在地「{state.get('location')}」已不存在，移到「{locs[start_loc].get('name', start_loc)}」")
+        state["location"] = start_loc
+    if state["player"].get("home") not in locs:
+        state["player"]["home"] = start_loc
+    for h in npcs.values():
+        if h.get("location") not in locs and h.get("location") != "away":
+            h["location"] = "away"
+        ov = h.get("override")
+        if ov and ov.get("location") not in locs and ov.get("location") != "away":
+            del h["override"]
+
+    # 時間：時段或刻度變少時，停在最後一格
+    t = state["time"]
+    if t.get("slot", 0) >= len(scen.time_slots):
+        t["slot"] = len(scen.time_slots) - 1
+        notes.append("時段設定改過，時間調整到當天最後一個時段")
+    ticks = max(1, int(scen.calendar.ticks or 1))
+    if t.get("tick", 0) >= ticks:
+        t["tick"] = ticks - 1
+
+    # 引用人物、物品、模式的其他欄位
+    alive = set(npcs)
+    state["party"] = [c for c in state.get("party", []) if c in alive]
+    state["focus"] = [c for c in state.get("focus", []) if c in alive]
+    for key in ("summons", "send_offs"):
+        state[key] = [q for q in state.get(key, []) if q.get("npc") in alive]
+    every = alive | {pid}
+    state["rel"] = {a: {b: r for b, r in row.items() if b in every}
+                    for a, row in state.get("rel", {}).items() if a in every}
+    state["timers"] = {c: {s: v for s, v in row.items() if s in scen.status_defs}
+                       for c, row in state.get("timers", {}).items() if c in every}
+    cat = items.catalog(scen)
+    gone = [i for i in state.get("inv", {}) if i not in cat]
+    for i in gone:
+        del state["inv"][i]
+    if gone:
+        notes.append(f"背包裡的「{'、'.join(gone)}」已從世界移除")
+    mode = state.get("mode")
+    if mode and (mode.get("id") not in scen.modes or any(w.get("id") not in every for w in mode.get("with", []))):
+        state["mode"] = None
+        notes.append("進行中的模式已失效，回到探索")
+    return notes

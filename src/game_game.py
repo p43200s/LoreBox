@@ -38,6 +38,7 @@ class Game:
         self.legacy_dir: Path = appinfo.LEGACY   # 結局時傳承包寫到這裡（測試可改）
         self.state = copy.deepcopy(self.initial_state)
         self.upgraded_from: int | None = None   # 讀檔時從哪個舊版本升級上來（UI 可提示）
+        self.load_notes: list[str] = []   # 讀檔時因為世界改過而做的調整（UI 提示一次）
         # 第 0 筆是開場白；之後每筆是一回合的完整紀錄（含回合結束後的狀態快照）
         self.turns: list[dict] = [{"turn": 0, "input": "", "at": self._at(self.initial_state),
                                    "narration": scen.opening_for(self.initial_state["player"]["id"])}]
@@ -88,6 +89,7 @@ class Game:
         if self.state.get("ending"):
             raise InvalidAction(f"故事已經結束（{self.state['ending']['name']}），可以撤回上一回合或開新局")
         self.suggestions = []
+        self.load_notes = []   # 玩了一回合，讀檔時的調整說明不再提示
         snapshot = copy.deepcopy(self.state)
         try:
             at = self._at(self.state)
@@ -440,13 +442,17 @@ class Game:
         saves.check_version(data)
         scen = load_scenario(data_dir, saves.scenario_id(data))
         upgraded = saves.upgrade(scen, data, path)
+        # 世界改過時把每一份快照對齊目前的世界（撤回時也不會讀到不存在的人物或地點）；
         # 年齡由曆法計算，每次讀檔都依目前劇本重算（劇本修改了開場年齡時也會跟著更新）
+        notes: list[str] = []
         for st in saves.snapshots(data):
+            notes = saves.reconcile(scen, st)   # 只留最後一份（目前進度）的說明
             update_ages(scen, st)
         g = cls(scen, llm, cfg, state=data["initial_state"])
         g.turns = data["turns"]
         g.summaries = data.get("summaries", [])
         g.state = copy.deepcopy(g.turns[-1].get("state", g.initial_state))
         g.upgraded_from = upgraded[0] if upgraded else None
+        g.load_notes = notes
         return g
 

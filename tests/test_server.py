@@ -75,6 +75,22 @@ class ServerTests(unittest.TestCase):
 
     # --- 遊戲 ---
 
+    def test_a0_broken_save(self):
+        """讀不進來的存檔回傳原因（不是 500），目前的遊戲不受影響；autosave 不能當手動存檔名稱。"""
+        before = self.api("/api/current")
+        bad = appinfo.SAVES / f"{_paths.SID}__壞掉的檔.json"
+        bad.parent.mkdir(parents=True, exist_ok=True)
+        for content in ("{這不是 JSON", json.dumps({"version": 1, "scenario": "不存在.劇本", "turns": []})):
+            bad.write_text(content, encoding="utf-8")
+            with self.subTest(content=content[:10]), self.assertRaises(ApiError) as cm:
+                self.api("/api/load", {"scenario": _paths.SID, "name": "壞掉的檔"})
+            self.assertEqual(cm.exception.status, 400)
+            self.assertIn("讀不進來", str(cm.exception))
+        bad.unlink()
+        self.assertEqual(self.api("/api/current")["scenario_id"], before["scenario_id"])
+        with self.assertRaises(ApiError):
+            self.api("/api/save", {"name": "AutoSave"})
+
     def test_a_state_and_offline_turn(self):
         st = self.api("/api/state")
         self.assertTrue(st["actions"])
