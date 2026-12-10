@@ -133,17 +133,38 @@ def playable_view(scen, p: dict) -> dict:
             "location": scen.locations.get(loc, {}).get("name", loc), "opening": p.get("opening", "")}
 
 
+def world_brief(wid: str) -> tuple[str, str]:
+    """開新局的世界卡片：(世界名稱, 世界觀的開頭)。讀不到時用資料夾名稱。"""
+    try:
+        w = json.loads((DATA / "worlds" / wid / "world.json").read_text(encoding="utf-8"))
+        text = str(w.get("world") or "")
+        return str(w.get("name") or wid), text[:120] + ("…" if len(text) > 120 else "")
+    except (OSError, ValueError, AttributeError):
+        return wid, ""
+
+
 def scenario_catalog() -> list[dict]:
-    """開新局選單：劇本（含說明）與各自可選的主角（含預覽）。讀取失敗的劇本附上錯誤訊息。"""
+    """開新局選單：劇本（含說明、所屬世界）與各自可選的主角（含預覽）。讀取失敗的劇本附上錯誤訊息。
+    world／world_name／world_text：所屬世界；title：劇本自己的名稱（name 是「世界｜劇本」）；
+    continues：接續的章節名稱（有值時可以帶入傳承）。"""
     out = []
-    for sid, name in list_scenarios(DATA):
-        item = {"id": sid, "name": name, "playable": []}
+    worlds: dict[str, tuple[str, str]] = {}
+    found = list_scenarios(DATA)
+    titles = {sid: name.split("｜", 1)[-1] for sid, name in found}
+    for sid, name in found:
+        wid = sid.split(".", 1)[0]
+        if wid not in worlds:
+            worlds[wid] = world_brief(wid)
+        item = {"id": sid, "name": name, "playable": [], "world": wid, "world_name": worlds[wid][0],
+                "world_text": worlds[wid][1], "title": titles[sid]}
         try:
             scen = load_scenario(DATA, sid)
+            item["title"] = scen.name
             item["description"] = scen.meta.get("description", "")
             item["opening"] = scen.meta.get("opening", "")
             item["playable"] = [playable_view(scen, p) for p in scen.playable]
             if scen.meta.get("continues"):   # 接續的章節：列出可帶入的傳承（新的在前）
+                item["continues"] = [titles.get(f"{wid}.{c}", c) for c in scen.meta["continues"]]
                 item["legacy"] = [{"file": x["path"].name, "scenario_name": x["scenario_name"],
                                    "protagonist": x["protagonist"], "ending": x["ending"], "time": x["time"]}
                                   for x in game_export.find_legacy(LEGACY, scen)]

@@ -44,16 +44,34 @@
 
       <div data-name="new" class="pane" hidden>
         <h2>開始新局</h2>
-        <label>劇本<select id="new-scenario"></select></label>
-        <p id="new-scen-desc" class="small pre" hidden></p>
-        <div id="new-error" class="error" hidden></div>
-        <label>主角<select id="new-protagonist"></select></label>
-        <label>主角的名字<input id="new-player-name" maxlength="20" placeholder="留空＝使用人物原本的名字"></label>
-        <div id="new-preview" class="preview" hidden></div>
-        <label id="new-legacy-row" hidden>上一章的傳承<select id="new-legacy"></select></label>
-        <p id="new-legacy-tools" class="small" hidden><button type="button" id="btn-legacy-export" class="link">匯出這份傳承</button>（複製到 data\exports，可以分享給別人放進他的 data\legacy 接續遊玩）<span id="legacy-export-result"></span></p>
-        <p id="new-warn" class="small" hidden>自動存檔只有一份：開新局後玩了第一回合，目前進度的自動存檔就會被新局取代。想保留請先在遊戲中存檔。</p>
-        <div class="btns"><button id="btn-new" class="primary">開始</button></div>
+        <!-- 三步：選世界 → 選劇本 → 選主角。只有一個世界或劇本時自動跳過那一步；點步驟列可以回到前面 -->
+        <ol id="new-steps" class="steps">
+          <li><button type="button" data-step="world"><b>① 世界</b><small></small></button></li>
+          <li><button type="button" data-step="scenario"><b>② 劇本</b><small></small></button></li>
+          <li><button type="button" data-step="hero"><b>③ 主角</b><small></small></button></li>
+        </ol>
+        <div class="step" data-step="world" hidden>
+          <p class="small">要在哪個世界展開故事？</p>
+          <div id="new-worlds" class="pick-cards"></div>
+        </div>
+        <div class="step" data-step="scenario" hidden>
+          <p class="small">選一個劇本。標示「接續」的是後面的章節，可以帶入上一章的結局。</p>
+          <div id="new-scens" class="pick-cards"></div>
+        </div>
+        <div class="step" data-step="hero" hidden>
+          <div id="new-error" class="error" hidden></div>
+          <div class="hero-pick">
+            <div id="new-heroes" class="hero-list"></div>
+            <div class="hero-side">
+              <div id="new-preview" class="preview" hidden></div>
+              <label>主角的名字<input type="text" id="new-player-name" maxlength="20" placeholder="留空＝使用人物原本的名字"></label>
+              <label id="new-legacy-row" hidden>上一章的傳承<select id="new-legacy"></select></label>
+              <p id="new-legacy-tools" class="small" hidden><button type="button" id="btn-legacy-export" class="link">匯出這份傳承</button>（複製到 data\exports，可以分享給別人放進他的 data\legacy 接續遊玩）<span id="legacy-export-result"></span></p>
+              <p id="new-warn" class="small" hidden>自動存檔只有一份：開新局後玩了第一回合，目前進度的自動存檔就會被新局取代。想保留請先在遊戲中存檔。</p>
+              <div class="btns"><button id="btn-new" class="primary">開始</button></div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div data-name="saves" class="pane" hidden>

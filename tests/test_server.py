@@ -184,6 +184,10 @@ class ServerTests(unittest.TestCase):
         cat = self.api("/api/scenarios")
         sc = next(x for x in cat if not x.get("error"))
         self.assertIn("description", sc)
+        self.assertEqual((sc["world"], sc["world_name"]), (_paths.WORLD, "赤焰龍谷"))
+        self.assertTrue(sc["world_text"] and sc["title"] and "｜" not in sc["title"])
+        nxt = next(x for x in cat if x.get("continues"))
+        self.assertIn("legacy", nxt)
         self.assertTrue({"brief", "desc", "location", "opening"} <= set(sc["playable"][0]))
         # 遊戲設定寫入 config.json 後立即作用在目前的遊戲（不必開新局）；/api/settings 只剩除錯開關
         self.api("/api/config", {"values": {"game.show_chance": False, "game.nsfw": True}})

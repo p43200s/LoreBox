@@ -422,12 +422,52 @@ class WebUITests(unittest.TestCase):
         self.api_new()
         self.no_errors(p)
 
-    def test_4c_new_game_preview(self):
+    def test_4c_new_game_steps(self):
+        """開新局三步：只有一個世界時跳過選世界，直接選劇本（卡片）→ 選主角（清單＋預覽）；步驟列可以點回去。"""
         p = self.go("menu")
         p.click('#scr-menu [data-panel="new"]')
-        p.wait("!document.querySelector('#new-preview').hidden", 10)
+        step = "document.querySelector('#scr-menu .step:not([hidden])').dataset.step"
+        p.wait(f"{step} === 'scenario' && document.querySelectorAll('#new-scens .pick').length === 2", 10)
+        self.assertTrue(p.js("document.querySelector('#new-steps [data-step=world]').disabled"))
+        self.assertEqual(p.js("document.querySelector('#new-steps [data-step=world] small').textContent"), "赤焰龍谷")
+        self.assertIn("接續", p.js("document.querySelector('#new-scens').textContent"))
+        p.screenshot(SHOTS / "11a_new_scenario.png")
+        p.click(f'#new-scens .pick[data-id="{_paths.SID}"]')
+        p.wait(f"{step} === 'hero' && !document.querySelector('#new-preview').hidden", 10)
         self.assertIn("起始地點", p.js("document.querySelector('#new-preview').textContent"))
-        p.screenshot(SHOTS / "11_new_preview.png")
+        heroes = p.js("[...document.querySelectorAll('#new-heroes .hero:not(.custom)')].map(b => b.dataset.id)")
+        self.assertGreater(len(heroes), 1)
+        self.assertTrue(p.js("document.querySelector('#new-heroes .hero.custom').disabled"))
+        p.click(f'#new-heroes .hero[data-id="{heroes[1]}"]')
+        p.wait(f"document.querySelector('#new-heroes .hero.chosen').dataset.id === '{heroes[1]}'", 5)
+        p.screenshot(SHOTS / "11b_new_hero.png")
+        p.click("#new-steps [data-step=scenario]")
+        p.wait(f"{step} === 'scenario'", 5)
+        self.no_errors(p)
+
+    def test_4d_new_game_worlds(self):
+        """有兩個以上的世界時先選世界；選了只有一個劇本的世界就直接到選主角，開始後玩的是那個劇本。"""
+        dst = _paths.DATA / "worlds" / "mini"
+        shutil.copytree(_paths.TESTS / "fixtures" / "worlds" / "mini", dst)
+        self.addCleanup(shutil.rmtree, dst, True)
+        p = self.go("menu")
+        p.click('#scr-menu [data-panel="new"]')
+        step = "document.querySelector('#scr-menu .step:not([hidden])').dataset.step"
+        p.wait(f"{step} === 'world' && document.querySelectorAll('#new-worlds .pick').length === 2", 10)
+        p.screenshot(SHOTS / "11c_new_world.png")
+        p.click('#new-worlds .pick[data-id="mini"]')
+        p.wait(f"{step} === 'hero' && !document.querySelector('#new-preview').hidden", 10)
+        self.assertTrue(p.js("document.querySelector('#new-steps [data-step=scenario]').disabled"))
+        self.assertEqual(p.js("document.querySelector('#new-steps [data-step=scenario] small').textContent"), "Night Watch")
+        p.click("#new-steps [data-step=world]")
+        p.wait(f"{step} === 'world'", 5)
+        p.click('#new-worlds .pick[data-id="mini"]')
+        p.wait(f"{step} === 'hero'", 5)
+        p.js("window.confirm = () => true")
+        p.click("#btn-new")
+        p.wait("!document.querySelector('#scr-game').hidden", 15)
+        self.assertEqual(self.srv.api("/api/current")["scenario_id"], "mini.night")
+        self.srv.api("/api/new", {"scenario": _paths.SID})
         self.no_errors(p)
 
     def test_5_workshop(self):

@@ -10,6 +10,7 @@ const $ = (sel) => root.querySelector(sel);
 const { api, el } = LB;
 let current = null;     // /api/current
 let scenarios = [];     // /api/scenarios
+const pick = { world: "", scenario: "", hero: "" };   // 開新局三步各自選了什麼
 
 
 function showPanel(name) {
@@ -42,29 +43,126 @@ async function refreshCurrent() {
 
 // === 開始新局 ===
 
+// 三步：① 世界（卡片）② 劇本（卡片）③ 主角（清單＋預覽＋名字＋傳承）。
+// 只有一個選擇的步驟自動跳過（步驟列上顯示選了什麼，不能點）；已經走過的步驟可以點回去改。
+
+const worldList = () => {
+  const seen = new Map();
+  for (const s of scenarios) {
+    if (!seen.has(s.world)) seen.set(s.world, { id: s.world, name: s.world_name, text: s.world_text, scens: [] });
+    seen.get(s.world).scens.push(s);
+  }
+  return [...seen.values()];
+};
+const scenOf = () => scenarios.find((x) => x.id === pick.scenario);
+const choices = (step) => step === "world" ? worldList().length
+  : step === "scenario" ? scenarios.filter((s) => s.world === pick.world).length : 2;
+
 async function fillNew() {
   scenarios = await api("/api/scenarios");
-  const sel = $("#new-scenario");
-  sel.replaceChildren(...scenarios.map((s) => {
-    const o = el("option", null, s.error ? `${s.name}（有錯誤）` : s.name);
-    o.value = s.id;
-    o.selected = current && s.id === current.scenario_id;
-    return o;
+  // 預設選目前這一局的世界與劇本（卡片上標出來），從第一個需要選的步驟開始
+  const cur = current && scenarios.find((s) => s.id === current.scenario_id);
+  pick.world = cur ? cur.world : "";
+  pick.scenario = cur ? cur.id : "";
+  pick.hero = "";
+  if (!scenarios.length) {
+    $("#new-worlds").replaceChildren(el("p", "small", "（找不到任何劇本：請先到自訂工坊建立世界與劇本）"));
+    return goStep("world");
+  }
+  if (choices("world") === 1) pick.world = scenarios[0].world;
+  if (pick.world && choices("scenario") === 1) pick.scenario = scenarios.find((s) => s.world === pick.world).id;
+  goStep(choices("world") > 1 ? "world" : choices("scenario") > 1 ? "scenario" : "hero");
+}
+
+function goStep(step) {
+  for (const d of root.querySelectorAll(".pane[data-name=new] .step")) d.hidden = d.dataset.step !== step;
+  const order = ["world", "scenario", "hero"];
+  const at = order.indexOf(step);
+  const w = worldList().find((x) => x.id === pick.world);
+  const s = scenOf();
+  const label = { world: w ? w.name : "", scenario: at > 0 && s ? s.title : "", hero: "" };
+  for (const b of root.querySelectorAll("#new-steps button")) {
+    const i = order.indexOf(b.dataset.step);
+    b.classList.toggle("now", i === at);
+    b.classList.toggle("done", i < at);
+    b.disabled = i >= at || choices(b.dataset.step) <= 1;
+    b.querySelector("small").textContent = i < at ? label[b.dataset.step] : "";
+  }
+  if (step === "world") fillWorlds();
+  if (step === "scenario") fillScens();
+  if (step === "hero") fillPlayable();
+}
+
+function pickCard(title, body, chosen, onPick) {
+  const b = el("button", "pick" + (chosen ? " chosen" : ""));
+  b.type = "button";
+  b.append(el("div", "title", title));
+  if (body) b.append(body);
+  b.onclick = onPick;
+  return b;
+}
+
+function fillWorlds() {
+  $("#new-worlds").replaceChildren(...worldList().map((w) => {
+    const body = el("div");
+    if (w.text) body.append(el("div", "small clamp", w.text));
+    body.append(el("div", "small meta", `${w.scens.length} 個劇本`));
+    const c = pickCard(w.name, body, w.id === pick.world, () => {
+      if (pick.world !== w.id) pick.scenario = "";
+      pick.world = w.id;
+      if (w.scens.length === 1) pick.scenario = w.scens[0].id;
+      goStep(w.scens.length === 1 ? "hero" : "scenario");
+    });
+    c.dataset.id = w.id;
+    return c;
   }));
-  sel.onchange = fillPlayable;
-  fillPlayable();
+}
+
+function fillScens() {
+  // 接續別的劇本的章節排在後面（第一章在前）
+  const list = scenarios.filter((s) => s.world === pick.world)
+    .sort((a, b) => (a.continues ? 1 : 0) - (b.continues ? 1 : 0));
+  $("#new-scens").replaceChildren(...list.map((s) => {
+    const body = el("div");
+    if (s.error) body.append(el("div", "error clamp", "有錯誤：" + s.error));
+    else if (s.description) body.append(el("div", "small clamp", s.description));
+    if (s.continues) {
+      const n = (s.legacy || []).length;
+      body.append(el("div", "small meta tag-legacy",
+        `接續「${s.continues.join("、")}」・${n ? `有 ${n} 份傳承可帶入` : "還沒有可帶入的傳承"}`));
+    }
+    if (!s.error) body.append(el("div", "small meta", s.playable.map((p) => p.name).join("、")));
+    const c = pickCard(s.title, body, s.id === pick.scenario, () => {
+      if (pick.scenario !== s.id) pick.hero = "";
+      pick.scenario = s.id;
+      goStep("hero");
+    });
+    c.dataset.id = s.id;
+    if (s.error) c.classList.add("bad");
+    return c;
+  }));
 }
 
 function fillPlayable() {
-  const s = scenarios.find((x) => x.id === $("#new-scenario").value);
-  $("#new-scen-desc").hidden = !(s && s.description);
-  $("#new-scen-desc").textContent = (s && s.description) || "";
-  $("#new-protagonist").replaceChildren(...(s && !s.error ? s.playable : []).map((p) => {
-    const o = el("option", null, p.name);
-    o.value = p.id;
-    return o;
-  }));
-  $("#new-protagonist").onchange = fillPreview;
+  const s = scenOf();
+  const heroes = (s && !s.error && s.playable) || [];
+  if (!heroes.some((p) => p.id === pick.hero)) pick.hero = heroes.length ? heroes[0].id : "";
+  const list = heroes.map((p) => {
+    const b = el("button", "hero" + (p.id === pick.hero ? " chosen" : ""));
+    b.type = "button";
+    b.dataset.id = p.id;
+    const who = [p.gender, p.age != null ? `${p.age} 歲` : ""].filter(Boolean).join("・");
+    b.append(el("div", "title", p.name), el("div", "small", who || " "));
+    b.onclick = () => { pick.hero = p.id; fillPlayable(); };
+    return b;
+  });
+  // 預留：之後開放臨時自訂主角
+  const custom = el("button", "hero custom", "＋自創主角");
+  custom.type = "button";
+  custom.disabled = true;
+  custom.title = "之後開放";
+  custom.append(el("div", "small", "之後開放"));
+  $("#new-heroes").replaceChildren(...list, custom);
   fillPreview();
   const legacy = (s && !s.error && s.legacy) || null;   // 接續的章節：可以帶入上一章的傳承
   $("#new-legacy-row").hidden = !legacy;
@@ -78,18 +176,23 @@ function fillPlayable() {
   $("#new-legacy").onchange();
   $("#new-error").hidden = !(s && s.error);
   $("#new-error").textContent = (s && s.error) || "";
-  $("#btn-new").disabled = !s || !!s.error;
+  if (s && !s.error && !heroes.length) {
+    $("#new-error").hidden = false;
+    $("#new-error").textContent = "這個劇本沒有可以扮演的主角。";
+  }
+  $("#btn-new").disabled = !s || !!s.error || !pick.hero;
 }
 
 // 主角預覽：簡介、給說書人的描述、起始地點、開場白（主角專屬的優先，否則劇本的）
 function fillPreview() {
-  const s = scenarios.find((x) => x.id === $("#new-scenario").value);
-  const p = s && !s.error && s.playable.find((x) => x.id === $("#new-protagonist").value);
+  const s = scenOf();
+  const p = s && !s.error && s.playable.find((x) => x.id === pick.hero);
   const box = $("#new-preview");
   box.hidden = !p;
   if (!p) return;
   const who = [p.gender, p.age != null ? `${p.age} 歲` : ""].filter(Boolean).join("・");
   box.replaceChildren(el("div", "title", p.name + (who ? `（${who}）` : "")));
+  box.append(el("div", "small", `${s.world_name}｜${s.title}`));
   if (p.brief) box.append(el("div", null, p.brief));
   for (const d of p.desc) {
     const row = el("div", "small");
@@ -128,7 +231,7 @@ async function startNew() {
   if (!confirmReplace("開始新局")) return;
   $("#btn-new").disabled = true;
   try {
-    await api("/api/new", { scenario: $("#new-scenario").value, protagonist: $("#new-protagonist").value,
+    await api("/api/new", { scenario: pick.scenario, protagonist: pick.hero,
       player_name: $("#new-player-name").value.trim(),
       legacy: $("#new-legacy-row").hidden ? "" : $("#new-legacy").value });
     LB.show("game", { reload: true });
@@ -231,6 +334,7 @@ function bind() {
   $("#btn-continue").onclick = () => LB.show("game");
   $("#btn-workshop").onclick = () => LB.show("workshop");
   $("#btn-new").onclick = startNew;
+  for (const b of root.querySelectorAll("#new-steps button")) b.onclick = () => goStep(b.dataset.step);
   $("#btn-legacy-export").onclick = exportLegacy;
   $("#btn-quit").onclick = quit;
   $("#btn-env").onclick = () => Settings.open();
