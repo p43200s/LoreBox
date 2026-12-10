@@ -364,6 +364,14 @@ class GameFlowTests(unittest.TestCase):
         self.assertEqual(export.find_legacy(game.legacy_dir, scen), [])   # 第一章沒有 continues
         g2 = Game(ch2, None, appinfo.default_config(), legacy=export.read_legacy(found[0]["path"]))
         self.assertEqual(g2.state["inv"].get("治療藥水"), game.state["inv"]["治療藥水"])
+        # 撤回結局回合：傳承包一起刪除；再達成一次只會有一份
+        game.undo()
+        self.assertEqual(export.find_legacy(game.legacy_dir, ch2), [])
+        game.play("x", lambda t: None, forced={"action": "撿起", "target": "object:補給箱"})
+        game.undo()
+        rec = game.play("x", lambda t: None, forced={"action": "撿起", "target": "object:補給箱"})
+        self.assertEqual(len(export.find_legacy(game.legacy_dir, ch2)), 1)
+        self.assertTrue((game.legacy_dir / rec["legacy"]).is_file())
 
 
 class PartyTests(unittest.TestCase):

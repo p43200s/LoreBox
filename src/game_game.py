@@ -223,6 +223,11 @@ class Game:
         if len(self.turns) < 2:
             return None
         removed = self.turns.pop()
+        if removed.get("legacy"):   # 撤回結局：這個結局的傳承包一起刪除，下一章不會帶入沒發生的結局
+            try:
+                (self.legacy_dir / removed["legacy"]).unlink(missing_ok=True)
+            except OSError:
+                pass
         overrides = self.state.get("overrides")   # 玩家改的人物卡文字屬於這一局的設定，不跟著撤回
         self.state = copy.deepcopy(self._snapshot())
         self.state["overrides"] = overrides

@@ -101,8 +101,12 @@ def legacy_package(scen: Scenario, state: dict) -> dict:
 def write_legacy(pkg: dict, folder: Path) -> Path:
     """傳承包存成 data/legacy/<世界>.<劇本>__<主角>__<時間>.json（同一章可以有很多份：不同主角、不同結局）。"""
     folder.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    path = folder / (safe_name(f"{pkg['world']}.{pkg['scenario']}__{pkg['protagonist']}__{stamp}") + ".json")
+    now = time.time()
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now)) + f"-{int(now * 1000) % 1000:03d}"
+    base = safe_name(f"{pkg['world']}.{pkg['scenario']}__{pkg['protagonist']}__{stamp}")
+    path, n = folder / f"{base}.json", 2
+    while path.exists():   # 同一毫秒寫兩份也不互相覆蓋
+        path, n = folder / f"{base}-{n}.json", n + 1
     path.write_text(json.dumps(pkg, ensure_ascii=False, indent=1), encoding="utf-8")
     return path
 
