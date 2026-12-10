@@ -653,7 +653,9 @@ async function submit(body) {
   setPending(null);
   renderSuggestions([]);
   scrollBottom(true);
-  await runStream("/api/turn", body, div);
+  if (await runStream("/api/turn", body, div) === "cancelled" && text && !$("#input").value) {
+    $("#input").value = text;   // 取消了：把玩家寫的字放回去，可以修改後再送出
+  }
 }
 
 async function reroll() {
@@ -670,6 +672,7 @@ async function runStream(path, body, div) {
   let text = "";
   const narr = div._parts.narr;
   let failed = false;
+  let cancelled = false;
   try {
     await stream(path, body, (ev) => {
       switch (ev.type) {
@@ -702,6 +705,9 @@ async function runStream(path, body, div) {
           failed = true;
           notice(ev.message);
           break;
+        case "cancelled":
+          failed = cancelled = true;
+          break;
         case "state":
           view = ev.view;
           break;
@@ -715,12 +721,14 @@ async function runStream(path, body, div) {
   setBusy(false);
   if (failed) {
     await refresh(true);  // 回合不成立：以伺服器狀態重畫
+    if (cancelled) notice(path === "/api/reroll" ? "已取消重寫，保留原本的敘事。" : "已取消這一回合。");
   } else {
     renderSide();
     linkLast();
     scrollBottom();
   }
   $("#input").focus();
+  return cancelled ? "cancelled" : failed ? "failed" : "ok";
 }
 
 async function simple(path, body) {

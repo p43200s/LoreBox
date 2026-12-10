@@ -89,7 +89,7 @@ import ws_workshop as workshop  # noqa: E402
 from game_scenario import is_tag, list_scenarios, load_scenario  # noqa: E402
 from game_state import (absent_npcs, build_ctx, card, clock, current_weather, present_npcs, season_info,  # noqa: E402
                         slot_name, time_text)
-from eng_llm import LLMClient, LLMError  # noqa: E402
+from eng_llm import Cancelled, LLMClient, LLMError  # noqa: E402
 import eng_hardware as hardware  # noqa: E402
 import eng_installer as installer  # noqa: E402
 import eng_models as models  # noqa: E402
@@ -1181,8 +1181,8 @@ class Handler(BaseHTTPRequestHandler):
                 app.autosave()
             except GAME_ERRORS as e:
                 send({"type": "error", "message": str(e)})
-            except KeyboardInterrupt:
-                send({"type": "error", "message": "已取消"})
+            except (Cancelled, KeyboardInterrupt):   # 狀態已由 Game 還原，回合不成立
+                send({"type": "cancelled", "message": "已取消重寫，保留原本的敘事" if reroll else "已取消這一回合"})
             send({"type": "state", "view": app.view()})
         finally:
             app.stop_event = None

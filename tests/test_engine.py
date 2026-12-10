@@ -208,6 +208,44 @@ class GameTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             saves.check_version({"version": saves.SAVE_VERSION + 1})
 
+    def test_stop_cancels_whole_turn(self):
+        """停止生成＝整回合取消：已經串流出的文字不保留，狀態還原；重寫被取消時保留原本的敘事。"""
+        import contextlib
+        import threading
+        from unittest import mock
+        from eng_llm import Cancelled, LLMClient
+        stop = threading.Event()
+        chunk = json.dumps({"choices": [{"delta": {"content": "半"}}]}, ensure_ascii=False)
+        lines = [("data: " + chunk).encode("utf-8"), b"data: [DONE]"]
+
+        def fake_request(payload):
+            def gen():
+                yield lines[0]
+                stop.set()   # 第一個字送出後玩家按了取消
+                yield lines[1]
+            return contextlib.nullcontext(gen())
+        llm = LLMClient(1)
+        got = []
+        with mock.patch.object(llm, "_request", fake_request), self.assertRaises(Cancelled):
+            llm.stream([], {}, got.append, stop)
+        self.assertEqual(got, ["半"])
+
+        class StoppingLLM:   # 敘事進行到一半被取消
+            last_stats = {}
+            def stream(self, msgs, sampling, on_token, stop=None):
+                on_token("寫到一半")
+                raise Cancelled("已取消")
+        self.game.play("測試", lambda t: None, forced=self.first_action())
+        before, turns = json.loads(json.dumps(self.game.state)), json.loads(json.dumps(self.game.turns))
+        self.game.llm = StoppingLLM()
+        with self.assertRaises(Cancelled):
+            self.game.play("測試", lambda t: None, forced=self.first_action())
+        self.assertEqual(self.game.state, before)
+        self.assertEqual(self.game.turns, turns)
+        with self.assertRaises(Cancelled):
+            self.game.reroll(lambda t: None)
+        self.assertEqual(self.game.turns, turns)
+
     def test_load_after_world_changed(self):
         """世界刪改過人物、地點、物品、欄位、時段後，舊存檔仍讀得進來，並說明做了哪些調整。"""
         self.game.play("測試", lambda t: None, forced=self.first_action())

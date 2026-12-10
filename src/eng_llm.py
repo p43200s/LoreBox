@@ -11,6 +11,10 @@ class LLMError(Exception):
     pass
 
 
+class Cancelled(Exception):
+    """玩家停止生成（或關閉視窗）：整回合取消，不保留已經產生的部分。"""
+
+
 class LLMClient:
     def __init__(self, port: int, timeout: float = 180, no_think: bool = True):
         self.base = f"http://127.0.0.1:{port}"
@@ -70,7 +74,7 @@ class LLMClient:
         with self._request(payload) as resp:
             for raw in resp:
                 if stop and stop.is_set():
-                    break
+                    raise Cancelled("已取消")
                 line = raw.decode("utf-8", "ignore").strip()
                 if not line.startswith("data:"):
                     continue
