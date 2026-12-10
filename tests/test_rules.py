@@ -330,6 +330,15 @@ class GameFlowTests(unittest.TestCase):
         self.assertEqual(g("告訴她我們要前往屠龍"), ("其他", "npc:莉莉絲"))         # 沿用交談對象
         other = guard_go(self.scen, self.state, "喝酒請客", "npc:莉莉絲", "前往", options, "其他")[:2]
         self.assertEqual(other, ("喝酒請客", "npc:莉莉絲"))                          # 其他行動不受影響
+        self.state["focus"] = []
+        self.assertEqual(g("我們離開這裡吧"), ("前往", "exit:黑鐵鍛造坊"))          # 只有一條路：離開就是移動
+        two = {**options, "前往": ["exit:黑鐵鍛造坊", "exit:神殿"]}
+        self.assertEqual(guard_go(self.scen, self.state, "前往", "exit:黑鐵鍛造坊", "我們離開這裡吧", two, "其他")[:2],
+                         ("其他", "self"))                                           # 兩條路：不知道去哪
+        self.scen.locations["黑鐵鍛造坊"]["aliases"] = ["Forge", "打鐵鋪"]
+        self.assertEqual(g("去打鐵鋪"), ("前往", "exit:黑鐵鍛造坊"))                   # 別名
+        self.assertEqual(g("Go to the forge"), ("前往", "exit:黑鐵鍛造坊"))          # 英文整個字、不分大小寫
+        self.assertEqual(g("forged papers"), ("其他", "self"))                       # 英文不比對字的一部分
 
     def test_intent_request_lists_refs(self):
         msgs, schema, options = build_intent_request(self.scen, self.state, "看看四周", "")

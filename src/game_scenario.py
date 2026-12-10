@@ -76,7 +76,7 @@ START_KEYS = ("location", "year", "month", "date", "day_of_year", "day", "slot",
 PLAYABLE_KEYS = ("id", "location", "home", "items", "opening")
 CARD_KEYS = ("id", "name", "gender", "age", "birthday", "brief", "minor", "factions", "desc", "status", "attrs", "skills",
              "schedule")
-LOCATION_KEYS = ("id", "name", "area", "indoor", "desc", "slot_desc", "weather", "fields", "exits", "objects")
+LOCATION_KEYS = ("id", "name", "aliases", "area", "indoor", "desc", "slot_desc", "weather", "fields", "exits", "objects")
 EXIT_KEYS = ("to", "time", "ticks", "desc", "when", "oneway")
 OBJECT_KEYS = ("id", "name", "desc", "when", "item")
 ACTION_KEYS = ("id", "name", "hint", "target", "builtin", "disabled", "where", "for", "modes", "items", "objects",

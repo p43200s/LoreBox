@@ -3,6 +3,8 @@
 說書人的 system prompt 整局固定（世界觀、角色卡、寫作規則），每回合變動的情境與裁定
 只放在最後一則 user 訊息，讓 llama-server 的 prompt cache 能重用前綴、加快回應。
 """
+import re
+
 import game_geo as geo
 import game_items as items
 import game_relations as relations
@@ -123,10 +125,20 @@ def normalize_item(scen: Scenario, state: dict, action_id: str, raw) -> str | No
     return item if item in usable else usable[0]
 
 
+_LATIN = re.compile(r"[A-Za-z]")
+# 沒有點名目的地、但意思是「離開這裡」的說法：只有一個出口時才當作移動
+_LEAVE_WORDS = ("回去", "離開", "出去", "走出", "往回走", "回頭", "退出", "原路")
+_HOME_WORDS = ("回家", "回住處", "回去休息")
+
+
 def _mentions(text: str, name: str) -> bool:
-    """輸入提到了這個名稱：整個名稱，或其中任意連續兩個字（「回酒館」算提到「橡木酒館」）。"""
+    """輸入提到了這個名稱。拉丁字母的名稱要整個字出現（不分大小寫，「inn」不算提到「Inner Gate」）；
+    中文名稱是整個名稱，或其中任意連續兩個字（「回酒館」算提到「橡木酒館」）。"""
+    name = str(name or "").strip()
     if not name:
         return False
+    if _LATIN.search(name):
+        return re.search(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])", text, re.I) is not None
     if len(name) < 2:
         return name in text
     return any(name[i:i + 2] in text for i in range(len(name) - 1))
@@ -141,7 +153,11 @@ def guard_go(scen: Scenario, state: dict, action: str, target: str, text: str,
         return action, target, ""
     lid = target.partition(":")[2]
     loc = scen.locations.get(lid, {})
-    if _mentions(text, loc.get("name", "")) or _mentions(text, lid):
+    names = [loc.get("name", ""), lid, *(loc.get("aliases") or [])]
+    exits = [t for t in options.get(action, []) if t.startswith("exit:")]
+    if (any(_mentions(text, n) for n in names)
+            or (len(exits) == 1 and any(w in text for w in _LEAVE_WORDS))          # 只有一條路可走
+            or (lid == state["player"].get("home") and any(w in text for w in _HOME_WORDS))):
         return action, target, ""
     valid = options.get(other, ["self"])
     keep = next((f"npc:{c}" for c in state.get("focus", []) if f"npc:{c}" in valid), None)

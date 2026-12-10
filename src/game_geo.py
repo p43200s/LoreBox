@@ -101,6 +101,9 @@ def validate(scen: Scenario, errors: list[str]) -> None:
         check_keys(loc, LOCATION_KEYS, where, errors)
         if not loc.get("name"):
             errors.append(f"{where}：缺少 name（必填）")
+        al = loc.get("aliases")
+        if al is not None and not (isinstance(al, list) and all(isinstance(x, str) and x.strip() for x in al)):
+            errors.append(f"{where}：aliases（別名）必須是文字清單，例如 [\"酒館\", \"旅店\"]")
         if "indoor" in loc and not isinstance(loc["indoor"], bool):
             errors.append(f"{where}：indoor 必須是 true 或 false")
         if "area" in loc and not isinstance(loc["area"], str):

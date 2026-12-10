@@ -678,6 +678,8 @@ const Editors = (() => {
       { type: "section", label: "基本" },
       { key: "id", label: "ID", readonly: true, note: "等於檔名，不能修改" },
       { key: "name", label: "名稱", optional: false },
+      { key: "aliases", label: "別名", type: "csv", placeholder: "例如：酒館, 旅店",
+        note: "玩家用這些說法也算是提到這個地點（判斷「要不要移動」時用）" },
       { key: "area", label: "區域", note: "例如：邊境荒野。目前只用於顯示與分組" },
       { key: "indoor", label: "室內／室外", type: "tri", yes: "室內", no: "室外" },
       { key: "desc", label: "描述", type: "textarea", rows: 4, note: "避免寫特定時段的景象（例如「清晨霧最濃」），模型容易在其他時段照抄；特定時段的景象寫在下方「時段描述」" },
