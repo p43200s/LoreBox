@@ -90,6 +90,7 @@ from game_scenario import is_tag, list_scenarios, load_scenario  # noqa: E402
 from game_state import (absent_npcs, build_ctx, card, clock, current_weather, present_npcs, season_info,  # noqa: E402
                         slot_name, time_text)
 from eng_llm import Cancelled, LLMClient, LLMError  # noqa: E402
+from game_expr import ExprError  # noqa: E402
 import eng_hardware as hardware  # noqa: E402
 import eng_installer as installer  # noqa: E402
 import eng_models as models  # noqa: E402
@@ -106,7 +107,7 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
 PAGES = {"/": "web_app.html"}
 WEB_FILE = re.compile(r"web_[a-z_]+\.(html|js|css|png|svg)")
 BROWSER_CACHE_MB = 50
-GAME_ERRORS = (InvalidAction, RuleError, LLMError, ValueError, FileNotFoundError)
+GAME_ERRORS = (InvalidAction, RuleError, ExprError, LLMError, ValueError, FileNotFoundError)
 WORKSHOP_NOTE = "工坊的修改不會影響正在進行的遊戲；開新局或讀檔時才會載入新的內容。"
 
 

@@ -91,7 +91,13 @@ def evaluate(src, ctx: dict, rng: random.Random | None = None):
     if isinstance(src, (int, float, bool)) or src is None:
         return src
     tree = compile_expr(src)
-    return _Eval(ctx, _make_funcs(rng or random.Random()), src).visit(tree.body)
+    try:
+        return _Eval(ctx, _make_funcs(rng or random.Random()), src).visit(tree.body)
+    except ExprError:
+        raise
+    except (TypeError, ValueError, ArithmeticError, LookupError, AttributeError, RecursionError) as e:
+        # 任何沒被個別攔下的執行錯誤都變成運算式錯誤（規則錯誤），不讓回合變成伺服器錯誤
+        raise ExprError(f"運算式執行失敗：{e}（運算式：{src!r}）") from e
 
 
 class _Eval:
@@ -135,15 +141,22 @@ class _Eval:
         self.fail(f"找不到欄位「{n.attr}」")
 
     def v_BinOp(self, n):
+        left, right = self.visit(n.left), self.visit(n.right)
+        if isinstance(n.op, ast.Mult) and any(isinstance(x, (str, list)) for x in (left, right)) \
+                and any(isinstance(x, int) and x > 1000 for x in (left, right)):
+            self.fail("文字或清單重複太多次（上限 1000）")
         try:
-            return _BIN[type(n.op)](self.visit(n.left), self.visit(n.right))
+            return _BIN[type(n.op)](left, right)
         except ZeroDivisionError:
             self.fail("除以零")
         except TypeError as e:
             self.fail(f"型別錯誤：{e}")
 
     def v_UnaryOp(self, n):
-        return _UNARY[type(n.op)](self.visit(n.operand))
+        try:
+            return _UNARY[type(n.op)](self.visit(n.operand))
+        except TypeError as e:
+            self.fail(f"型別錯誤：{e}")
 
     def v_BoolOp(self, n):
         if isinstance(n.op, ast.And):

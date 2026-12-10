@@ -44,6 +44,9 @@ class ExprTests(unittest.TestCase):
             self.assertTrue(2 <= evaluate("roll('2d6')", {}, rng) <= 12)
 
     def test_rejects_unsafe(self):
+        for src in ("-'文字'", "'a' * 100000", "1 + 'a'", "[1] - 1", "-[1]", "not_a_name.x"):
+            with self.subTest(src=src), self.assertRaises(ExprError):   # 執行錯誤一律是 ExprError
+                evaluate(src, {})
         for src in ("__import__('os')", "player.__class__", "open('x')", "[x for x in y]"):
             with self.subTest(src=src), self.assertRaises(ExprError):
                 evaluate(src, {"player": {}, "y": []})
