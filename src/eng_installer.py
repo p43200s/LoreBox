@@ -52,9 +52,25 @@ Progress = Callable[[int, int], None]   # (已下載位元組, 總位元組；�
 
 # === 下載 ===
 
+def _check_download(part: Path, size: int, magic: bytes) -> None:
+    """下載完的檔案和預期不符（大小不對、開頭不是該有的格式標記）時刪掉 .part，下次從頭下載。"""
+    have = part.stat().st_size
+    problem = ""
+    if size > 0 and have != size:
+        problem = f"檔案大小不符（收到 {have} 位元組，應為 {size}）"
+    elif magic:
+        with open(part, "rb") as f:
+            if f.read(len(magic)) != magic:
+                problem = "下載到的不是正確的檔案（可能是網站回傳的錯誤頁面）"
+    if problem:
+        part.unlink(missing_ok=True)
+        raise InstallError(f"{problem}，已刪除，請重新下載")
+
+
 def download(url: str, dest: Path, progress: Progress | None = None, cancel: threading.Event | None = None,
-             timeout: float = 30) -> Path:
-    """可續傳的下載。成功時回傳 dest；失敗丟 InstallError，取消丟 Cancelled（都保留 .part）。"""
+             timeout: float = 30, size: int = 0, magic: bytes = b"") -> Path:
+    """可續傳的下載。成功時回傳 dest；失敗丟 InstallError，取消丟 Cancelled（都保留 .part）。
+    size：已知的正確大小（位元組，0＝不檢查）；magic：檔案開頭該有的格式標記。不符時刪掉 .part 並丟 InstallError。"""
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
     have = part.stat().st_size if part.exists() else 0
@@ -64,7 +80,10 @@ def download(url: str, dest: Path, progress: Progress | None = None, cancel: thr
     try:
         resp = urllib.request.urlopen(req, timeout=timeout)
     except urllib.error.HTTPError as e:
-        if e.code == 416 and have:      # .part 已經是完整檔案
+        if e.code == 416 and have:      # .part 已經是完整檔案（或比完整檔案還大：檢查後刪掉）
+            if size <= 0:
+                size = probe_size(url)
+            _check_download(part, size, magic)
             part.replace(dest)
             return dest
         raise InstallError(f"下載失敗：HTTP {e.code} {e.reason}（{url}）") from None
@@ -96,6 +115,7 @@ def download(url: str, dest: Path, progress: Progress | None = None, cancel: thr
         progress(done, total)
     if total > 0 and done < total:
         raise InstallError(f"連線中斷：收到 {done} / {total} 位元組（下次會續傳）")
+    _check_download(part, size if size > 0 else max(total, 0), magic)
     part.replace(dest)
     return dest
 
@@ -156,7 +176,7 @@ def install_llama(bin_dir: Path, release: dict, progress: Callable[[str, int, in
     zips = []
     for f in release["files"]:
         zips.append(download(f["url"], cache / f["name"], (lambda d, t, n=f["name"]: progress(n, d, t)) if progress else None,
-                             cancel))
+                             cancel, size=int(f.get("size") or 0), magic=b"PK"))
     tmp = bin_dir / "llama.new"
     shutil.rmtree(tmp, ignore_errors=True)
     try:
@@ -190,7 +210,12 @@ def install_llama(bin_dir: Path, release: dict, progress: Callable[[str, int, in
         shutil.rmtree(old, ignore_errors=True)
         if dest.exists():
             dest.rename(old)
-        tmp.rename(dest)
+        try:
+            tmp.rename(dest)
+        except OSError:
+            if old.exists() and not dest.exists():   # 新版放不進去：把舊版放回原位，至少還能用
+                old.rename(dest)
+            raise
         shutil.rmtree(old, ignore_errors=True)
     except (zipfile.BadZipFile, OSError) as e:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -248,7 +273,7 @@ def probe_size(url: str, timeout: float = 15) -> int:
 def install_model(bin_dir: Path, entry: dict, progress: Progress | None = None,
                   cancel: threading.Event | None = None) -> Path:
     name = safe_model_name(entry["file"])
-    return download(entry["url"], bin_dir / "models" / name, progress, cancel, timeout=60)
+    return download(entry["url"], bin_dir / "models" / name, progress, cancel, timeout=60, magic=b"GGUF")
 
 
 def copy_model(src: Path, dest: Path, progress: Progress | None = None,

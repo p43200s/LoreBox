@@ -349,8 +349,10 @@ class App:
         try:
             self.running_server = configfile.snapshot(self.cfg["server"])
             self.server = LlamaServer(self.bin_dir, self.running_server, LOGS)
-            if not self.server.exe.exists() or not self.server.model_path.exists():
-                missing = "llama.cpp" if not self.server.exe.exists() else f"模型檔 {self.server.model_path.name}"
+            has_model = bool(self.running_server.get("model")) and self.server.model_path.is_file()
+            if not self.server.exe.exists() or not has_model:
+                missing = ("llama.cpp" if not self.server.exe.exists() else
+                           f"模型檔 {self.server.model_path.name}" if self.running_server.get("model") else "模型")
                 self.engine = {"state": "error", "setup": True,
                                "message": f"尚未安裝 {missing}（{appinfo.short_path(self.bin_dir)}）。請到主選單的「環境設定」安裝。"}
                 log(self.engine["message"])
@@ -389,7 +391,8 @@ class App:
     # --- 環境設定 ---
 
     def config_view(self) -> dict:
-        restart = [] if self.offline or self.running_server is None else             configfile.restart_fields(self.running_server, self.cfg)
+        restart = ([] if self.offline or self.running_server is None
+                   else configfile.restart_fields(self.running_server, self.cfg))
         return {**configfile.describe(self.cfg, self.bin_dir), "restart_needed": restart,
                 "offline": self.offline, "engine": self.engine,
                 "external": bool(self.server and self.server.reused_external),
@@ -507,10 +510,12 @@ class App:
             stopped = []
             prog = self._progress(job)
             job["status"] = f"下載 llama.cpp {rel['tag']}"
-            tag = installer.install_llama(own, rel, lambda n, d, t: prog(d, t, n), self.job_cancel,
-                                          before_swap=lambda: stopped.append(self._stop_if_using(own / "llama")))
-            if any(stopped) and not self.offline:
-                threading.Thread(target=self.start_engine, daemon=True).start()
+            try:
+                tag = installer.install_llama(own, rel, lambda n, d, t: prog(d, t, n), self.job_cancel,
+                                              before_swap=lambda: stopped.append(self._stop_if_using(own / "llama")))
+            finally:   # 為了換版停掉了模型：不論安裝成功或失敗（失敗時舊版已放回）都重新載入
+                if any(stopped) and not self.offline:
+                    threading.Thread(target=self.start_engine, daemon=True).start()
             return f"llama.cpp {tag} 安裝完成"
         self.run_job("安裝 llama.cpp", work)
 
@@ -1267,7 +1272,7 @@ class Handler(BaseHTTPRequestHandler):
                 app.view()
                 app.frozen = {"game": g, "state": copy.deepcopy(g.state), "turns": len(g.turns)}
                 send({"type": "done", "turn": turn_view(rec)})
-                if not reroll and app.settings_view()["suggestions"] == "auto" and app.llm and not stop.is_set():
+                if app.settings_view()["suggestions"] == "auto" and app.llm and not stop.is_set():
                     send({"type": "suggesting"})
                     try:
                         send({"type": "suggestions", "options": g.suggest()})
@@ -1321,7 +1326,9 @@ def open_window(url: str) -> None:
         subprocess.Popen([str(exe), f"--app={url}", "--window-size=1320,880",
                           f"--user-data-dir={appinfo.BROWSER_PROFILE}", "--no-first-run", "--no-default-browser-check",
                           f"--disk-cache-dir={appinfo.BROWSER_CACHE}", f"--disk-cache-size={BROWSER_CACHE_MB << 20}",
-                          "--disable-sync", "--disable-extensions"])
+                          "--disable-sync", "--disable-extensions"],
+                         # 瀏覽器自己的訊息（GPU、擴充功能之類）不要混進 app.log 或主控台
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         webbrowser.open(url)
 

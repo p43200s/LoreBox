@@ -105,7 +105,9 @@ class LlamaServer:
             return
         if not self.exe.exists():
             raise ServerError(f"找不到 llama-server：{self.exe}\n請執行 start.bat，在「環境設定」的「推論引擎」安裝 llama.cpp。")
-        if not self.model_path.exists():
+        if not self.cfg.get("model"):
+            raise ServerError("尚未選擇模型：請執行 start.bat，在「環境設定」的「模型」下載或選擇一個模型。")
+        if not self.model_path.is_file():
             raise ServerError(f"找不到模型檔：{self.model_path.name}")
 
         self.log_path.parent.mkdir(parents=True, exist_ok=True)

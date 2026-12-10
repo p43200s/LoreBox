@@ -393,7 +393,11 @@ class WebUITests(unittest.TestCase):
         p.screenshot(SHOTS / "14_combo.png")
         p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item')].find(b => b.textContent.startsWith('潑灑聖水')).click()")
         p.wait(f"{g}.querySelector('#story').children.length > {n} && {g}.querySelector('#story').textContent.includes('（聖水）')", 15)
-        self.assertEqual(next(t["count"] for t in api("/api/state")["player"]["items"] if t["name"] == "聖水"), 1)
+        # 故事區先顯示玩家輸入、回合還在伺服器上進行；進行中 /api/state 回傳回合開始前的畫面（busy），等回合結束再讀
+        end = time.monotonic() + 15
+        while (st := api("/api/state")).get("busy") and time.monotonic() < end:
+            time.sleep(0.1)
+        self.assertEqual(next(t["count"] for t in st["player"]["items"] if t["name"] == "聖水"), 1)
         self.api_new()
         self.no_errors(p)
 

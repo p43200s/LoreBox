@@ -212,6 +212,7 @@ class Game:
             self.turns.append(last)
             raise
         self.turns.append(new)
+        self.suggestions = []   # 舊建議是照舊敘事產生的
         return new
 
     def undo(self) -> dict | None:

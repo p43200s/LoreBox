@@ -96,6 +96,14 @@ class ValidationRobustnessTest(unittest.TestCase):
         self.assertTrue(any("集結啟程" in w and "艾德蒙" in w for w in scenario_warnings(ch2)))
 
 
+class CardRefsTest(unittest.TestCase):
+    def test_temporary_objects(self):
+        """暫時物件被回收後 id 可能被重用：快取不能把舊物件的結果給新物件。"""
+        scen = load_scenario(_paths.DATA, _paths.SID)
+        for i in range(200):
+            self.assertEqual(scen.card_refs({"when": f"npcs.人{i}.信任 > 0"}), {f"人{i}"})
+
+
 class NarrationSettingsTest(unittest.TestCase):
     """說書設定：預設和原本一樣；世界可以改人稱、字數、追加規則、不在場的說法；劇本蓋過世界。"""
 

@@ -182,6 +182,21 @@ class UserListTests(Env):
         self.assertEqual(len(models.merged(self.bin, {})), 2)
 
 
+class ServerStartTests(unittest.TestCase):
+    def test_no_model_chosen(self):
+        """沒有選模型時說「尚未選擇模型」，不會把 bin\models 資料夾當成模型檔去載入。"""
+        from eng_server import LlamaServer, ServerError
+        d = _paths.temp_dir(self)
+        (d / "llama").mkdir()
+        (d / "llama" / "llama-server.exe").write_bytes(b"")
+        (d / "models").mkdir()
+        for model, msg in (("", "尚未選擇模型"), ("沒有這個.gguf", "找不到模型檔")):
+            srv = LlamaServer(d, {"model": model, "port": 1}, d / "logs")
+            with self.assertRaises(ServerError) as cm:
+                srv.start(on_status=lambda m: None)
+            self.assertIn(msg, str(cm.exception))
+
+
 class FileNameTests(unittest.TestCase):
     def test_safe_model_name(self):
         for ok in ("a.gguf", "Gemma-4_E2B.Q4.gguf", "中文 模型.GGUF"):
@@ -255,6 +270,23 @@ class TransferTests(unittest.TestCase):
         self.assertFalse(part.exists())
         self.assertEqual(seen[-1], (len(_Files.body), len(_Files.body)))
         self.assertEqual(installer.probe_size(self.base + "m.gguf"), len(_Files.body))
+
+    def test_download_checks(self):
+        """下載完的檔案大小不對、開頭不是該有的格式標記（例如網站回傳錯誤頁面）：刪掉 .part，不留下壞檔。"""
+        d = _paths.temp_dir(self)
+        n = len(_Files.body)
+        for kw in ({"size": n + 1}, {"magic": b"GGUF"}):
+            with self.assertRaises(installer.InstallError):
+                installer.download(self.base + "m.gguf", d / "m.gguf", **kw)
+            self.assertFalse((d / "m.gguf").exists())
+            self.assertFalse((d / "m.gguf.part").exists())
+        # .part 比完整檔案還大（伺服器回 416）：查到真正大小後判定為壞檔
+        (d / "m.gguf.part").write_bytes(_Files.body + b"extra")
+        with self.assertRaises(installer.InstallError):
+            installer.download(self.base + "m.gguf", d / "m.gguf")
+        self.assertFalse((d / "m.gguf.part").exists())
+        installer.download(self.base + "m.gguf", d / "m.gguf", size=n, magic=b"0123")
+        self.assertEqual((d / "m.gguf").read_bytes(), _Files.body)
 
     def test_download_error_keeps_nothing(self):
         d = _paths.temp_dir(self)

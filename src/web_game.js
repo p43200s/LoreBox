@@ -592,8 +592,10 @@ function renderEngine(e) {
   tag.title = e.message;
   $("#loading").hidden = e.state !== "loading";
   $("#loading-msg").textContent = e.message;
-  if (e.state === "error" && !renderEngine.shown) {
-    renderEngine.shown = true;
+  // 同一次失敗只提示一次；恢復後（例如重新載入模型）再失敗會重新提示
+  if (e.state !== "error") renderEngine.shown = "";
+  else if (renderEngine.shown !== e.message) {
+    renderEngine.shown = e.message;
     notice("推論引擎啟動失敗：" + e.message);
   }
 }

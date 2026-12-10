@@ -317,16 +317,20 @@ class Scenario:
 
     def card_refs(self, obj) -> set[str]:
         """物件中以 npcs.<id> 或 "npc": "<id>" 引用到的人物 id（用來排除涉及主角本人的事件／行動）。"""
-        key = id(obj)
-        if key not in self._refs_cache:
-            text = json.dumps(obj, ensure_ascii=False)
-            refs = set(re.findall(rf"npcs\.({ID_PAT})", text))
-            if isinstance(obj, dict):
-                for k in ("npc", "about"):   # about：秘密講的是誰
-                    if isinstance(obj.get(k), str):
-                        refs.add(obj[k])
-            self._refs_cache[key] = refs
-        return self._refs_cache[key]
+        # 快取以 id() 為鍵：一併留住物件本身並比對是同一個，暫時物件被回收、id 被別的物件重用時才不會拿錯
+        hit = self._refs_cache.get(id(obj))
+        if hit and hit[0] is obj:
+            return hit[1]
+        text = json.dumps(obj, ensure_ascii=False)
+        refs = set(re.findall(rf"npcs\.({ID_PAT})", text))
+        if isinstance(obj, dict):
+            for k in ("npc", "about"):   # about：秘密講的是誰
+                if isinstance(obj.get(k), str):
+                    refs.add(obj[k])
+        if len(self._refs_cache) > 4096:   # 呼叫端若傳暫時物件，別讓快取無限長大
+            self._refs_cache.clear()
+        self._refs_cache[id(obj)] = (obj, refs)
+        return refs
 
     # --- 其他 ---
 
