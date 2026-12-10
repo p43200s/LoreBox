@@ -415,7 +415,7 @@ class WebUITests(unittest.TestCase):
         # 逐一打開左邊樹狀的每個節點（世界設定、人物、地點、行動、事件、劇本設定……），表單都要畫得出來、沒有錯誤
         p.wait("document.querySelectorAll('#scr-workshop button.node').length > 10", 10)
         # 驗證結果（{ok, errors:[{file, path, field_path, msg}]}）：範例世界通過，檔案樹沒有紅點
-        p.wait("document.querySelector('#scr-workshop #val-summary').textContent === '驗證通過'", 10)
+        p.wait("document.querySelector('#scr-workshop #val-summary').textContent.startsWith('驗證通過')", 10)
         self.assertEqual(p.js("document.querySelectorAll('#scr-workshop #tree .node.invalid').length"), 0)
         keys = p.js("[...document.querySelectorAll('#scr-workshop button.node')].map(b => b.dataset.key)")
         self.assertGreater(len(keys), 10)
@@ -497,7 +497,7 @@ class WebUITests(unittest.TestCase):
         self.assertTrue(p.js(f"{w}.querySelector('button.node[data-path=\"chr_莉莉絲.json\"]').classList.contains('invalid')"))
         p.screenshot(SHOTS / "06_workshop_invalid.png")
         p.click("#scr-workshop #btn-undo")
-        p.wait(f"{w}.querySelector('#val-summary').textContent === '驗證通過' && !{w}.querySelector('.field.invalid')", 10)
+        p.wait(f"{w}.querySelector('#val-summary').textContent.startsWith('驗證通過') && !{w}.querySelector('.field.invalid')", 10)
         # 劇本：物品數量元件、開局即同行；赤焰龍谷有月份 → 開局日期是「月（下拉，月份物件的名稱）／日」
         p.click('#scr-workshop button.node[data-key="scn_集結啟程.json#scenario"]')
         p.wait(f"{w}.querySelector('[data-fp=\"start.items\"] .counts select')")
@@ -512,7 +512,7 @@ class WebUITests(unittest.TestCase):
         # 檔案樹分成主要人物、配角；換回赤焰龍谷
         self.assertTrue(p.js(f"[...{w}.querySelectorAll('#tree .ghead')].some(h => h.textContent.startsWith('配角'))"))
         p.set_value("#scr-workshop #world", "赤焰龍谷", "change")
-        p.wait(f"{w}.querySelector('#val-summary').textContent === '驗證通過'", 10)
+        p.wait(f"{w}.querySelector('#val-summary').textContent.startsWith('驗證通過')", 10)
         self.go("menu")
         self.no_errors(p)
 

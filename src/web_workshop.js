@@ -1528,9 +1528,10 @@ async function validate() {
 function showValidation(v) {
   S.validation = v;
   const n = v.errors.length;
+  const warns = v.warnings || [];
   const sum = $("#val-summary");
   sum.className = n ? "bad" : "ok";
-  sum.textContent = n ? `${n} 個問題` : "驗證通過";
+  sum.textContent = (n ? `${n} 個問題` : "驗證通過") + (warns.length ? `（${warns.length} 個提醒）` : "");
   $("#validation").classList.toggle("open", n > 0);
   const names = Object.fromEntries(v.scenarios.map((s) => [s.id, s.name]));
   const multi = v.scenarios.length > 1;
@@ -1543,6 +1544,11 @@ function showValidation(v) {
     return li;
   });
   if (!items.length) items.push(el("li", "small", "所有劇本都能正常載入。"));
+  for (const w of warns) {   // 提醒：不影響遊玩，但可能不是創作者想要的
+    const li = el("li", "warn", "提醒：" + w.msg);
+    if (multi) li.append(el("span", "small", `（劇本：${w.scenarios.map((s) => names[s] || s).join("、")}）`));
+    items.push(li);
+  }
   $("#val-list").replaceChildren(...items);
   markInvalid();
   markFields();

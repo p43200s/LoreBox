@@ -433,6 +433,7 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-workshop #val-summary.bad::before { content: "▲ "; }
 #scr-workshop #val-list { display: none; width: 100%; margin: 0; padding: 0 0 4px 20px; overflow-y: auto; max-height: 32vh; font-size: 13px; }
 #scr-workshop #validation.open #val-list { display: block; }
+#scr-workshop #val-list li.warn { color: var(--muted); }
 #scr-workshop #val-list ul { margin: 2px 0 4px; padding-left: 18px; color: var(--bad); }
 
 /* === 環境設定（共用視窗 #dlg-env，主選單與遊戲都能開） === */

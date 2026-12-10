@@ -18,6 +18,83 @@ def edit(data, name: str, fn, world: str = W) -> None:
     p.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
 
 
+class ValidationRobustnessTest(unittest.TestCase):
+    """型別寫錯不讓載入器當掉（只丟出列出錯誤的 ValueError），錯誤一次列完；可以載入時另有提醒。"""
+
+    def setUp(self):
+        self.data = _paths.copy_data(self)
+
+    def errors(self) -> list[str]:
+        with self.assertRaises(ValueError) as cm:
+            load_scenario(self.data, SID)
+        return str(cm.exception).split("\n")
+
+    def test_wrong_types_are_reported(self):
+        bad = {"cast": 5, "endings": [{"name": "x", "when": "true", "for": 5}], "relations": None}
+        edit(self.data, SCN, lambda m: {**m, "cast": [1, "亞瑟", "莉莉絲"], "endings": bad["endings"]})
+        edit(self.data, "chr_亞瑟.json", lambda c: {**c, "skills": 5, "schedule": "x"})
+        edit(self.data, "world.json", lambda w: {**w, "calendar": 5})
+        errs = "\n".join(self.errors())
+        for part in ("cast", "calendar", "人物「亞瑟」", "結局「x」"):
+            self.assertIn(part, errs)
+
+    def test_errors_listed_together(self):
+        """載入階段的錯誤（重複 id）和後面的檢查（行動、事件）一起列出。"""
+        edit(self.data, "events.json", lambda evs: evs + [{"name": "壞事件", "when": "(("}])
+        edit(self.data, "actions.json", lambda acts: acts + [acts[0]])   # 重複的行動 id
+        errs = "\n".join(self.errors())
+        self.assertIn("壞事件", errs)
+        self.assertIn("重複", errs)
+
+    def test_fuzz_wrong_types(self):
+        """把各檔案前兩層的每個欄位換成錯誤型別：載入只會丟出 ValueError，而且不靠最外層的保護網（訊息要指出位置）。"""
+        wdir = self.data / "worlds" / W
+        for fn in ("world.json", SCN, "chr_亞瑟.json", "loc_橡木酒館.json", "actions.json", "events.json"):
+            orig = (wdir / fn).read_text(encoding="utf-8")
+            data = json.loads(orig)
+            paths = [()]
+            for k, v in (data.items() if isinstance(data, dict) else enumerate(data[:2])):
+                paths.append((k,))
+                if isinstance(v, dict):
+                    paths += [(k, k2) for k2 in v]
+                elif isinstance(v, list) and v:
+                    paths.append((k, 0))
+            for path in paths:
+                for bad in (5, "x", [], {"a": 1}):
+                    d = json.loads(orig)
+                    if path:
+                        cur = d
+                        for k in path[:-1]:
+                            cur = cur[k]
+                        cur[path[-1]] = bad
+                    else:
+                        d = bad
+                    (wdir / fn).write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+                    with self.subTest(file=fn, path=path, bad=bad):
+                        try:
+                            load_scenario(self.data, SID)
+                        except ValueError as e:
+                            self.assertNotIn("無法載入", str(e))
+            (wdir / fn).write_text(orig, encoding="utf-8")
+
+    def test_no_playable_protagonist(self):
+        edit(self.data, SCN, lambda m: {k: v for k, v in m.items() if k != "playable"})
+        for f in (self.data / "worlds" / W).glob("chr_*.json"):
+            edit(self.data, f.name, lambda c: {**c, "minor": True})
+        self.assertTrue(any("主角" in e for e in self.errors()))
+
+    def test_warnings(self):
+        from game_scenario import scenario_warnings
+        # 孤島只有單向往外的出口，沒有任何出口通往它
+        (self.data / "worlds" / W / "loc_孤島.json").write_text(json.dumps(
+            {"name": "孤島", "desc": "海上的小島。", "exits": [{"to": "村莊廣場", "oneway": True}]},
+            ensure_ascii=False), encoding="utf-8")
+        scen = load_scenario(self.data, SID)
+        self.assertTrue(any("孤島" in w and "走不到" in w for w in scenario_warnings(scen)))
+        ch2 = load_scenario(self.data, f"{W}.屠龍遠征")
+        self.assertTrue(any("集結啟程" in w for w in scenario_warnings(ch2)))
+
+
 class IdTest(unittest.TestCase):
     def test_make_id(self):
         self.assertEqual(make_id("瑪麗・安"), "瑪麗安")

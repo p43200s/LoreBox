@@ -11,7 +11,8 @@ import re
 import shutil
 from pathlib import Path
 
-from game_scenario import WORLD_LISTS, classify_file, file_name, is_id, is_scenario_id, load_scenario, make_id, scenario_files
+from game_scenario import (WORLD_LISTS, classify_file, file_name, is_id, is_scenario_id, load_scenario, make_id,
+                           scenario_files, scenario_warnings)
 
 ENTITY_KINDS = ("character", "location")
 
@@ -203,9 +204,12 @@ def references(data_dir: Path, world: str, rel: str) -> list[str]:
 
 # === 驗證 ===
 
-def _load_errors(data_dir: Path, sid: str, all_characters: bool = False) -> list[str]:
+def _load_errors(data_dir: Path, sid: str, all_characters: bool = False, warnings: list | None = None) -> list[str]:
+    """載入劇本，回傳錯誤訊息；給了 warnings 時，載入成功就把提醒（scenario_warnings）加進去。"""
     try:
-        load_scenario(data_dir, sid, all_characters=all_characters)
+        scen = load_scenario(data_dir, sid, all_characters=all_characters)
+        if warnings is not None:
+            warnings += scenario_warnings(scen)
     except ValueError as e:
         lines = str(e).split("\n")
         return [ln.strip()[2:] for ln in lines[1:] if ln.strip().startswith("- ")] or [lines[0]]
@@ -342,19 +346,23 @@ def validate(data_dir: Path, world: str) -> dict:
     except WorkshopError as e:
         add(str(e), None)
     scens = [{"id": sid, "name": _name_of(sfile)} for sid, sfile in scenario_files(root)]
+    warnings: dict[str, dict] = {}
     for sc in scens:
-        for msg in _load_errors(data_dir, f"{world}.{sc['id']}"):
+        found: list[str] = []
+        for msg in _load_errors(data_dir, f"{world}.{sc['id']}", warnings=found):
             add(msg, sc["id"])
+        for msg in found:
+            warnings.setdefault(msg, {"msg": msg, "scenarios": []})["scenarios"].append(sc["id"])
     if scens:
         sid = scens[0]["id"]
-        if not any(sid in e["scenarios"] for e in errors.values()):   # 劇本本身有錯時載入器會提早停止，這一輪不完整，不另外列
+        if not any(sid in e["scenarios"] for e in errors.values()):   # 劇本本身有錯時先修那些，未出場人物的檢查之後再列
             for msg in _load_errors(data_dir, f"{world}.{sid}", all_characters=True):
                 if "人物「" in msg and not any(e["msg"] == msg for e in errors.values()):
                     add(f"（未出場的人物）{msg}", None)
     else:
         add("這個世界還沒有劇本，無法完整驗證；按「劇本」旁的「＋」新增一個", None)
     out = list(errors.values())
-    return {"world": world, "ok": not out, "scenarios": scens, "errors": out}
+    return {"world": world, "ok": not out, "scenarios": scens, "errors": out, "warnings": list(warnings.values())}
 
 
 # === 新建世界與劇本 ===
