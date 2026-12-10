@@ -1,0 +1,111 @@
+"""物品：世界定義物品清單，主角有一個背包（物品 id → 數量）。
+
+world／劇本的 items.json（劇本專屬的是 scn_<劇本>__items.json）：
+[
+    {"name": "寒冰卷軸", "desc": "記載冰系咒文的古老卷軸", "fields": {...}, "hidden": false}
+]
+- name 必填、id 選填（從名稱產生）。劇本的 items.json 與世界的合併，同 id 時劇本的取代世界的。
+- desc 與 fields（world.json 的 fields.item 定義）會隨持有物品一起給說書人參考；hidden 為 true 的物品不告訴說書人。
+
+起始物品：劇本的 start.items，或 playable 項目的 items（指定主角專屬的起始物品）。
+運算式：inv.<物品id> 是持有數量（沒有時為 0）。效果：「inv.<物品id>」照一般數值規則加減，最少為 0。
+環境物撿起後變成物品、丟棄就是數量減少（都在 game_rules 的內建行動處理）；環境物的定義見 game_geo.py。
+"""
+import re
+from collections.abc import Mapping
+
+from game_scenario import ID_PAT, ITEM_KEYS, Scenario, check_keys
+
+INV_REF = re.compile(rf"\binv\.({ID_PAT})")
+
+
+def catalog(scen: Scenario) -> dict[str, dict]:
+    return {it["id"]: it for it in scen.items}
+
+
+def starting_inventory(scen: Scenario, pid: str) -> dict[str, int]:
+    entry = scen.playable_entry(pid)
+    src = entry["items"] if "items" in entry else scen.meta.get("start", {}).get("items", {})
+    return {k: int(v) for k, v in src.items() if int(v) > 0}
+
+
+class InvView(Mapping):
+    """運算式用的背包視圖：已定義但沒持有的物品讀作 0；未定義的物品照一般規則報錯。"""
+
+    def __init__(self, scen: Scenario, state: dict):
+        self.known = catalog(scen)
+        self.inv = state.setdefault("inv", {})
+
+    def __getitem__(self, key):
+        if key not in self.known:
+            raise KeyError(key)
+        return self.inv.get(key, 0)
+
+    def __iter__(self):
+        return iter(self.known)
+
+    def __len__(self):
+        return len(self.known)
+
+
+def held_text(scen: Scenario, state: dict) -> str:
+    """「治療藥水×3（裝在水晶瓶中的紅色藥液）、寒冰卷軸」：給說書人看的隨身物品。"""
+    cat = catalog(scen)
+    parts = []
+    for iid, n in state.get("inv", {}).items():
+        item = cat.get(iid)
+        if not item or n <= 0 or item.get("hidden"):
+            continue
+        extra = [item.get("desc", "")]
+        for f in scen.field_defs("item"):
+            v = (item.get("fields") or {}).get(f["id"])
+            if v and f.get("ai", True):
+                extra.append(f"{f['name']}：{v}")
+        extra = "；".join(x for x in extra if x)
+        parts.append(item["name"] + (f"×{n}" if n > 1 else "") + (f"（{extra}）" if extra else ""))
+    return "、".join(parts)
+
+
+def change_facts(scen: Scenario, state: dict, deltas: list[dict]) -> list[str]:
+    """背包增減轉成事實：「亞瑟得到了治療藥水×2」「亞瑟失去了寒冰卷軸」。隱藏物品不產生事實。"""
+    cat = catalog(scen)
+    pname = state["player"]["name"]
+    out = []
+    for d in deltas:
+        if d["owner"] != "inv" or cat.get(d["stat"], {}).get("hidden"):
+            continue
+        diff = d["after"] - d["before"]
+        name = cat[d["stat"]]["name"] + (f"×{abs(diff)}" if abs(diff) > 1 else "")
+        out.append(f"{pname}{'得到了' if diff > 0 else '失去了'}{name}")
+    return out
+
+
+def validate(scen: Scenario, errors: list[str]) -> None:
+    import json
+    cat = catalog(scen)
+    field_ids = {f["id"] for f in scen.field_defs("item")}
+    for iid, it in cat.items():
+        where = f"物品「{it['name']}」"
+        check_keys(it, ITEM_KEYS, where, errors)
+        if "hidden" in it and not isinstance(it["hidden"], bool):
+            errors.append(f"{where}：hidden 必須是 true 或 false")
+        for k in it.get("fields") or {}:
+            if k not in field_ids:
+                errors.append(f"{where}：欄位「{k}」未在 world.json 的 fields.item 中定義")
+    starts = [("劇本的 start.items", scen.meta.get("start", {}).get("items", {}))]
+    starts += [(f"劇本的 playable「{p['id']}」的 items", p["items"]) for p in scen.playable if "items" in p]
+    for where, inv in starts:
+        if not isinstance(inv, dict):
+            errors.append(f"{where} 必須是 {{物品id: 數量}}")
+            continue
+        for iid, n in inv.items():
+            if iid not in cat:
+                errors.append(f"{where}：沒有物品「{iid}」")
+            if not (isinstance(n, int) and n >= 0):
+                errors.append(f"{where}：「{iid}」的數量必須是非負整數")
+    # 行動、事件、關鍵字、出口與環境物條件中引用的 inv.<id> 都必須是已定義的物品（提早抓到錯字）
+    text = json.dumps([scen.actions, scen.events, scen.keywords,
+                       [[loc.get("exits"), loc.get("objects")] for loc in scen.locations.values()],
+                       scen.meta.get("endings", []), list(scen.modes.values())], ensure_ascii=False)
+    for iid in sorted(set(INV_REF.findall(text)) - set(cat)):
+        errors.append(f"運算式或效果引用了未定義的物品「inv.{iid}」")

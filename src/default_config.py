@@ -1,0 +1,71 @@
+r"""玩家設定 data\config.json 的預設內容。
+
+config.json 不存在或損毀時用它重建，玩家設定檔缺少的鍵也用它補上（只補缺的，不覆蓋玩家改過的值）。
+本檔只放資料：sys_appinfo.read_pydata 以 ast.literal_eval 讀取 DATA，不會執行任何程式碼。
+"""
+
+DATA = {
+    "web": {
+        "port": 8765,
+        "open_browser": True,
+    },
+    "server": {
+        "port": 8080,
+        "model": "",
+        "ctx_size": 16384,
+        "gpu_layers": 99,
+        "batch_size": 2048,
+        "ubatch_size": 512,
+        "flash_attn": True,
+        "kv_cache_quant": "q8_0",
+        "disable_thinking": True,
+    },
+    "sampling": {
+        "intent": {
+            "temperature": 0.1,
+            "max_tokens": 200,
+        },
+        "narrate": {
+            "temperature": 0.85,
+            "top_p": 0.92,
+            "min_p": 0.05,
+            "repeat_penalty": 1.08,
+            "max_tokens": 1024,
+        },
+        "summary": {
+            "temperature": 0.3,
+            "max_tokens": 1500,
+        },
+        "suggest": {
+            "temperature": 0.8,
+            "max_tokens": 400,
+        },
+    },
+    "game": {
+        "scenario": "赤焰龍谷.屠龍遠征",
+        "player_name": "",
+        "intent_reason": False,
+        "suggestions": "auto",
+        "memory": {
+            "recent_turns": 6,
+            "summary_chunk": 4,
+            "summary_max_chars": 800,
+            "chronicle_entries": 12,
+            "lore_scan_turns": 2,
+            "lore_max_entries": 4,
+        },
+        "nsfw": False,
+        "show_numbers": True,
+        "show_chance": True,
+    },
+    "setup": {
+        "params_done": False,
+    },
+    "ui": {
+        "theme": "light",
+        "font": "jhenghei",
+        "font_size": 12,
+        "story_font": "jhenghei",
+        "story_font_size": 14,
+    },
+}

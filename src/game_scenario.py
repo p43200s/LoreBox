@@ -1,0 +1,1286 @@
+"""世界與劇本的載入、合併與驗證。
+
+一個世界是一個資料夾，裡面的檔案全部平放，檔名前綴決定是什麼（classify_file 只有這一份，工坊也用它）：
+
+data/worlds/<world_id>/
+    world.json                       世界觀、說書人口氣、曆法、擲骰、人物卡欄位（sheet）、自訂欄位（fields）、模式（modes）、陣營（factions）
+    actions.json  events.json  items.json  keywords.json      （選用）世界共用的行動、事件、物品、關鍵字
+    chr_<id>.json                    人物卡
+    loc_<id>.json                    地點（含環境物 objects）
+    scn_<劇本>.json                  劇本：開場、出場人物（cast）、可選主角（playable）、起始狀態、結局、接續（continues／inherit）
+    scn_<劇本>__relations.json       （選用）初始人際關係
+    scn_<劇本>__events.json  __actions.json  __items.json  __keywords.json   （選用）劇本專屬；同 id 取代世界的
+    scn_<劇本>__chr_<id>.json  scn_<劇本>__loc_<id>.json      （選用）劇本專屬人物、地點；同 id 取代世界的
+
+ID 的規則：
+- 清單裡的項目（行動、事件、物品、關鍵字、結局、環境物、模式、人物卡欄位）**name 必填、id 選填**：
+  沒寫 id 時從 name 自動產生（去掉不能用的符號，數字開頭時補底線）。人物、地點的 id 就是檔名。
+- ID 一律是識別字（中英文、數字、底線，不以數字開頭），而且經過 Unicode 正規化（NFKC）後不變
+  （否則運算式解析時會被改寫成別的字，例如全形英文字母）。
+- 劇本 ID 另外不能含連續兩個底線、不能以底線結尾（「__」是劇本檔名的分隔）。
+- 內建行動（本檔的 BUILTIN_ACTIONS）每個世界都有；世界或劇本寫同 id 的行動時，只覆蓋有寫的欄位，
+  寫 "disabled": true 可以拿掉這個內建行動。
+
+劇本的完整 ID 為「<world_id>.<劇本>」。格式說明見根目錄的 CREATOR_GUIDE.md（JSON Schema 在 CREATOR_SCHEMA.json）。
+"""
+import copy
+import json
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from game_chrono import Calendar
+from game_expr import ExprError, compile_expr, parse_dice, _TEMPLATE_RE
+
+# 行動的對象類別（決定出現在哪個選單）。target 也可以寫成清單，例如內建的「檢視」適用多種對象
+TARGET_KINDS = ("self", "skill", "here", "npc", "absent", "item", "object", "exit", "any")
+# 內建行動的種類：引擎依 builtin 決定特殊處理，而不是依 id
+BUILTINS = {"look": None, "go": "exit", "take": "object", "drop": "item", "wait": "here",
+            "invite": "npc", "dismiss": "npc", "other": None}   # 值：這種內建行動必須的 target（None＝不限）
+# 內建行動的預設欄位（實際效果寫在 game_rules 的 _builtin_before）。每個世界都有；
+# 世界或劇本寫同 id（＝name）的行動時只覆蓋有寫的欄位，寫 "disabled": true 可以拿掉（「其他」不能拿掉）
+BUILTIN_ACTIONS = (
+    {"name": "檢視", "builtin": "look", "hint": "仔細看看、觀察、端詳對象，或打量自己、環顧四周",
+     "target": ["self", "here", "npc", "absent", "item", "object"], "time": 0},
+    {"name": "前往", "builtin": "go", "hint": "離開目前所在地，前往另一個地點", "target": "exit", "time": 1},
+    {"name": "撿起", "builtin": "take", "hint": "把環境裡的東西拿起來帶在身上", "target": "object", "time": 0},
+    {"name": "丟棄", "builtin": "drop", "hint": "把身上的東西丟掉或放下", "target": "item", "time": 0},
+    {"name": "等待", "builtin": "wait", "hint": "什麼也不做，靜待時間過去", "target": "here", "time": 1},
+    {"name": "邀請同行", "builtin": "invite", "hint": "邀請在場的人物加入隊伍，之後一起行動、跟著主角移動",
+     "target": "npc", "time": 0},
+    {"name": "分道揚鑣", "builtin": "dismiss", "hint": "請同行的夥伴離開隊伍，對方會留在目前的地點",
+     "target": "npc", "time": 0},
+    {"name": "其他", "builtin": "other", "hint": "不屬於上述任何一種的行動、對話或觀察",
+     "target": ["self", "here", "npc", "absent", "item", "object", "exit"], "time": 0},
+)
+OUTCOMES = ("crit", "success", "failure", "fumble")
+EVENT_TIMINGS = ("turn", "day", "enter", "slot")
+# 檢定結果對「使用經驗」的倍率：失敗也是經驗，大失敗什麼都沒學到
+GROW_FACTOR = {None: 1, "crit": 2, "success": 1, "failure": 1, "fumble": 0}
+
+# === 各種格式可用的欄位（不認得的欄位一律報錯，避免拼錯或用到舊格式卻沒發現） ===
+
+WORLD_KEYS = ("name", "description", "world", "narrator_style", "calendar", "dice", "default_action_time",
+              "default_action_ticks", "sheet", "fields", "modes", "factions")
+CALENDAR_KEYS = ("time_slots", "day_start", "ticks", "tick_unit", "time_mult", "era", "days_per_year", "months",
+                 "seasons", "weather", "format")
+SCENARIO_KEYS = ("name", "description", "opening", "cast", "playable", "start", "endings", "dice",
+                 "narrator_style", "default_action_time", "default_action_ticks", "continues", "inherit")
+START_KEYS = ("location", "year", "month", "date", "day_of_year", "day", "slot", "tick", "items", "flags", "party")
+PLAYABLE_KEYS = ("id", "location", "home", "items", "opening")
+CARD_KEYS = ("id", "name", "gender", "age", "birthday", "brief", "minor", "factions", "desc", "status", "attrs", "skills",
+             "schedule")
+LOCATION_KEYS = ("id", "name", "area", "indoor", "desc", "slot_desc", "weather", "fields", "exits", "objects")
+EXIT_KEYS = ("to", "time", "ticks", "desc", "when", "oneway")
+OBJECT_KEYS = ("id", "name", "desc", "when", "item")
+ACTION_KEYS = ("id", "name", "hint", "target", "builtin", "disabled", "where", "for", "modes", "items", "objects",
+               "with_item", "time", "ticks", "requires", "cost", "skill", "check", *OUTCOMES, "effects", "fact", "chronicle")
+OUTCOME_KEYS = ("effects", "fact", "chronicle")
+CHECK_KEYS = ("dice", "bonus", "dc", "crit", "fumble")
+EVENT_KEYS = ("id", "name", "when", "once", "npc", "check_on", "at", "chance", "kind", "cooldown", "chronicle",
+              "hint", "effects", "fact")
+ITEM_KEYS = ("id", "name", "desc", "fields", "hidden")
+KEYWORD_KEYS = ("id", "name", "type", "keys", "exclude", "scan", "when", "always", "content", "about",
+                "reveal", "reveal_text")
+ENDING_KEYS = ("id", "name", "kind", "for", "when", "text")
+MODE_KEYS = ("id", "name", "exit", "exit_when", "time", "ticks")
+MODE_EXIT_KEYS = ("name", "cost", "effects", "fact")
+STAT_KEYS = ("id", "name", "type", "min", "max", "init", "hidden", "tiers", "grow", "options", "on_min", "on_max")
+TAG_OPTION_KEYS = ("name", "check", "disables", "time", "lasts", "per_slot", "on_expire")
+LASTS_KEYS = ("time", "ticks")             # 標籤選項的持續時間，寫法同行動的耗時
+WEATHER_EFFECT_KEYS = ("set", "until")     # 天氣覆寫效果
+# 狀態本身的效果（標籤選項的 per_slot、on_expire，數值狀態的 on_min、on_max）：可用 self.（帶著這個狀態的人）
+TEXT_FIELD_KEYS = ("id", "name", "multiline", "ai")
+INHERIT_KEYS = ("attrs", "skills", "status", "items", "rel", "party", "flags")
+RELATION_KEYS = ("from", "to", "stats", "tags")
+FACTION_KEYS = ("id", "name", "desc", "stances")
+# 陣營之間的立場（world.json factions 的 stances）；沒寫的是中立。人物之間的立場由 game_relations.stance 計算，
+# 兩人的陣營之間同時有盟友與敵對時是「立場矛盾」
+STANCES = ("盟友", "敵對", "中立")
+
+# === ID 與檔名 ===
+
+ID_PAT = r"[^\W\d]\w*"                  # 識別字：運算式可以直接寫 npcs.月娘.trust
+ID_RE = re.compile(ID_PAT)
+WORLD_LISTS = ("actions", "events", "items", "keywords")
+SCENARIO_LISTS = ("relations", "events", "actions", "items", "keywords")
+ENTITY_PREFIX = {"chr": "character", "loc": "location"}
+_ENTITY_RE = re.compile(rf"(chr|loc)_({ID_PAT})")
+_SCN_RE = re.compile(rf"scn_({ID_PAT}?)(?:__(.+))?")
+
+
+def is_id(s) -> bool:
+    return (isinstance(s, str) and ID_RE.fullmatch(s) is not None
+            and unicodedata.normalize("NFKC", s) == s)
+
+
+def is_scenario_id(s) -> bool:
+    return is_id(s) and "__" not in s and not s.endswith("_")
+
+
+def make_id(name) -> str:
+    """從名稱產生 ID：正規化（全形英數轉半形）、去掉不能用的符號，數字開頭時補底線。產生不出來時回傳空字串。
+    「瑪麗・安」→「瑪麗安」、「沈記茶肆（二樓）」→「沈記茶肆二樓」、「3號房」→「_3號房」。"""
+    s = re.sub(r"\W", "", unicodedata.normalize("NFKC", str(name)))
+    if s[:1].isdigit():
+        s = "_" + s
+    return s if is_id(s) else ""
+
+
+def classify_file(name: str) -> dict | None:
+    """世界資料夾裡的檔名 → {kind, scenario?, id?}；不認得的檔名回傳 None（引擎不讀、工坊不列也不能寫）。
+    kind：world、actions、events、items、keywords、relations、scenario、character、location。"""
+    if not name.endswith(".json"):
+        return None
+    stem = name[:-5]
+    if stem == "world":
+        return {"kind": "world"}
+    if stem in WORLD_LISTS:
+        return {"kind": stem}
+    m = _ENTITY_RE.fullmatch(stem)
+    if m:
+        return {"kind": ENTITY_PREFIX[m.group(1)], "id": m.group(2)} if is_id(m.group(2)) else None
+    m = _SCN_RE.fullmatch(stem)
+    if not m or not is_scenario_id(m.group(1)):
+        return None
+    sid, rest = m.group(1), m.group(2)
+    if rest is None:
+        return {"kind": "scenario", "scenario": sid}
+    if rest in SCENARIO_LISTS:
+        return {"kind": rest, "scenario": sid}
+    m = _ENTITY_RE.fullmatch(rest)
+    if m and is_id(m.group(2)):
+        return {"kind": ENTITY_PREFIX[m.group(1)], "scenario": sid, "id": m.group(2)}
+    return None
+
+
+def file_name(kind: str, scenario: str | None = None, eid: str | None = None) -> str:
+    """classify_file 的反向：組出檔名。"""
+    if kind == "world" or (kind in WORLD_LISTS and scenario is None):
+        return f"{kind}.json"
+    prefix = {v: k for k, v in ENTITY_PREFIX.items()}
+    if kind in prefix:
+        return (f"scn_{scenario}__" if scenario else "") + f"{prefix[kind]}_{eid}.json"
+    if kind == "scenario":
+        return f"scn_{scenario}.json"
+    return f"scn_{scenario}__{kind}.json"
+
+
+def assign_ids(entries, what: str, errors: list[str]) -> list[dict]:
+    """清單項目：name 必填；沒寫 id 時從 name 產生。檢查 id 合法且不重複。就地補上 id，回傳清單本身。"""
+    if not isinstance(entries, list):
+        errors.append(f"{what} 必須是陣列")
+        return []
+    seen: set[str] = set()
+    for i, entry in enumerate(entries):
+        where = f"{what} 第 {i + 1} 項"
+        if not isinstance(entry, dict):
+            errors.append(f"{where}：必須是物件")
+            continue
+        name = entry.get("name")
+        if not (isinstance(name, str) and name.strip()):
+            errors.append(f"{where}：缺少 name（名稱必填）")
+            continue
+        where = f"{what}「{name}」"
+        if "id" not in entry:
+            eid = make_id(name)
+            if not eid:
+                errors.append(f"{where}：無法從名稱產生 ID，請另外寫 id（中英文、數字、底線，不以數字開頭）")
+                continue
+            entry["id"] = eid
+        elif not is_id(entry["id"]):
+            errors.append(f"{where}：id「{entry['id']}」不合法（中英文、數字、底線，不以數字開頭，不能用全形英數）")
+            continue
+        if entry["id"] in seen:
+            errors.append(f"{where}：ID「{entry['id']}」重複（名稱相同，或不同名稱去掉符號後相同時，請另外寫不同的 id）")
+        seen.add(entry["id"])
+    return entries
+
+
+def _named(entries: list) -> list[dict]:
+    """assign_ids 之後，只留下有 id 的項目（有錯的項目已經記在 errors）。"""
+    return [e for e in entries if isinstance(e, dict) and e.get("id")]
+
+
+# === 人物卡欄位（world.json 的 sheet，順序同畫面：描述 → 狀態 → 能力值 → 技能 → 關係值） ===
+
+SHEET_GROUPS = ("desc", "status", "attrs", "skills", "relation")
+STAT_GROUPS = ("status", "attrs", "skills", "relation")
+# 存在 state 人物資料裡的固定鍵，不能拿來當能力值 id
+_HOLDER_KEYS = ("id", "name", "location", "home", "age", "skills", "status", "override", "tags", "factions", "stance")
+
+
+@dataclass
+class Scenario:
+    id: str
+    root: Path                  # 世界資料夾
+    meta: dict
+    sheet: dict                 # {"status", "attrs", "skills", "relation": {id: def}, "desc": [{id, name, …}]}
+    actions: list[dict]
+    events: list[dict]
+    characters: dict[str, dict]  # 出場人物（含可選主角）：id -> card
+    keywords: list[dict] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    world_id: str = ""
+    world: dict = field(default_factory=dict)   # world.json 原始內容
+    relations: list[dict] = field(default_factory=list)   # 劇本的 relations
+    items: list[dict] = field(default_factory=list)       # 世界＋劇本的物品
+    modes: dict[str, dict] = field(default_factory=dict)  # 模式：id -> 定義
+    fields: dict[str, list[dict]] = field(default_factory=dict)   # 地點、物品的自訂欄位
+    factions: dict[str, dict] = field(default_factory=dict)       # 陣營：id -> 定義（依 world.json 的順序）
+    _refs_cache: dict = field(default_factory=dict, repr=False)
+    _calendar: Calendar | None = field(default=None, repr=False)
+
+    @property
+    def calendar(self) -> Calendar:
+        if self._calendar is None:
+            self._calendar = Calendar.build(self.world.get("calendar"), self.meta.get("start", {}))
+        return self._calendar
+
+    # --- 人物卡欄位 ---
+
+    @property
+    def attr_defs(self) -> dict:
+        return self.sheet["attrs"]
+
+    @property
+    def skill_defs(self) -> dict:
+        return self.sheet["skills"]
+
+    @property
+    def status_defs(self) -> dict:
+        return self.sheet["status"]
+
+    @property
+    def relation_defs(self) -> dict:
+        return self.sheet["relation"]
+
+    @property
+    def desc_defs(self) -> list[dict]:
+        return self.sheet["desc"]
+
+    def stat_group(self, stat: str) -> str | None:
+        """npc.<id> 這種沒有分組的寫法指的是能力值或（對主角的）關係值。"""
+        if stat in self.relation_defs:
+            return "relation"
+        if stat in self.attr_defs:
+            return "attrs"
+        return None
+
+    def stat_def(self, owner: str, stat: str) -> dict | None:
+        """owner：attrs、skills、status、relation。"""
+        group = self.sheet.get(owner)
+        return group.get(stat) if isinstance(group, dict) else None
+
+    def tier_label(self, owner: str, stat: str, value) -> str | None:
+        """依 tiers 把數值轉成文字描述（給說書人用，不暴露數字）。標籤型狀態直接是文字。"""
+        sd = self.stat_def(owner, stat) or {}
+        if is_tag(sd):
+            return value if isinstance(value, str) else None
+        label = None
+        for threshold, text in sd.get("tiers", []):
+            if value >= threshold:
+                label = text
+        return label
+
+    def field_defs(self, kind: str) -> list[dict]:
+        """world.json 的自訂欄位：kind 為 location 或 item。[{id, name, multiline?, ai?}]"""
+        return self.fields.get(kind, [])
+
+    # --- 人物 ---
+
+    @property
+    def playable(self) -> list[dict]:
+        """可選主角：[{id, opening?, location?}]；未設定時第一位非配角的出場人物可當主角。"""
+        items = self.meta.get("playable")
+        if not items:
+            first = next((c for c, card in self.characters.items() if not card.get("minor")), None)
+            return [{"id": first}] if first else []
+        return [{"id": p} if isinstance(p, str) else p for p in items]
+
+    def playable_entry(self, pid: str) -> dict:
+        return next((p for p in self.playable if p["id"] == pid), {"id": pid})
+
+    @property
+    def default_protagonist(self) -> str:
+        return self.playable[0]["id"]
+
+    def opening_for(self, pid: str) -> str:
+        return self.playable_entry(pid).get("opening") or self.meta["opening"]
+
+    def card_refs(self, obj) -> set[str]:
+        """物件中以 npcs.<id> 或 "npc": "<id>" 引用到的人物 id（用來排除涉及主角本人的事件／行動）。"""
+        key = id(obj)
+        if key not in self._refs_cache:
+            text = json.dumps(obj, ensure_ascii=False)
+            refs = set(re.findall(rf"npcs\.({ID_PAT})", text))
+            if isinstance(obj, dict):
+                for k in ("npc", "about"):   # about：秘密講的是誰
+                    if isinstance(obj.get(k), str):
+                        refs.add(obj[k])
+            self._refs_cache[key] = refs
+        return self._refs_cache[key]
+
+    # --- 其他 ---
+
+    @property
+    def name(self) -> str:
+        return self.meta.get("name", self.id)
+
+    @property
+    def world_name(self) -> str:
+        return self.world.get("name", self.world_id)
+
+    @property
+    def time_slots(self) -> list[str]:
+        return self.meta["time_slots"]
+
+    @property
+    def locations(self) -> dict[str, dict]:
+        return self.meta["locations"]
+
+    @property
+    def objects(self) -> dict[str, tuple[str, dict]]:
+        """所有環境物：id -> (所在地點 id, 定義)。環境物的 id 在整個劇本中不重複。"""
+        return {o["id"]: (lid, o) for lid, loc in self.locations.items() for o in _named(loc.get("objects") or [])}
+
+    @property
+    def default_action_time(self) -> int:
+        """行動沒寫 time 也沒寫 ticks 時消耗的時段數（default_action_time，預設 1）。"""
+        return int(self.meta.get("default_action_time", 1))
+
+    @property
+    def default_action_ticks(self) -> int:
+        """行動沒寫 time 也沒寫 ticks 時，另外消耗的刻度數（default_action_ticks，預設 0）。"""
+        return int(self.meta.get("default_action_ticks", 0))
+
+    def action(self, action_id: str) -> dict | None:
+        return next((a for a in self.actions if a["id"] == action_id), None)
+
+    def builtin(self, kind: str) -> dict | None:
+        """內建行動（builtin 為 look、go、take、drop、wait、other）；被 disabled 拿掉時是 None。"""
+        return next((a for a in self.actions if a.get("builtin") == kind), None)
+
+
+def targets_of(action: dict) -> list[str]:
+    """行動的對象類別清單（target 可以是字串或清單；沒寫時是 self）。"""
+    t = action.get("target", "self")
+    return list(t) if isinstance(t, list) else [t]
+
+
+def is_tag(sd: dict) -> bool:
+    """標籤型狀態：只能是 options 裡的其中一個選項。"""
+    return isinstance(sd, dict) and sd.get("type") == "tag"
+
+
+def tag_option(sd: dict, value) -> dict:
+    return next((o for o in sd.get("options", []) if isinstance(o, dict) and o.get("name") == value), {})
+
+
+def stat_init(sd: dict):
+    if is_tag(sd):
+        opts = sd.get("options") or [{}]
+        return sd.get("init", opts[0].get("name"))
+    return sd.get("init", sd.get("min", 0))
+
+
+class _Reader:
+    """讀 JSON 並把錯誤以「相對 worlds/ 的路徑」記錄下來。"""
+
+    def __init__(self, base: Path, errors: list[str]):
+        self.base = base
+        self.errors = errors
+
+    def rel(self, path: Path) -> str:
+        try:
+            return path.relative_to(self.base).as_posix()
+        except ValueError:
+            return path.name
+
+    def read(self, path: Path, default, optional: bool = False):
+        if not path.exists():
+            if not optional:
+                self.errors.append(f"缺少檔案：{self.rel(path)}")
+            return default
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as e:
+            self.errors.append(f"{self.rel(path)} JSON 格式錯誤：第 {e.lineno} 行 {e.msg}")
+            return default
+
+    def read_entities(self, wroot: Path, kind: str, scenario: str | None) -> dict[str, dict]:
+        """一個檔一個實體（人物或地點）；id 等於檔名去掉前綴。"""
+        out: dict[str, dict] = {}
+        for p in sorted(wroot.glob("*.json")):
+            info = classify_file(p.name)
+            if not info or info["kind"] != kind or info.get("scenario") != scenario:
+                continue
+            obj = self.read(p, None)
+            if not isinstance(obj, dict):
+                if obj is not None:
+                    self.errors.append(f"{self.rel(p)}：內容必須是物件")
+                continue
+            obj.setdefault("id", info["id"])
+            if obj["id"] != info["id"]:
+                self.errors.append(f"{self.rel(p)}：id「{obj['id']}」與檔名不同")
+            out[info["id"]] = obj
+        return out
+
+
+def split_scenario_id(scenario_id: str) -> tuple[str, str]:
+    world_id, sep, sub = scenario_id.partition(".")
+    if not sep or not is_id(world_id) or not is_scenario_id(sub):
+        raise FileNotFoundError(f"劇本 ID 格式應為「世界ID.劇本ID」：{scenario_id!r}")
+    return world_id, sub
+
+
+def scenario_files(wdir: Path) -> list[tuple[str, Path]]:
+    """世界資料夾裡的劇本：[(劇本 ID, scn_<劇本>.json)]。"""
+    out = []
+    for p in sorted(wdir.glob("scn_*.json")):
+        info = classify_file(p.name)
+        if info and info["kind"] == "scenario":
+            out.append((info["scenario"], p))
+    return out
+
+
+def list_scenarios(data_dir: Path) -> list[tuple[str, str]]:
+    """回傳 [(完整劇本ID, 「世界名｜劇本名」)]。"""
+    out = []
+    for wfile in sorted((data_dir / "worlds").glob("*/world.json")):
+        wdir = wfile.parent
+        try:
+            wname = json.loads(wfile.read_text(encoding="utf-8")).get("name", wdir.name)
+        except Exception:
+            wname = wdir.name + "（讀取失敗）"
+        for sid, sfile in scenario_files(wdir):
+            try:
+                sname = json.loads(sfile.read_text(encoding="utf-8")).get("name", sid)
+            except Exception:
+                sname = sid + "（讀取失敗）"
+            out.append((f"{wdir.name}.{sid}", f"{wname}｜{sname}"))
+    return out
+
+
+def _merge_by_id(base: list, extra: list, errors: list[str], what: str) -> list:
+    """extra 中同 id 的項目取代 base 的項目，其餘附加在後。"""
+    if not isinstance(base, list) or not isinstance(extra, list):
+        errors.append(f"{what} 必須是陣列")
+        return []
+    out = list(base)
+    index = {item.get("id"): i for i, item in enumerate(out) if isinstance(item, dict)}
+    for item in extra:
+        i = index.get(item.get("id")) if isinstance(item, dict) else None
+        if i is None:
+            out.append(item)
+        else:
+            out[i] = item
+    return out
+
+
+def _with_builtins(builtins: list[dict], actions: list[dict]) -> list[dict]:
+    """內建行動在前；世界或劇本寫了同 id 的行動時，只覆蓋有寫的欄位；disabled 為 true 時拿掉。"""
+    custom = {a.get("id"): a for a in actions if isinstance(a, dict)}
+    out = []
+    for b in builtins:
+        over = custom.pop(b["id"], None)
+        merged = {**b, **over} if over else b
+        if not merged.get("disabled"):
+            out.append(merged)
+    return out + [a for a in actions if isinstance(a, dict) and a.get("id") in custom]
+
+
+def _parse_sheet(raw, errors: list[str]) -> dict:
+    """world.json 的 sheet：每一組都是清單（name 必填、id 選填）；內部轉成 {id: 定義}（desc 保持清單）。"""
+    if not isinstance(raw, dict):
+        errors.append("world.json sheet 必須是物件")
+        raw = {}
+    for g in raw:
+        if g not in SHEET_GROUPS:
+            errors.append(f"world.json sheet：不認得的分組「{g}」（可用 {'、'.join(SHEET_GROUPS)}）")
+    sheet = {}
+    for g in SHEET_GROUPS:
+        entries = _named(assign_ids(raw.get(g, []), f"world.json sheet.{g}", errors))
+        sheet[g] = entries if g == "desc" else {e["id"]: e for e in entries}
+    return sheet
+
+
+def _parse_fields(raw, errors: list[str]) -> dict[str, list[dict]]:
+    if not isinstance(raw, dict):
+        errors.append("world.json fields 必須是物件")
+        raw = {}
+    for g in raw:
+        if g not in ("location", "item"):
+            errors.append(f"world.json fields：不認得的分組「{g}」（只有 location、item；人物的描述欄位在 sheet.desc）")
+    return {g: _named(assign_ids(raw.get(g, []), f"world.json fields.{g}", errors)) for g in ("location", "item")}
+
+
+def load_scenario(data_dir: Path, scenario_id: str, all_characters: bool = False) -> Scenario:
+    """all_characters：忽略 cast，讓世界的所有人物都出場（工坊用來檢查沒有出場的人物卡）。"""
+    world_id, sub = split_scenario_id(scenario_id)
+    worlds = data_dir / "worlds"
+    wroot = worlds / world_id
+    if not (wroot / "world.json").is_file():
+        raise FileNotFoundError(f"找不到世界：{world_id}")
+    if not (wroot / file_name("scenario", sub)).is_file():
+        raise FileNotFoundError(f"找不到劇本：{scenario_id}")
+    errors: list[str] = []
+    r = _Reader(worlds, errors)
+
+    world = r.read(wroot / "world.json", {})
+    sc = r.read(wroot / file_name("scenario", sub), {})
+    if not isinstance(world, dict) or not isinstance(sc, dict):
+        raise ValueError(f"劇本「{scenario_id}」有錯誤：world.json 與劇本檔的內容都必須是物件")
+    sheet = _parse_sheet(world.get("sheet") or {}, errors)
+    fields = _parse_fields(world.get("fields") or {}, errors)
+    modes = {m["id"]: m for m in _named(assign_ids(world.get("modes", []), "world.json modes", errors))}
+    factions = {f["id"]: f for f in _named(assign_ids(world.get("factions", []), "world.json factions", errors))}
+
+    def lst(kind: str) -> list:
+        base = r.read(wroot / file_name(kind), [], optional=True) if kind in WORLD_LISTS else []
+        extra = r.read(wroot / file_name(kind, sub), [], optional=True)
+        if kind != "relations":
+            assign_ids(base, file_name(kind), errors)
+            assign_ids(extra, file_name(kind, sub), errors)
+        return _merge_by_id(base, extra, errors, f"{kind}.json")
+
+    relations = lst("relations")
+    events, items, keywords = (_named(lst(k)) for k in ("events", "items", "keywords"))
+    builtins = _named(assign_ids(copy.deepcopy(list(BUILTIN_ACTIONS)), "內建行動", errors))
+    actions = _with_builtins(builtins, _named(lst("actions")))
+    if isinstance(sc.get("endings"), list):
+        sc["endings"] = _named(assign_ids(sc["endings"], "劇本的 endings", errors))
+
+    # 人物：cast 列出要出場的世界人物（可附局部覆寫）；劇本專屬人物一律出場
+    pool = r.read_entities(wroot, "character", None)
+    local_chars = r.read_entities(wroot, "character", sub)
+    cast = None if all_characters else sc.get("cast")
+    if cast is None:
+        characters = dict(pool)
+    else:
+        characters = {}
+        for item in cast:
+            cid, override = (item, {}) if isinstance(item, str) else (item.get("id"), item)
+            if cid in local_chars:
+                continue
+            if cid not in pool:
+                errors.append(f"劇本的 cast：世界中沒有人物「{cid}」")
+                continue
+            card = dict(pool[cid])
+            card.update({k: v for k, v in override.items() if k != "id"})
+            characters[cid] = card
+    characters.update(local_chars)
+
+    # 地點：世界地點＋劇本地點（同 id 時劇本欄位覆寫世界欄位）；環境物補上 id
+    locations = r.read_entities(wroot, "location", None)
+    for lid, loc in r.read_entities(wroot, "location", sub).items():
+        locations[lid] = {**locations.get(lid, {}), **loc}
+    for lid, loc in locations.items():
+        if "objects" in loc:
+            assign_ids(loc["objects"], f"地點「{lid}」的 objects", errors)
+
+    meta = {k: v for k, v in world.items() if k not in ("name", "description", "sheet", "calendar", "dice",
+                                                         "fields", "modes", "factions")}
+    meta["time_slots"] = (world.get("calendar") or {}).get("time_slots")
+    meta.update(sc)
+    meta["locations"] = locations
+    meta.pop("cast", None)
+
+    scen = Scenario(scenario_id, wroot, meta, sheet, actions, events, characters, keywords, errors,
+                    world_id=world_id, world=world, relations=relations, items=items, modes=modes, fields=fields,
+                    factions=factions)
+    if not errors:
+        _validate(scen, sc)
+    if scen.errors:
+        raise ValueError(f"劇本「{scenario_id}」有 {len(scen.errors)} 個錯誤：\n  - " + "\n  - ".join(scen.errors))
+    return scen
+
+
+# === 驗證 ===
+
+def check_keys(obj: dict, allowed, where: str, errors: list[str]) -> None:
+    """不認得的欄位一律報錯（拼錯、舊格式的欄位都會被抓到）。"""
+    for k in obj:
+        if k not in allowed:
+            errors.append(f"{where}：不認得的欄位「{k}」（可用 {'、'.join(allowed)}）")
+
+
+def _dice_rule_ok(v) -> bool:
+    return v in ("max", "min", "none") or (isinstance(v, int) and not isinstance(v, bool))
+
+
+def _check_dice_rules(rules, where: str, e: list[str]) -> None:
+    if not isinstance(rules, dict):
+        e.append(f"{where}：dice 必須是物件")
+        return
+    for k in rules:
+        if k not in ("default", "crit", "fumble", "show_chance"):
+            e.append(f"{where}：dice 不認得的欄位「{k}」（可用 default、crit、fumble、show_chance）")
+    if "default" in rules:
+        try:
+            parse_dice(rules["default"])
+        except ExprError as ex:
+            e.append(f"{where}：dice.default {ex}")
+    for k in ("crit", "fumble"):
+        if k in rules and not _dice_rule_ok(rules[k]):
+            e.append(f"{where}：dice.{k} 必須是 max、min、none 或整數")
+    if "show_chance" in rules and not isinstance(rules["show_chance"], bool):
+        e.append(f"{where}：dice.show_chance 必須是 true 或 false")
+
+
+def _check_expr(src, where: str, errors: list[str]) -> None:
+    if isinstance(src, (int, float, bool)):
+        return
+    try:
+        compile_expr(src)
+    except ExprError as e:
+        errors.append(f"{where}：{e}")
+
+
+def _check_template(text: str, where: str, errors: list[str]) -> None:
+    for m in _TEMPLATE_RE.finditer(text or ""):
+        _check_expr(m.group(1), f"{where} 的 {{{m.group(1)}}}", errors)
+
+
+def check_duration(obj: dict, where: str, errors: list[str]) -> None:
+    """耗時：time（時段數）與 ticks（刻度數），都可以是非負整數或運算式。"""
+    for k in ("time", "ticks"):
+        if k not in obj:
+            continue
+        v = obj[k]
+        if isinstance(v, bool) or (isinstance(v, (int, float)) and v < 0):
+            errors.append(f"{where}：{k} 必須是非負的數字或運算式")
+        elif isinstance(v, str):
+            _check_expr(v, f"{where} 的 {k}", errors)
+        elif not isinstance(v, (int, float)):
+            errors.append(f"{where}：{k} 必須是非負的數字或運算式")
+
+
+def _check_id_list(value, valid, label: str, where: str, errors: list[str]) -> None:
+    if not (isinstance(value, list) and all(isinstance(x, str) for x in value)):
+        errors.append(f"{where}：必須是{label}的清單")
+        return
+    for x in value:
+        if x not in valid:
+            errors.append(f"{where}：沒有{label}「{x}」")
+
+
+def effect_target(scen: Scenario, path: str) -> tuple[str, str] | None:
+    """效果路徑 → (分組, 欄位)；分組：attrs、skills、status、relation、tags、inv、flags、override、mode、weather。
+    無效時回傳 None。
+    player.<能力值>  player.skills.<技能>  player.status.<狀態>
+    npc.<能力值或關係值>  npc.skills.<技能>  npc.status.<狀態>（npc 換成 npcs.<人物> 同理；npcs.<人物>.override 為位置覆寫）
+    player.factions  npc.factions  npcs.<人物>.factions（加入、退出陣營）
+    rel.<甲>.<乙>.<關係值或 tags>  inv.<物品>  flags.<名稱>  mode（進入或退出模式）  weather（天氣覆寫）
+    self.<能力值>  self.skills.<技能>  self.status.<狀態>  self.factions：帶著這個狀態的人（主角或 NPC），
+    只能用在狀態本身的效果（per_slot、on_expire、on_min、on_max），由 _check_effects 的 own 把關"""
+    parts = path.split(".")
+    root, rest = parts[0], parts[1:]
+    if root in ("mode", "weather"):
+        return (root, root) if not rest else None
+    if root == "flags":
+        return ("flags", rest[0]) if len(rest) == 1 else None
+    if root == "inv":
+        return ("inv", rest[0]) if len(rest) == 1 and any(it.get("id") == rest[0] for it in scen.items) else None
+    if root == "rel":
+        ok_id = lambda x: x in scen.characters or x in ("player", "npc")  # noqa: E731
+        if len(rest) == 3 and ok_id(rest[0]) and ok_id(rest[1]):
+            if rest[2] == "tags":
+                return "tags", "tags"
+            if rest[2] in scen.relation_defs:
+                return "relation", rest[2]
+        return None
+    if root == "npcs":
+        if not rest or rest[0] not in scen.characters:
+            return None
+        rest = rest[1:]
+        if rest == ["override"]:
+            return "override", "override"
+    elif root not in ("player", "npc", "self"):
+        return None
+    if rest == ["factions"]:
+        return "factions", "factions"
+    if len(rest) == 2 and rest[0] in ("skills", "status") and rest[1] in scen.sheet[rest[0]]:
+        return rest[0], rest[1]
+    if len(rest) == 1:
+        group = "attrs" if root in ("player", "self") and rest[0] in scen.attr_defs else (
+            scen.stat_group(rest[0]) if root in ("npc", "npcs") else None)
+        return (group, rest[0]) if group else None
+    return None
+
+
+def _check_effects(scen: Scenario, effects: dict, where: str, errors: list[str], own: bool = False) -> None:
+    """own：狀態本身的效果（per_slot、on_expire、on_min、on_max）。這時可以用 self.（帶著這個狀態的人），
+    但沒有「目前的對象」，不能用 npc.。"""
+    if not isinstance(effects, dict):
+        errors.append(f"{where}：必須是物件")
+        return
+    for path, value in effects.items():
+        parts = path.split(".")
+        if own and (parts[0] == "npc" or (parts[0] == "rel" and "npc" in parts[1:3])):
+            errors.append(f"{where}：狀態的效果沒有「目前的對象」，不能用「{path}」（帶著這個狀態的人寫 self.…）")
+            continue
+        if not own and parts[0] == "self":
+            errors.append(f"{where}：「{path}」的 self. 只能用在狀態的 per_slot、on_expire、on_min、on_max")
+            continue
+        tgt = effect_target(scen, path)
+        if tgt is None:
+            errors.append(f"{where}：無效的效果欄位「{path}」（可用 player.<能力值>、player.skills.<技能>、"
+                          "player.status.<狀態>、player.factions、npc.…、npcs.<人物>.…、rel.<甲>.<乙>.<關係值或 tags>、"
+                          "inv.<物品>、flags.<名稱>、mode、weather"
+                          + ("、self.<能力值>、self.skills.<技能>、self.status.<狀態>、self.factions" if own else "") + "）")
+            continue
+        group, key = tgt
+        if group == "tags":
+            if not (isinstance(value, list) or (isinstance(value, str) and value[:1] in "+-" and value[1:].strip())):
+                errors.append(f"{where}：「{path}」的值必須是 \"+標籤\"、\"-標籤\" 或字串陣列")
+        elif group == "factions":
+            ids = value if isinstance(value, list) else [value[1:].strip()] if (
+                isinstance(value, str) and value[:1] in "+-") else None
+            if ids is None:
+                errors.append(f"{where}：「{path}」的值必須是 \"+陣營\"（加入）、\"-陣營\"（退出）或陣營清單")
+            else:
+                _check_id_list(ids, scen.factions, "陣營", f"{where} 的 {path}", errors)
+        elif group == "override":
+            _check_override(scen, value, f"{where} 的 {path}", errors)
+        elif group == "mode":
+            _check_mode_effect(scen, value, f"{where} 的 mode", errors)
+        elif group == "weather":
+            _check_weather_effect(scen, value, f"{where} 的 weather", errors)
+        elif group == "status" and is_tag(scen.status_defs[key]):
+            if not tag_option(scen.status_defs[key], value):
+                errors.append(f"{where}：「{path}」的值必須是狀態「{key}」的選項之一")
+        elif isinstance(value, str):
+            _check_expr(value[1:] if value.startswith("=") else value, f"{where} 的 {path}", errors)
+
+
+def _check_mode_effect(scen: Scenario, value, where: str, errors: list[str]) -> None:
+    """mode 效果："exit"（退出目前的模式），或 {"enter": 模式, "with": "npc" 或 [人物…]}。"""
+    if value == "exit":
+        return
+    if not isinstance(value, dict) or value.get("enter") not in scen.modes:
+        errors.append(f"{where}：必須是 \"exit\" 或 {{\"enter\": 模式, \"with\": \"npc\" 或 [人物]}}"
+                      + (f"（可用的模式：{'、'.join(scen.modes)}）" if scen.modes else "（world.json 還沒有定義 modes）"))
+        return
+    check_keys(value, ("enter", "with"), where, errors)
+    w = value.get("with", "npc")
+    if w != "npc":
+        _check_id_list(w, scen.characters, "出場人物", f"{where} 的 with", errors)
+
+
+def _check_weather_effect(scen: Scenario, value, where: str, errors: list[str]) -> None:
+    """weather 效果：{"set": 天氣, "until": {"day": 天, "slot": 時段}} 或 null（解除覆寫，下個時段照常骰）。
+    until 的 day 是故事的第幾天（同 time.day），day、slot 可以是整數或運算式（如 "time.day + 1"）；
+    沒寫 until 時只維持到下一次跨過時段。"""
+    if value is None:
+        return
+    names = scen.calendar.weather_names()
+    if not names:
+        errors.append(f"{where}：這個世界沒有天氣（先在 calendar 的 seasons、months 或 weather 寫天氣權重）")
+        return
+    if not isinstance(value, dict) or value.get("set") not in names:
+        errors.append(f"{where}：必須是 {{\"set\": 天氣, \"until\": {{\"day\", \"slot\"}}}} 或 null"
+                      f"（天氣只能用權重裡出現過的名稱：{'、'.join(names)}）")
+        return
+    check_keys(value, WEATHER_EFFECT_KEYS, where, errors)
+    until = value.get("until")
+    if until is None:
+        return
+    if not (isinstance(until, dict) and "day" in until):
+        errors.append(f"{where}：until 必須是 {{\"day\": 天, \"slot\": 時段}}（day 必填）")
+        return
+    check_keys(until, ("day", "slot"), f"{where} 的 until", errors)
+    for k in ("day", "slot"):
+        v = until.get(k, 0)
+        if isinstance(v, str):
+            _check_expr(v, f"{where} 的 until 的 {k}", errors)
+        elif not (isinstance(v, int) and not isinstance(v, bool) and v >= 0):
+            errors.append(f"{where} 的 until 的 {k}：必須是非負整數或運算式")
+
+
+def _check_override(scen: Scenario, value, where: str, errors: list[str]) -> None:
+    if value is None:
+        return
+    if not isinstance(value, dict) or value.get("location") not in scen.locations:
+        errors.append(f"{where}：必須是 {{\"location\": 地點, \"until\": \"leave\" 或 {{\"day\", \"slot\"}}}} 或 null")
+        return
+    until = value.get("until", "leave")
+    if until != "leave" and not (isinstance(until, dict) and isinstance(until.get("day"), int)
+                                 and isinstance(until.get("slot", 0), int)):
+        errors.append(f"{where}：until 必須是 \"leave\"（主角離開該地點時解除）或 {{\"day\": 天, \"slot\": 時段}}")
+
+
+def _check_outcome(scen: Scenario, block: dict, where: str, errors: list[str]) -> None:
+    _check_effects(scen, block.get("effects", {}), f"{where} 的 effects", errors)
+    _check_template(block.get("fact", ""), f"{where} 的 fact", errors)
+
+
+def _check_world(scen: Scenario, e: list[str]) -> None:
+    w = scen.world
+    check_keys(w, WORLD_KEYS, "world.json", e)
+    for key in ("name", "world"):
+        if not (isinstance(w.get(key), str) and w[key].strip()):
+            e.append(f"world.json 缺少「{key}」（{'世界名稱' if key == 'name' else '世界觀'}，必填）")
+    cal = w.get("calendar")
+    if not isinstance(cal, dict):
+        e.append("world.json 缺少 calendar（曆法，必填，至少要有 time_slots）")
+        return
+    check_keys(cal, CALENDAR_KEYS, "world.json calendar", e)
+    slots = cal.get("time_slots")
+    if not (isinstance(slots, list) and slots and all(isinstance(s, str) and s for s in slots)):
+        e.append("world.json calendar.time_slots：時段清單必填，至少一個時段")
+    elif len(set(slots)) != len(slots):
+        e.append("world.json calendar.time_slots：時段名稱不能重複")
+    if "time_mult" in cal:
+        _check_expr(cal["time_mult"], "world.json calendar.time_mult", e)
+    for k in ("default_action_time", "default_action_ticks"):
+        if k in w and not (isinstance(w[k], int) and not isinstance(w[k], bool) and w[k] >= 0):
+            e.append(f"world.json {k} 必須是非負整數")
+    _check_factions(scen, e)
+
+
+def _check_factions(scen: Scenario, e: list[str]) -> None:
+    for fid, f in scen.factions.items():
+        where = f"world.json 陣營「{f['name']}」"
+        check_keys(f, FACTION_KEYS, where, e)
+        st = f.get("stances", {})
+        if not isinstance(st, dict):
+            e.append(f"{where}：stances 必須是物件 {{\"其他陣營\": \"盟友\"、\"敵對\" 或 \"中立\"}}")
+            continue
+        for other, v in st.items():
+            if other == fid:
+                e.append(f"{where}：stances 不能寫自己（同陣營的人一律是盟友）")
+            elif other not in scen.factions:
+                e.append(f"{where}：stances 中沒有陣營「{other}」")
+            if v not in STANCES:
+                e.append(f"{where}：對「{other}」的立場必須是 {'、'.join(STANCES)} 之一")
+
+
+def _check_sheet(scen: Scenario, e: list[str]) -> None:
+    for g in STAT_GROUPS:
+        for sid, sd in scen.sheet[g].items():
+            where = f"world.json sheet.{g}「{sd['name']}」"
+            check_keys(sd, STAT_KEYS, where, e)
+            if g == "status" and is_tag(sd):
+                opts = sd.get("options")
+                if not (isinstance(opts, list) and opts and all(isinstance(o, dict) and o.get("name") for o in opts)):
+                    e.append(f"{where}：標籤型狀態需要 options（[{{\"name\": 選項, \"check\": 檢定修正, "
+                             "\"disables\": [行動], \"time\": 耗時倍率}}]）")
+                    continue
+                if "init" in sd and not tag_option(sd, sd["init"]):
+                    e.append(f"{where}：init 必須是 options 的其中一個")
+                for k in ("on_min", "on_max"):
+                    if k in sd:
+                        e.append(f"{where}：{k} 只用於數值狀態（標籤型狀態的計時寫在選項的 lasts、per_slot、on_expire）")
+                for i, o in enumerate(opts):
+                    ow = f"{where} 的 options[{i}]（選項「{o['name']}」）"
+                    check_keys(o, TAG_OPTION_KEYS, ow, e)
+                    _check_tag_timer(scen, o, ow, e)
+                    if "check" in o and not (isinstance(o["check"], int) and not isinstance(o["check"], bool)):
+                        e.append(f"{ow}：check 必須是整數")
+                    if "time" in o and not (isinstance(o["time"], (int, float)) and not isinstance(o["time"], bool)
+                                            and o["time"] > 0):
+                        e.append(f"{ow}：time（耗時倍率）必須是大於 0 的數字，例如 0.5（事半功倍）、2（事倍功半）")
+                    for aid in o.get("disables", []):
+                        if not scen.action(aid):
+                            e.append(f"{ow}：disables 中沒有行動「{aid}」")
+                continue
+            if "type" in sd and sd["type"] not in ("int", "tag"):
+                e.append(f"{where}：type 只能是 int 或 tag（標籤型狀態）")
+            if "type" in sd and sd["type"] == "tag" and g != "status":
+                e.append(f"{where}：只有狀態可以是標籤型")
+            lo, hi = sd.get("min"), sd.get("max")
+            if g == "status" and isinstance(hi, str):
+                _check_expr(hi, f"{where} 的 max", e)
+                ok = isinstance(lo, int)
+            else:
+                ok = isinstance(lo, int) and isinstance(hi, int) and lo < hi
+            if not ok:
+                e.append(f"{where}：需要整數 min < max" + ("（狀態的 max 可以是運算式，用 self 代表人物本身）"
+                                                          if g == "status" else ""))
+            for k in ("on_min", "on_max"):
+                if k in sd:
+                    if g != "status":
+                        e.append(f"{where}：{k} 只用於狀態（觸及上下限時的效果）")
+                    else:
+                        _check_effects(scen, sd[k], f"{where} 的 {k}", e, own=True)
+            if "grow" in sd:
+                if g != "skills":
+                    e.append(f"{where}：grow 只用於技能")
+                else:
+                    _check_expr(sd["grow"], f"{where} 的 grow", e)
+    for sid in set(scen.attr_defs) & set(scen.relation_defs):
+        e.append(f"world.json：「{sid}」同時是能力值與關係值，請改名（npc.{sid} 會分不清）")
+    for sid in set(scen.attr_defs) & set(_HOLDER_KEYS):
+        e.append(f"world.json sheet.attrs：「{sid}」是保留字，不能當能力值 id")
+    for f in [*scen.desc_defs, *scen.field_defs("location"), *scen.field_defs("item")]:
+        check_keys(f, TEXT_FIELD_KEYS, f"world.json 文字欄位「{f['name']}」", e)
+
+
+def _check_tag_timer(scen: Scenario, o: dict, ow: str, e: list[str]) -> None:
+    """標籤選項的計時：lasts（持續時間 {"time", "ticks"}）、per_slot（每跨一個時段的效果）、
+    on_expire（時間到的效果；時間到時先回到第一個選項，再套用 on_expire，所以 on_expire 可以改成別的選項）。"""
+    if "lasts" in o:
+        lasts = o["lasts"]
+        if not (isinstance(lasts, dict) and any(k in lasts for k in LASTS_KEYS)):
+            e.append(f"{ow} 的 lasts：持續時間必須是 {{\"time\": 時段數, \"ticks\": 刻度數}}（至少寫一個，可用運算式）")
+        else:
+            check_keys(lasts, LASTS_KEYS, f"{ow} 的 lasts", e)
+            check_duration(lasts, f"{ow} 的 lasts", e)
+    for k in ("per_slot", "on_expire"):
+        if k in o:
+            _check_effects(scen, o[k], f"{ow} 的 {k}", e, own=True)
+    if "on_expire" in o and "lasts" not in o:
+        e.append(f"{ow} 的 on_expire：沒有 lasts（持續時間）就不會到期")
+
+
+def _check_modes(scen: Scenario, e: list[str]) -> None:
+    for mid, m in scen.modes.items():
+        where = f"world.json 模式「{m['name']}」"
+        check_keys(m, MODE_KEYS, where, e)
+        ex = m.get("exit")
+        if not (isinstance(ex, dict) and isinstance(ex.get("name"), str) and ex["name"].strip()):
+            e.append(f"{where}：exit 必填，至少要有 name（退出行動的名稱，例如「逃跑」「告辭」）；退出一定成功，不會卡住")
+        else:
+            check_keys(ex, MODE_EXIT_KEYS, f"{where} 的 exit", e)
+            _check_effects(scen, ex.get("cost", {}), f"{where} 的 exit.cost", e)
+            _check_outcome(scen, ex, f"{where} 的 exit", e)
+        if "exit_when" in m:
+            _check_expr(m["exit_when"], f"{where} 的 exit_when", e)
+        check_duration(m, where, e)
+
+
+def _check_card(scen: Scenario, cid: str, card: dict, e: list[str]) -> None:
+    who = f"人物「{cid}」"
+    if not is_id(cid):
+        e.append(f"{who}：id 必須是識別字（中英文、數字、底線，不以數字開頭）")
+    if cid in ("player", "npc"):
+        e.append(f"{who}：player 與 npc 是保留字，不能當人物 id")
+    check_keys(card, CARD_KEYS, who, e)
+    if not card.get("name"):
+        e.append(f"{who}：缺少 name（必填）")
+    if "age" in card and not (isinstance(card["age"], int) and card["age"] >= 0):
+        e.append(f"{who}：age 必須是非負整數（開場年齡）")
+    if "minor" in card and not isinstance(card["minor"], bool):
+        e.append(f"{who}：minor（配角）必須是 true 或 false")
+    if "factions" in card:
+        _check_id_list(card["factions"], scen.factions, "陣營", f"{who} 的 factions（第一個是主要陣營）", e)
+    scen.calendar.validate_birthday(card.get("birthday"), who, e)
+    desc_ids = {f["id"] for f in scen.desc_defs}
+    for k in card.get("desc") or {}:
+        if k not in desc_ids:
+            e.append(f"{who}：描述「{k}」未在 world.json 的 sheet.desc 中定義")
+    for slot, loc in (card.get("schedule") or {}).items():
+        if loc not in scen.locations and loc != "away":
+            e.append(f"{who} 的 schedule[{slot}] 地點「{loc}」不存在")
+        if slot != "default" and slot not in scen.time_slots:
+            e.append(f"{who} 的 schedule 時段「{slot}」不在 time_slots 中")
+    for g, label in (("status", "狀態"), ("attrs", "能力值"), ("skills", "技能")):
+        vals = card.get(g) or {}
+        if not isinstance(vals, dict):
+            e.append(f"{who}：{g} 必須是物件")
+            continue
+        for sid, v in vals.items():
+            sd = scen.stat_def(g, sid)
+            if sd is None:
+                e.append(f"{who} 的{label}「{sid}」未在 world.json 的 sheet.{g} 中定義"
+                         + ("（關係值請寫在劇本的 relations）" if sid in scen.relation_defs else ""))
+            elif is_tag(sd):
+                if not tag_option(sd, v):
+                    e.append(f"{who} 的狀態「{sid}」必須是選項之一")
+            elif not isinstance(v, int) or isinstance(v, bool):
+                e.append(f"{who} 的{label}「{sid}」必須是整數")
+
+
+def _check_skill_binding(scen: Scenario, a: dict, where: str, e: list[str]) -> None:
+    sk = a.get("skill")
+    kinds = targets_of(a)
+    if sk is None:
+        if "skill" in kinds:
+            e.append(f"{where}：target 為 skill（修練）時需要 skill 欄位（可以是 {{}}）")
+        return
+    if not isinstance(sk, dict):
+        e.append(f"{where}：skill 必須是物件 {{\"id\", \"min\", \"bonus\", \"grow\", \"teach\"}}")
+        return
+    check_keys(sk, ("id", "min", "bonus", "grow", "teach"), f"{where} 的 skill", e)
+    if "skill" in kinds:
+        if "id" in sk:
+            e.append(f"{where}：修練（target: skill）的技能由玩家選，skill 不要寫 id")
+    elif sk.get("id") not in scen.skill_defs:
+        e.append(f"{where}：skill.id「{sk.get('id')}」未在 world.json 的 sheet.skills 中定義")
+    if "min" in sk and not isinstance(sk["min"], int):
+        e.append(f"{where}：skill.min 必須是整數")
+    for k in ("bonus", "grow"):
+        if k in sk:
+            _check_expr(sk[k], f"{where} 的 skill.{k}", e)
+    if sk.get("teach") and kinds != ["npc"]:
+        e.append(f"{where}：請教（skill.teach）的對象必須是人物（target: npc）")
+
+
+def _check_action(scen: Scenario, a: dict, default_dice: str, e: list[str]) -> None:
+    where = f"行動「{a['name']}」"
+    check_keys(a, ACTION_KEYS, where, e)
+    kinds = targets_of(a)
+    if not kinds or any(k not in TARGET_KINDS for k in kinds):
+        e.append(f"{where}：target 必須是 {'、'.join(TARGET_KINDS)} 之一（或這些的清單）")
+    b = a.get("builtin")
+    if b is not None:
+        if b not in BUILTINS:
+            e.append(f"{where}：builtin 必須是 {'、'.join(BUILTINS)} 之一")
+        elif BUILTINS[b] and kinds != [BUILTINS[b]]:
+            e.append(f"{where}：內建行動「{b}」的 target 必須是 {BUILTINS[b]}")
+    elif "disabled" in a:
+        e.append(f"{where}：disabled 只能用來拿掉內建行動（寫同名的行動並設 \"disabled\": true）")
+    if "items" in a:
+        if "item" not in kinds:
+            e.append(f"{where}：items（限定物品）只用於 target 有 item 的行動")
+        _check_id_list(a["items"], {it["id"] for it in scen.items}, "物品", f"{where} 的 items", e)
+    if "with_item" in a:
+        wi = a["with_item"]
+        item_ids = {it["id"] for it in scen.items}
+        if not (isinstance(wi, dict) and wi):
+            e.append(f"{where} 的 with_item：必須是 {{物品: 消耗數量}}（0＝不消耗），例如 {{\"火藥桶\": 1}}")
+        else:
+            for iid, n in wi.items():
+                if iid not in item_ids:
+                    e.append(f"{where} 的 with_item：沒有物品「{iid}」")
+                elif not (isinstance(n, int) and not isinstance(n, bool) and n >= 0):
+                    e.append(f"{where} 的 with_item 的 {iid}：消耗數量必須是 0 以上的整數（0＝不消耗）")
+    if "objects" in a:
+        if "object" not in kinds:
+            e.append(f"{where}：objects（限定環境物）只用於 target 有 object 的行動")
+        _check_id_list(a["objects"], scen.objects, "環境物", f"{where} 的 objects", e)
+    if "modes" in a:
+        _check_id_list(a["modes"], scen.modes, "模式", f"{where} 的 modes", e)
+    if "where" in a:
+        _check_id_list(a["where"], scen.locations, "地點", f"{where} 的 where", e)
+    if "for" in a:
+        _check_id_list(a["for"], scen.characters, "出場人物", f"{where} 的 for", e)
+    check_duration(a, where, e)
+    _check_skill_binding(scen, a, where, e)
+    if "requires" in a:
+        _check_expr(a["requires"], f"{where} 的 requires", e)
+    _check_effects(scen, a.get("cost", {}), f"{where} 的 cost", e)
+    check = a.get("check")
+    if check:
+        if not isinstance(check, dict):
+            e.append(f"{where}：check 必須是物件")
+            return
+        check_keys(check, CHECK_KEYS, f"{where} 的 check", e)
+        try:
+            parse_dice(check.get("dice", default_dice))
+        except ExprError as ex:
+            e.append(f"{where}：{ex}")
+        for k in ("crit", "fumble"):
+            if k in check and not _dice_rule_ok(check[k]):
+                e.append(f"{where}：check.{k} 必須是 max、min、none 或整數")
+        _check_expr(check.get("bonus", 0), f"{where} 的 check.bonus", e)
+        _check_expr(check.get("dc", 0), f"{where} 的 check.dc", e)
+        for oc in OUTCOMES:
+            if oc in a:
+                check_keys(a[oc], OUTCOME_KEYS, f"{where} 的 {oc}", e)
+                _check_outcome(scen, a[oc], f"{where} 的 {oc}", e)
+        if "success" not in a or "failure" not in a:
+            e.append(f"{where}：有 check 時必須同時定義 success 與 failure")
+        if "effects" in a or "fact" in a:
+            e.append(f"{where}：有 check 時，effects 與 fact 要寫在 success、failure 等結果裡")
+    else:
+        for oc in OUTCOMES:
+            if oc in a:
+                e.append(f"{where}：沒有 check 時不會有「{oc}」，effects 與 fact 直接寫在最外層")
+        _check_outcome(scen, a, where, e)
+
+
+def _check_inherit(scen: Scenario, m: dict, e: list[str]) -> None:
+    cont = m.get("continues")
+    if cont is None:
+        if "inherit" in m:
+            e.append("劇本的 inherit：要先寫 continues（接續哪些劇本）")
+        return
+    others = {sid for sid, _ in scenario_files(scen.root)}
+    me = scen.id.partition(".")[2]
+    if not (isinstance(cont, list) and cont and all(isinstance(x, str) for x in cont)):
+        e.append("劇本的 continues 必須是劇本 ID 的清單，例如 [\"屠龍遠征\"]（同一個世界裡的劇本）")
+    else:
+        for sid in cont:
+            if sid == me or sid not in others:
+                e.append(f"劇本的 continues：同一個世界裡沒有劇本「{sid}」" + ("（不能接續自己）" if sid == me else ""))
+    inh = m.get("inherit", {})
+    if not isinstance(inh, dict):
+        e.append("劇本的 inherit 必須是物件")
+        return
+    check_keys(inh, INHERIT_KEYS, "劇本的 inherit", e)
+    pools = {"attrs": scen.attr_defs, "skills": scen.skill_defs, "status": scen.status_defs,
+             "items": {it["id"] for it in scen.items}, "rel": scen.characters, "party": scen.characters}
+    labels = {"attrs": "能力值", "skills": "技能", "status": "狀態", "items": "物品", "rel": "出場人物", "party": "出場人物"}
+    for k, pool in pools.items():
+        if k in inh and inh[k] is not True:
+            _check_id_list(inh[k], pool, labels[k], f"劇本的 inherit.{k}（true＝全部，或寫清單）", e)
+    if "flags" in inh and not (isinstance(inh["flags"], list) and all(isinstance(x, str) and x for x in inh["flags"])):
+        e.append("劇本的 inherit.flags 必須是旗標名稱開頭的清單，例如 [\"傳承_\"]")
+
+
+def _validate(scen: Scenario, raw_scenario: dict) -> None:
+    e = scen.errors
+    m = scen.meta
+    _check_world(scen, e)
+    check_keys(raw_scenario, SCENARIO_KEYS, "劇本", e)
+    for key, label in (("name", "劇本名稱"), ("opening", "開場白")):
+        if not (isinstance(m.get(key), str) and m[key].strip()):
+            e.append(f"劇本缺少「{key}」（{label}，必填）")
+    if not isinstance(m.get("start"), dict) or "location" not in m["start"]:
+        e.append("劇本缺少 start.location（開場地點，必填）")
+    if not scen.locations:
+        e.append("世界沒有任何地點（loc_<id>.json）")
+    if not scen.characters:
+        e.append("劇本沒有任何出場人物")
+    if e:
+        return
+
+    start = m["start"]
+    check_keys(start, START_KEYS, "劇本的 start", e)
+    if start.get("location") not in scen.locations:
+        e.append(f"劇本的 start.location「{start.get('location')}」不是地點")
+    if not (isinstance(start.get("slot", 0), int) and 0 <= start.get("slot", 0) < len(scen.time_slots)):
+        e.append("劇本的 start.slot 超出 time_slots 範圍")
+    scen.calendar.validate(scen.world.get("calendar"), start, e)
+    if "party" in start:
+        _check_id_list(start["party"], scen.characters, "出場人物", "劇本的 start.party（開局即同行的人物）", e)
+    _check_sheet(scen, e)
+    _check_modes(scen, e)
+    _check_inherit(scen, m, e)
+
+    for cid, card in scen.characters.items():
+        _check_card(scen, cid, card, e)
+
+    for p in scen.playable:
+        check_keys(p, PLAYABLE_KEYS, f"劇本的 playable「{p.get('id')}」", e)
+        if p.get("id") not in scen.characters:
+            e.append(f"劇本的 playable：「{p.get('id')}」不是出場人物")
+        elif scen.characters[p["id"]].get("minor"):
+            e.append(f"劇本的 playable：「{p['id']}」是配角，不能當主角")
+        for key in ("location", "home"):
+            if p.get(key) and p[key] not in scen.locations:
+                e.append(f"劇本的 playable「{p.get('id')}」的 {key}「{p[key]}」不是地點")
+
+    if not isinstance(scen.relations, list):
+        e.append("relations 必須是陣列")
+    else:
+        for i, rel in enumerate(scen.relations):
+            where = f"relations 第 {i + 1} 筆"
+            if not isinstance(rel, dict):
+                e.append(f"{where}：必須是物件")
+                continue
+            check_keys(rel, RELATION_KEYS, where, e)
+            for end in ("from", "to"):
+                v = rel.get(end)
+                if v not in scen.characters and v not in ("*", "$player"):
+                    e.append(f"{where}：{end}「{v}」不是出場人物（也可用 * 或 $player）")
+            tags = rel.get("tags", [])
+            if not (isinstance(tags, list) and all(isinstance(x, str) for x in tags)):
+                e.append(f"{where}：tags 必須是字串陣列")
+            if rel.get("from") == rel.get("to") and rel.get("from") != "*":
+                e.append(f"{where}：from 與 to 不能是同一人")
+            for sid in rel.get("stats", {}):
+                if sid not in scen.relation_defs:
+                    e.append(f"{where}：「{sid}」未在 world.json 的 sheet.relation 中定義")
+
+    for src, rules in (("world.json", scen.world.get("dice")), ("劇本", m.get("dice"))):
+        if rules is not None:
+            _check_dice_rules(rules, src, e)
+    default_dice = {**scen.world.get("dice", {}), **m.get("dice", {})}.get("default", "2d6") if isinstance(
+        scen.world.get("dice", {}), dict) and isinstance(m.get("dice", {}), dict) else "2d6"
+    seen = set()
+    for a in scen.actions:
+        if a["id"] in seen:
+            e.append(f"行動 id 重複：{a['id']}")
+        seen.add(a["id"])
+        _check_action(scen, a, default_dice, e)
+    if not scen.builtin("other"):
+        e.append("內建行動「其他」（builtin: other）不能拿掉：玩家自由輸入的內容都靠它")
+
+    for ev in scen.events:
+        where = f"事件「{ev['name']}」"
+        check_keys(ev, EVENT_KEYS, where, e)
+        if "when" not in ev:
+            e.append(f"{where}：when（觸發條件）必填")
+            continue
+        _check_expr(ev["when"], f"{where} 的 when", e)
+        _check_outcome(scen, ev, where, e)
+        if "hint" in ev and not isinstance(ev["hint"], str):
+            e.append(f"{where}：hint 必須是字串")
+        if ev.get("check_on", "turn") not in EVENT_TIMINGS:
+            e.append(f"{where}：check_on 必須是 turn（每回合）、day（跨日）、enter（進入地點）或 slot（經過時段交界）")
+        if "at" in ev:
+            _check_id_list(ev["at"], scen.locations, "地點", f"{where} 的 at", e)
+        if "npc" in ev and ev["npc"] not in scen.characters:
+            e.append(f"{where}：npc「{ev['npc']}」不是出場人物")
+        if "chance" in ev:
+            _check_expr(ev["chance"], f"{where} 的 chance", e)
+        if ev.get("kind", "random" if "chance" in ev else "forced") not in ("forced", "random"):
+            e.append(f"{where}：kind 必須是 forced 或 random")
+        elif ev.get("kind") == "random" and "chance" not in ev:
+            e.append(f"{where}：隨機事件（kind: random）需要 chance（觸發機率 %）")
+        if not (isinstance(ev.get("cooldown", 0), int) and ev.get("cooldown", 0) >= 0):
+            e.append(f"{where}：cooldown 必須是非負整數（天數）")
+        if ev.get("cooldown") and ev.get("once", True):
+            e.append(f"{where}：cooldown 只對可重複的事件有意義，請加上 \"once\": false")
+
+    endings = m.get("endings", [])
+    if not isinstance(endings, list):
+        e.append("劇本的 endings 必須是陣列")
+        endings = []
+    for end in endings:
+        where = f"結局「{end['name']}」"
+        check_keys(end, ENDING_KEYS, where, e)
+        if "when" not in end:
+            e.append(f"{where}：when（達成條件）必填")
+            continue
+        _check_expr(end["when"], f"{where} 的 when", e)
+        _check_template(end.get("text", ""), where, e)
+        if end.get("kind", "normal") not in ("good", "bad", "normal"):
+            e.append(f"{where}：kind 必須是 good、bad 或 normal")
+        if "for" in end:
+            _check_id_list(end["for"], scen.characters, "出場人物", f"{where} 的 for", e)
+
+    for entry in scen.keywords:
+        secret = entry.get("type") == "secret"
+        where = f"{'秘密' if secret else '關鍵字'}「{entry['name']}」"
+        check_keys(entry, KEYWORD_KEYS, where, e)
+        if not entry.get("content"):
+            e.append(f"{where}：content（內容）必填")
+        keys = entry.get("keys", [])
+        if not isinstance(keys, list):
+            e.append(f"{where}：keys 必須是字串陣列")
+        if entry.get("type", "keyword") not in ("keyword", "secret"):
+            e.append(f"{where}：type 必須是 keyword 或 secret（秘密）")
+        if not keys and "when" not in entry and not entry.get("always") and not secret:
+            e.append(f"{where}：需要 keys、when 或 always 其中之一，否則永遠不會觸發")
+        if "when" in entry:
+            _check_expr(entry["when"], f"{where} 的 when", e)
+        if "exclude" in entry and not (isinstance(entry["exclude"], list) and all(isinstance(x, str) for x in entry["exclude"])):
+            e.append(f"{where}：exclude 必須是字串陣列")
+        if entry.get("scan", "all") not in ("all", "input"):
+            e.append(f"{where}：scan 必須是 all 或 input")
+        if "about" in entry and entry["about"] not in scen.characters:
+            e.append(f"{where}：about「{entry['about']}」不是出場人物")
+        if secret:
+            rv = entry.get("reveal")
+            if not isinstance(rv, dict) or not (rv.get("keys") or "when" in rv):
+                e.append(f"{where}：秘密需要 reveal，並寫 keys（玩家輸入的關鍵字）或 when（解鎖條件）")
+            else:
+                check_keys(rv, ("keys", "when", "exclude"), f"{where} 的 reveal", e)
+                if "when" in rv:
+                    _check_expr(rv["when"], f"{where} 的 reveal.when", e)
+                for k in ("keys", "exclude"):
+                    if k in rv and not (isinstance(rv[k], list) and all(isinstance(x, str) for x in rv[k])):
+                        e.append(f"{where}：reveal.{k} 必須是字串陣列")
+            _check_template(entry.get("reveal_text", ""), where, e)
+        elif "reveal" in entry or "reveal_text" in entry:
+            e.append(f"{where}：reveal／reveal_text 只用於秘密，請加上 \"type\": \"secret\"")
+
+    import game_geo as geo   # 這兩個模組依賴本模組，於此延後 import
+    import game_items as items
+    geo.validate(scen, e)
+    items.validate(scen, e)

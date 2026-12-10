@@ -1,0 +1,1255 @@
+"""網頁版：本機 HTTP 伺服器＋瀏覽器視窗（Chromium 系瀏覽器的 app 模式，用遊戲專用的設定檔）。
+遊戲名稱與版本見 src\app.json（sys_appinfo.py）。
+
+啟動流程：
+  1. 開啟 HTTP 伺服器（只綁 127.0.0.1）並跳出遊戲視窗（主選單畫面）
+  2. 背景載入 llama-server，畫面顯示載入進度
+  3. 主選單、遊戲、工坊是同一個網頁的三個畫面（網址的 #menu、#game、#workshop）；視窗關閉後伺服器與 llama-server 自動結束
+
+前端都在 src：web_app.html（單一頁面）、web_app.css（全部樣式）、web_app.js（共用與畫面切換）、
+web_settings.js 環境設定（共用視窗）、web_menu.js 主選單、web_game.js 遊戲、web_workshop.js 工坊。伺服器只送出 src 裡 web_ 開頭的檔案
+
+API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
+  GET  /api/state                     畫面所需的完整狀態（含可點選的對象 things 與行動 actions，前端用它組左鍵選單）
+  POST /api/turn     {text} 或 {action, target, item, text}   NDJSON 串流：verdict → token… → done → suggestions → state
+                     item：組合互動（行動有 with_item）時選的物品 id，只有一件可用時可省略
+                     target 是對象 ref：self、here、npc:<id>、absent:<id>、item:<id>、object:<id>、exit:<id>、skill:<id>
+  POST /api/reroll                    NDJSON 串流
+  POST /api/stop | /api/undo | /api/suggest | /api/settings | /api/save | /api/load
+  POST /api/new      {scenario, protagonist, legacy}   legacy：data/legacy 裡的傳承包檔名（劇本有 continues 時可選）
+  POST /api/settings {debug}                       除錯資訊（只限這次執行）；遊戲設定一律走 /api/config
+  GET  /api/card?id=<人物>            人物檢視：描述、數值、雙向關係（不含位置）
+  POST /api/card     {id, brief, desc, stats}   修改人物：brief／desc 文字（撤回不還原）、stats {效果路徑: 新值}（隨撤回還原）
+  POST /api/summon   {npc, reason} | /api/summon_cancel {npc}   安排出場（下一回合開始時到場）
+  POST /api/send_off {npc, reason} | /api/send_off_cancel {npc}   送走臨時出場的人物（下一回合開始時離開）
+  POST /api/export   {format, with_input, with_rolls}   故事匯出到 data/exports
+  POST /api/export_legacy {file}      傳承包（data/legacy 的檔名）複製到 data/exports
+  POST /api/open_exports              用檔案總管開啟 data/exports
+  GET  /api/saves | /api/scenarios | /api/current | /api/debug/prompt
+  POST /api/delete_save {scenario, name}
+  POST /api/heartbeat {client, page} | /api/bye {client} | /api/shutdown
+  GET  /api/config                    環境設定的欄位定義、目前值、可選模型、是否需要重新載入模型
+  POST /api/config {values: {路徑: 值}} 檢查後寫回 config.json（保留其他欄位），回傳同 GET
+  POST /api/engine/restart            停掉 llama-server 並以目前設定重新載入
+  GET  /api/setup                     執行環境：bin 的狀態、硬體偵測與建議、模型清單、背景工作進度
+  POST /api/setup/llama_check {backend}       查詢最新 llama.cpp 版本與檔案大小（給使用者確認）
+  POST /api/setup/llama_install {backend}     下載並安裝（需先 check）
+  POST /api/setup/model {file}                下載清單中的模型（預設或自訂）
+  POST /api/setup/model_add {url, name, desc}           從網址加入自訂清單（會查詢檔案大小）
+  POST /api/setup/model_import {path, name, desc, copy} 加入電腦上的模型檔：copy=false 直接使用原位置，true 複製到 bin\\models
+  POST /api/setup/model_pick                   跳出選擇檔案的視窗，回傳 {path}
+  POST /api/setup/model_edit {file, values}    修改自訂清單的項目（預設清單不能改）
+  POST /api/setup/model_remove {file}          移出自訂清單（不刪檔案）
+  POST /api/setup/model_delete {file}          刪除 bin\\models 裡的模型檔（遊戲資料夾外的檔案不刪）
+  POST /api/setup/model_activate {file}        設為使用中的模型（寫入 config.json）
+  POST /api/setup/cancel                      取消下載（保留 .part 續傳）
+
+工坊 API（路徑就是世界資料夾裡的檔名，只能是 game_scenario.classify_file 認得的檔名）：
+  GET  /api/workshop/worlds                       世界清單（含人物、地點、劇本）
+  GET  /api/workshop/file?world=&path=            讀檔 {path, exists, data}
+  GET  /api/workshop/validate?world=              用遊戲載入器驗證每個劇本 {ok, scenarios, errors: [{file, path, field_path, msg, scenarios}]}
+  GET  /api/workshop/refs?world=&path=            哪些檔案提到這個人物或地點（刪除前提示）
+  POST /api/workshop/file {world, path, data}     寫檔，回傳驗證結果
+  POST /api/workshop/create {world, kind, name, scenario, id}  新增人物（character）／地點（location），id 省略時從名稱產生
+  POST /api/workshop/delete {world, path}         刪除人物／地點
+  POST /api/workshop/new_world {name, id, copy_from}          新建世界（空白範本或複製），id 省略時從名稱產生
+  POST /api/workshop/new_scenario {world, name, id, copy_from} 新建劇本，id 省略時從名稱產生
+"""
+import sys
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parent
+sys.path.insert(0, str(SRC))
+
+import argparse  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import subprocess  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+import traceback  # noqa: E402
+import urllib.parse  # noqa: E402
+import webbrowser  # noqa: E402
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
+
+from game_game import Game  # noqa: E402
+from game_prompts import OUTCOME_TEXT  # noqa: E402
+from game_rules import (InvalidAction, RuleError, actions_now, dice_rules, learned_skills,  # noqa: E402
+                        is_temporary, make_ref, mode_name, success_chance, target_name, target_options, visible,
+                        with_item_options)
+import game_export  # noqa: E402
+import game_geo as geo  # noqa: E402
+import sys_appinfo as appinfo  # noqa: E402
+import sys_config as configfile  # noqa: E402
+import game_items as items  # noqa: E402
+import game_relations as relations  # noqa: E402
+import ws_workshop as workshop  # noqa: E402
+from game_scenario import is_tag, list_scenarios, load_scenario  # noqa: E402
+from game_state import (absent_npcs, build_ctx, card, clock, current_weather, present_npcs, season_info,  # noqa: E402
+                        slot_name, time_text)
+from eng_llm import LLMClient, LLMError  # noqa: E402
+import eng_hardware as hardware  # noqa: E402
+import eng_installer as installer  # noqa: E402
+import eng_models as models  # noqa: E402
+from eng_server import LlamaServer, ServerError  # noqa: E402
+
+DATA, SAVES, LOGS, WEB, LEGACY = appinfo.DATA, appinfo.SAVES, appinfo.LOGS, appinfo.WEB, appinfo.LEGACY   # 路徑都在 sys_appinfo.py
+BIN = appinfo.BIN   # 執行環境（Python、llama.cpp、模型）
+# LOREBOX_* 環境變數只給自動化測試用（指到暫存資料夾與本機的假下載伺服器）
+GITHUB_API = os.environ.get("LOREBOX_GITHUB_API") or installer.GITHUB_RELEASES
+STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml"}
+# 頁面網址 → 檔案；其他網址必須正好是 src 裡 web_ 開頭的檔名（例如 /web_common.js）
+PAGES = {"/": "web_app.html"}
+WEB_FILE = re.compile(r"web_[a-z_]+\.(html|js|css|png|svg)")
+BROWSER_CACHE_MB = 50
+GAME_ERRORS = (InvalidAction, RuleError, LLMError, ValueError, FileNotFoundError)
+WORKSHOP_NOTE = "工坊的修改不會影響正在進行的遊戲；開新局或讀檔時才會載入新的內容。"
+
+
+def log(msg: str) -> None:
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+# === 畫面資料 ===
+
+def playable_view(scen, p: dict) -> dict:
+    """開新局的主角預覽：簡介、送給說書人的描述欄位（ai 不是 false）、起始地點、專屬開場白。"""
+    c = scen.characters[p["id"]]
+    loc = p.get("location") or scen.meta["start"]["location"]
+    desc = c.get("desc") or {}
+    return {"id": p["id"], "name": c["name"], "brief": c.get("brief", ""), "gender": c.get("gender", ""),
+            "age": c.get("age"),
+            "desc": [{"name": f["name"], "text": desc[f["id"]]} for f in scen.desc_defs
+                     if desc.get(f["id"]) and f.get("ai", True)],
+            "location": scen.locations.get(loc, {}).get("name", loc), "opening": p.get("opening", "")}
+
+
+def scenario_catalog() -> list[dict]:
+    """開新局選單：劇本（含說明）與各自可選的主角（含預覽）。讀取失敗的劇本附上錯誤訊息。"""
+    out = []
+    for sid, name in list_scenarios(DATA):
+        item = {"id": sid, "name": name, "playable": []}
+        try:
+            scen = load_scenario(DATA, sid)
+            item["description"] = scen.meta.get("description", "")
+            item["opening"] = scen.meta.get("opening", "")
+            item["playable"] = [playable_view(scen, p) for p in scen.playable]
+            if scen.meta.get("continues"):   # 接續的章節：列出可帶入的傳承（新的在前）
+                item["legacy"] = [{"file": x["path"].name, "scenario_name": x["scenario_name"],
+                                   "protagonist": x["protagonist"], "ending": x["ending"], "time": x["time"]}
+                                  for x in game_export.find_legacy(LEGACY, scen)]
+        except (ValueError, FileNotFoundError) as e:
+            item["error"] = str(e)
+        out.append(item)
+    return out
+
+
+def next_chapters(scen, protagonist: str) -> list[dict]:
+    """接續這個劇本的章節（同一世界、continues 寫了它）：[{id, name, protagonist}]；
+    protagonist 是同一位主角能在下一章扮演時的 id，否則空字串（用下一章的預設主角）。"""
+    me = scen.id.split(".", 1)[1]
+    out = []
+    for sid, _ in list_scenarios(DATA):
+        if sid == scen.id or not sid.startswith(scen.world_id + "."):
+            continue
+        try:
+            nxt = load_scenario(DATA, sid)
+        except (ValueError, FileNotFoundError):
+            continue
+        if me in (nxt.meta.get("continues") or []):
+            same = protagonist if any(p["id"] == protagonist for p in nxt.playable) else ""
+            out.append({"id": sid, "name": nxt.name, "protagonist": same})
+    return out
+
+
+def stat_list(scen, owner: str, values: dict, only: list[str] | None = None) -> list[dict]:
+    """畫面用的數值列：能力值、技能（only＝有值的）、狀態、關係值。標籤型狀態的 value 是文字、沒有 min／max。"""
+    out = []
+    for sid, sd in scen.sheet[owner].items():
+        if sd.get("hidden") or (only is not None and sid not in only):
+            continue
+        v = values[sid]
+        hi = sd.get("max")
+        item = {"id": sid, "name": sd.get("name", sid), "value": v, "min": sd.get("min"),
+                "max": hi if isinstance(hi, int) else None, "tier": scen.tier_label(owner, sid, v)}
+        if is_tag(sd):
+            item["options"] = [o.get("name") for o in sd.get("options", []) if isinstance(o, dict)]
+        out.append(item)
+    return out
+
+
+def rel_pair(scen, s: dict, a: str, b: str) -> dict:
+    """a 對 b 的關係（側欄人物卡的提示框、詳細資訊共用）：{from, to, label, stats, tags}。"""
+    r = relations.get(scen, s, a, b)
+    name = lambda c: s["player"]["name"] if c == s["player"]["id"] else s["npcs"][c]["name"]  # noqa: E731
+    return {"from": a, "to": b, "label": f"{name(a)} → {name(b)}", "stats": stat_list(scen, "relation", r),
+            "tags": r.get("tags", [])}
+
+
+def faction_list(scen, ids) -> list[dict]:
+    """人物的陣營（依序，第一個是主要陣營）：[{id, name}]。"""
+    return [{"id": f, "name": scen.factions[f]["name"]} for f in ids or [] if f in scen.factions]
+
+
+def location_desc(scen, state: dict) -> str:
+    """目前地點此刻的描述：這個時段有 slot_desc 時用它，否則用 desc。"""
+    loc = scen.locations[state["location"]]
+    return (loc.get("slot_desc") or {}).get(slot_name(scen, state)) or loc.get("desc", "")
+
+
+def turn_view(rec: dict) -> dict:
+    """給前端的回合資料（不含狀態快照，避免傳太多）。"""
+    r = rec.get("result") or {}
+    check = r.get("check")
+    return {
+        "turn": rec.get("turn", 0), "input": rec.get("input", ""), "narration": rec.get("narration", ""),
+        "at": rec.get("at") or {},
+        "action": r.get("action"), "action_name": r.get("action_name", ""), "builtin": r.get("builtin"),
+        "target": r.get("target"), "target_name": r.get("target_name", ""), "item_name": r.get("item_name", ""),
+        "ticks": r.get("ticks", 0),
+        "mode": r.get("mode", ""), "legacy": rec.get("legacy"),
+        "check": dict(check, outcome_text=OUTCOME_TEXT[check["outcome"]]) if check else None,
+        "deltas": [d for d in r.get("deltas", []) if not isinstance(d["after"], bool)],
+        "facts": r.get("facts", []), "intent": rec.get("intent"), "lore": rec.get("lore", []),
+        "stats": rec.get("narrate_stats"), "revealed": r.get("revealed_names", []),
+        "trimmed": rec.get("trimmed", []), "prompt_estimate": rec.get("prompt_estimate"),
+    }
+
+
+class Busy(Exception):
+    """正在處理其他操作（回應 409）。"""
+
+
+class App:
+    def __init__(self, cfg: dict, offline: bool, config_path: Path | None = None):
+        self.cfg = cfg
+        self.config_path = config_path or appinfo.CONFIG
+        self.offline = offline
+        self.running_server: dict | None = None   # 目前載入中的模型設定（啟動時的 server 區塊快照）
+        self.lock = threading.Lock()          # 同一時間只處理一個遊戲操作
+        self.stop_event: threading.Event | None = None
+        self.server: LlamaServer | None = None
+        self.llm: LLMClient | None = None
+        self.engine = {"state": "offline" if offline else "loading", "message": "離線模式（點人名、地點、物品選擇行動）" if offline else "準備載入模型…"}
+        self.debug = False   # 除錯資訊（只限這次執行，不寫入設定檔）
+        self.game = self._initial_game()
+        # 開著的視窗：client id → {"page", "beat", "bye"}；全部關閉時伺服器才結束（同時開兩個視窗也算得出來）
+        self.clients: dict[str, dict] = {}
+        self.httpd: ThreadingHTTPServer | None = None
+        self.shutting_down = False
+        # 推論引擎與模型的下載：同一時間只跑一個背景工作
+        self.job: dict | None = None
+        self.job_cancel = threading.Event()
+        self.releases: dict[str, dict] = {}     # 使用者確認過的 llama.cpp 版本（llama_check 的結果）
+        threading.Thread(target=hardware.detect, daemon=True).start()   # 只讀取，約 0.1 秒
+        self._versions: dict[str, tuple] = {}   # llama-server 版本快取：路徑 → (修改時間, 版本)
+        self._next_cache: tuple = (None, [])     # 結局後的下一章清單（next_chapters）
+
+    @staticmethod
+    def open_folder(path: Path) -> None:
+        """用檔案總管開啟資料夾（只開遊戲資料夾裡的路徑；測試時換掉這個方法）。"""
+        if os.name == "nt":
+            os.startfile(str(path))   # noqa: S606
+
+    def _initial_game(self) -> Game:
+        sid = self.cfg["game"]["scenario"]
+        auto = SAVES / f"{sid}__autosave.json"
+        if auto.exists():
+            try:
+                return Game.load(auto, DATA, None, self.cfg)
+            except Exception as e:
+                log(f"自動存檔讀取失敗，開新局：{e}")
+        return Game(load_scenario(DATA, sid), None, self.cfg)
+
+    # --- 推論引擎 ---
+
+    @property
+    def bin_dir(self) -> Path:
+        return BIN
+
+    def start_engine(self) -> None:
+        def status(msg):
+            self.engine["message"] = msg
+            log(msg)
+        try:
+            self.running_server = configfile.snapshot(self.cfg["server"])
+            self.server = LlamaServer(self.bin_dir, self.running_server, LOGS)
+            if not self.server.exe.exists() or not self.server.model_path.exists():
+                missing = "llama.cpp" if not self.server.exe.exists() else f"模型檔 {self.server.model_path.name}"
+                self.engine = {"state": "error", "setup": True,
+                               "message": f"尚未安裝 {missing}（{appinfo.short_path(self.bin_dir)}）。請到主選單的「環境設定」安裝。"}
+                log(self.engine["message"])
+                return
+            self.server.start(on_status=status)
+            self.llm = LLMClient(self.server.port, no_think=bool(self.running_server.get("disable_thinking", True)))
+            self.game.llm = self.llm
+            self.engine = {"state": "ready", "message": "模型已就緒"}
+        except ServerError as e:
+            self.engine = {"state": "error", "message": str(e)}
+            log(f"引擎啟動失敗：{e}")
+
+    def restart_engine(self) -> None:
+        """停掉 llama-server，背景以目前設定重新載入。等目前的回合與摘要結束後才停。"""
+        if self.offline:
+            raise ValueError("離線模式沒有載入模型")
+        if self.engine["state"] == "loading":
+            raise Busy("模型正在載入中，請稍候")
+        if self.server and self.server.reused_external:
+            raise ValueError(f"推論伺服器（Port {self.server.port}）不是本程式啟動的，無法從這裡重新載入")
+        if not self.lock.acquire(timeout=0.5):
+            raise Busy("正在處理上一個操作，請稍候")
+        try:
+            self.engine = {"state": "loading", "message": "正在停止模型…"}
+            self.game.wait_memory()
+            self.llm = self.game.llm = None
+            if self.server:
+                self.server.stop()
+                self.server = None
+            log("重新載入模型")
+        finally:
+            self.lock.release()
+        threading.Thread(target=self.start_engine, daemon=True).start()
+
+    # --- 環境設定 ---
+
+    def config_view(self) -> dict:
+        restart = [] if self.offline or self.running_server is None else             configfile.restart_fields(self.running_server, self.cfg)
+        return {**configfile.describe(self.cfg, self.bin_dir), "restart_needed": restart,
+                "offline": self.offline, "engine": self.engine,
+                "external": bool(self.server and self.server.reused_external),
+                "config_path": appinfo.short_path(self.config_path), "bin_dir": appinfo.short_path(self.bin_dir)}
+
+    def settings_view(self) -> dict:
+        """遊戲畫面用的設定：遊戲設定直接取自環境設定（寫入後下一次 /api/state 就是新值），加上除錯開關。"""
+        gc = self.cfg["game"]
+        return {"show_numbers": bool(gc.get("show_numbers", True)), "show_chance": bool(gc.get("show_chance", True)),
+                "suggestions": gc.get("suggestions", "auto"), "nsfw": bool(gc.get("nsfw", False)), "debug": self.debug}
+
+    def save_config(self, values: dict) -> list[str]:
+        """寫回設定檔，並套用到執行中的設定（self.cfg 與遊戲共用同一份，遊戲設定、記憶設定立即生效）；
+        模型相關設定要重新載入模型才生效；網頁連接埠下次啟動才生效（describe 的 apply 欄位）。"""
+        if not isinstance(values, dict) or not values:
+            raise ValueError("沒有要儲存的設定")
+        bin_dir = self.bin_dir
+        if not self.lock.acquire(timeout=0.5):
+            raise Busy("正在處理上一個操作，請稍候")
+        try:
+            if self.config_path == appinfo.CONFIG:   # 玩家在執行中刪掉了設定檔：先從預設檔重建
+                appinfo.ensure_file(self.config_path, appinfo.default_config())
+            configfile.save(self.config_path, values, bin_dir)
+            changed = configfile.apply(self.cfg, values, bin_dir)
+        finally:
+            self.lock.release()
+        if changed:
+            log("環境設定已更新：" + "、".join(changed))
+        return changed
+
+    # --- 推論引擎與模型（環境設定） ---
+
+    def llama_version(self, bin_dir: Path) -> str | None:
+        exe = bin_dir / "llama" / "llama-server.exe"
+        if not exe.is_file():
+            return None
+        key, mtime = str(exe), exe.stat().st_mtime
+        if self._versions.get(key, (None,))[0] != mtime:
+            self._versions[key] = (mtime, installer.llama_version(bin_dir))
+        return self._versions[key][1]
+
+    def bin_info(self, d: Path) -> dict:
+        return {"path": str(d), "exists": d.is_dir(), "llama": self.llama_version(d),
+                "models": configfile.list_models(d)}
+
+    def installed_backend(self) -> str | None:
+        try:
+            return json.loads((BIN / "llama" / "lorebox_version.json").read_text(encoding="utf-8")).get("backend")
+        except (OSError, ValueError):
+            return None
+
+    def model_list(self) -> list[dict]:
+        """模型管理的清單：預設清單＋自訂清單＋bin\\models 裡不在清單上的檔案（見 eng_models.py）。"""
+        active = self.cfg["server"]["model"]
+        loaded = self.running_server["model"] if self.running_server and self.engine["state"] == "ready" else None
+        return [{**m, "active": m["file"] == active, "loaded": m["file"] == loaded}
+                for m in models.merged(BIN, hardware.detect())]
+
+    def setup_view(self) -> dict:
+        return {"bin": {**self.bin_info(BIN), "backend": self.installed_backend()},
+                "model": self.cfg["server"]["model"], "catalog": self.model_list(), "user_models": appinfo.short_path(appinfo.USER_MODELS),
+                "backends": [{"id": k, "label": v["label"], "desc": v["desc"]} for k, v in installer.BACKENDS.items()],
+                "hardware": hardware.detect(), "params_done": bool(configfile.get_path(self.cfg, "setup.params_done")),
+                "job": self.job, "engine": self.engine, "offline": self.offline}
+
+    def run_job(self, title: str, work) -> None:
+        """在背景執行安裝工作。work(job) 可以更新 job 的 file/done/total/status。"""
+        if self.job and not self.job.get("finished"):
+            raise Busy(f"「{self.job['title']}」還在進行中")
+        self.job_cancel.clear()
+        job = self.job = {"title": title, "status": "準備中…", "file": "", "done": 0, "total": -1,
+                          "started": time.time(), "finished": False, "ok": False, "error": ""}
+
+        def run():
+            try:
+                job["status"] = work(job) or "完成"
+                job["ok"] = True
+            except installer.Cancelled as e:
+                job["error"] = str(e)
+            except (installer.InstallError, ServerError, OSError) as e:
+                job["error"] = str(e)
+            except Exception as e:   # noqa: BLE001
+                traceback.print_exc()
+                job["error"] = f"未預期的錯誤：{e}"
+            finally:
+                job["finished"] = True
+                log(f"{title}：{job['status'] if job['ok'] else job['error']}")
+        threading.Thread(target=run, daemon=True).start()
+
+    def _progress(self, job: dict):
+        def cb(done: int, total: int, name: str | None = None):
+            job.update(done=done, total=total)
+            if name:
+                job["file"] = name
+        return cb
+
+    def _stop_if_using(self, llama_dir: Path) -> bool:
+        """取代 llama.cpp 前，若正在執行的 llama-server 就在這個資料夾，先停掉（等目前的回合結束）。"""
+        if not (self.server and self.server.proc and self.server.exe.resolve().parent == llama_dir.resolve()):
+            return False
+        with self.lock:
+            self.game.wait_memory()
+            self.engine = {"state": "loading", "message": "更新 llama.cpp 中…"}
+            self.llm = self.game.llm = None
+            self.server.stop()
+            self.server = None
+        return True
+
+    def setup_llama_install(self, backend: str) -> None:
+        rel = self.releases.get(backend)
+        if not rel:
+            raise ValueError("請先查詢版本並確認")
+        own = BIN
+
+        def work(job):
+            stopped = []
+            prog = self._progress(job)
+            job["status"] = f"下載 llama.cpp {rel['tag']}"
+            tag = installer.install_llama(own, rel, lambda n, d, t: prog(d, t, n), self.job_cancel,
+                                          before_swap=lambda: stopped.append(self._stop_if_using(own / "llama")))
+            if any(stopped) and not self.offline:
+                threading.Thread(target=self.start_engine, daemon=True).start()
+            return f"llama.cpp {tag} 安裝完成"
+        self.run_job("安裝 llama.cpp", work)
+
+    def _activate_if_missing(self, file: str) -> bool:
+        """使用中的模型檔不存在時，改用剛下載或匯入的模型。"""
+        if models.resolve(BIN, self.cfg["server"]["model"]).is_file():
+            return False
+        self.save_config({"server.model": file})
+        return True
+
+    def setup_model(self, file: str) -> None:
+        entry = models.find(file)
+        if not entry:
+            raise ValueError(f"清單中沒有可以下載的 {file}")
+
+        def work(job):
+            job.update(status=f"下載 {entry['name']}", file=entry["file"])
+            installer.install_model(BIN, entry, self._progress(job), self.job_cancel)
+            if self._activate_if_missing(entry["file"]):
+                return f"{entry['name']} 下載完成，已設為使用中的模型"
+            return f"{entry['name']} 下載完成"
+        self.run_job("下載模型", work)
+
+    # --- 模型清單管理（自訂清單 data\\models_user.json；預設清單不能改） ---
+
+    def _busy_with(self, file: str) -> None:
+        if self.job and not self.job.get("finished") and self.job.get("file") == file:
+            raise Busy(f"{file} 正在下載或複製中")
+
+    def _in_use(self, file: str) -> bool:
+        return bool(self.running_server and self.running_server.get("model") == file and self.server and self.server.proc)
+
+    def model_add(self, url: str, name: str, desc: str) -> dict:
+        url = installer.normalize_url(url)
+        file = installer.file_from_url(url)
+        models.check_free(file, BIN)
+        size = installer.probe_size(url)
+        models.add_url(BIN, url, file, name, desc, size)
+        log(f"自訂模型清單：加入 {file}")
+        return {"warning": "" if size > 0 else "查不到檔案大小（網址可能有誤，或伺服器不提供大小）；仍可嘗試下載。"}
+
+    def model_import(self, path: str, name: str, desc: str, copy: bool) -> dict:
+        """加入電腦上的模型檔。copy=False：直接使用原位置（不佔額外空間）；True：背景複製到 bin\\models。"""
+        src = models.check_local(path)
+        if not copy or models.in_models_dir(BIN, src):
+            models.add_link(BIN, src, name, desc)
+            log(f"自訂模型清單：加入本機檔案 {src}")
+            done = self._activate_if_missing(src.name)
+            return {"message": f"已加入「{name.strip() or src.stem}」" + ("，並設為使用中的模型" if done else "")}
+        file = src.name
+        dest = BIN / "models" / file
+        is_default = any(m["file"] == file for m in models.load_default())
+        if dest.exists():
+            raise installer.InstallError(f"bin\\models 裡已經有 {file}")
+        if not is_default:
+            models.check_free(file, BIN)
+
+        def work(job):
+            job.update(status=f"複製 {file}", file=file)
+            installer.copy_model(src, dest, self._progress(job), self.job_cancel)
+            if not is_default:   # 預設清單的模型：檔案到位就好，不必加進自訂清單
+                models.add_link(BIN, dest.resolve(), name, desc)
+            if self._activate_if_missing(file):
+                return f"{file} 已複製到 bin\\models，並設為使用中的模型"
+            return f"{file} 已複製到 bin\\models"
+        self.run_job("匯入模型", work)
+        return {"message": "開始複製，完成後會出現在清單上。"}
+
+    def model_edit(self, file: str, values: dict) -> None:
+        if not isinstance(values, dict):
+            raise ValueError("沒有要修改的內容")
+        self._busy_with(file)
+        m = next((m for m in models.load_user() if m["file"] == file), None)
+        url = str(values.get("url") or "").strip()
+        if m and m.get("url") and url and url != m["url"]:
+            url = installer.normalize_url(url)
+            values = {**values, "url": url}
+            downloaded = (BIN / "models" / file).exists() or (BIN / "models" / (file + ".part")).exists()
+            if not downloaded:   # 還沒下載：檔名跟著新網址
+                values["file"] = installer.file_from_url(url)
+            size = installer.probe_size(url)
+            if size > 0:
+                values["size_gb"] = round(size / 1024 ** 3, 1)
+        elif m and not m.get("url"):
+            values = {k: v for k, v in values.items() if k != "url"}   # 本機檔案沒有網址
+        models.edit(file, values, BIN)
+        log(f"自訂模型清單：修改 {file}")
+
+    def model_remove(self, file: str) -> None:
+        m = next((m for m in models.load_user() if m["file"] == file), None)
+        if m and m.get("path") and self._in_use(file):
+            raise ValueError("這個模型正在使用中，請先啟用其他模型並重新載入，再移出清單")
+        models.remove(file)
+        log(f"自訂模型清單：移除 {file}")
+
+    def model_delete(self, file: str) -> None:
+        installer.safe_model_name(file)
+        self._busy_with(file)
+        if any(m["file"] == file and m.get("path") for m in models.load_user()):
+            raise ValueError("這個模型檔在遊戲資料夾外，遊戲不會刪除它；不想用的話請按「移出清單」")
+        if self._in_use(file):
+            raise ValueError("這個模型正在使用中，請先啟用其他模型並重新載入，再刪除")
+        removed = False
+        for p in (BIN / "models" / file, BIN / "models" / (file + ".part")):
+            if p.exists():
+                p.unlink()
+                removed = True
+        if not removed:
+            raise ValueError(f"找不到 {file}")
+        log(f"刪除模型檔：{file}")
+
+    def model_activate(self, file: str) -> None:
+        self.save_config({"server.model": file})
+
+    @property
+    def ready(self) -> bool:
+        return self.engine["state"] in ("ready", "offline")
+
+    # --- 狀態 ---
+
+    def things(self) -> list[dict]:
+        """畫面上可以點的東西（左鍵選單的對象）：{ref, kind, name, desc}。順序：自己、這裡、在場人物、環境物、
+        出口、隨身物品、不在場人物。敘事裡畫底線的名稱也從這張表比對。"""
+        s, scen = self.game.state, self.game.scen
+        cat = items.catalog(scen)
+        loc = scen.locations[s["location"]]
+        ctx = build_ctx(scen, s)
+        out = [{"ref": "self", "kind": "self", "name": s["player"]["name"], "desc": ""},
+               {"ref": "here", "kind": "here", "name": loc["name"], "desc": location_desc(scen, s)}]
+        out += [{"ref": make_ref("npc", c), "kind": "npc", "name": s["npcs"][c]["name"],
+                 "desc": scen.characters[c].get("brief", "")} for c in present_npcs(s)]
+        for oid in geo.visible_objects(scen, s, ctx):
+            o = scen.objects[oid][1]
+            out.append({"ref": make_ref("object", oid), "kind": "object", "name": o["name"], "desc": o.get("desc", "")})
+        for lid in geo.open_exits(scen, s, ctx):
+            ex = geo.exit_info(scen, s["location"], lid)
+            out.append({"ref": make_ref("exit", lid), "kind": "exit", "name": scen.locations[lid]["name"],
+                        "desc": ex.get("desc", "")})
+        out += [{"ref": make_ref("item", i), "kind": "item", "name": cat[i]["name"], "count": n,
+                 "desc": cat[i].get("desc", "")} for i, n in s.get("inv", {}).items() if i in cat]
+        out += [{"ref": make_ref("absent", c), "kind": "absent", "name": s["npcs"][c]["name"],
+                 "desc": scen.characters[c].get("brief", "")} for c in absent_npcs(s)]
+        return out
+
+    def view(self) -> dict:
+        g, s, scen = self.game, self.game.state, self.game.scen
+        present = present_npcs(s)
+        pid, party = s["player"]["id"], s.get("party", [])
+        npcs = []
+        for cid, npc in s["npcs"].items():
+            rel = relations.to_player(scen, s, cid)
+            # 不在場人物不給位置（保留巧遇感）
+            npcs.append({"id": cid, "ref": make_ref("npc" if cid in present else "absent", cid),
+                         "name": npc["name"], "present": cid in present, "focus": cid in s.get("focus", []),
+                         "minor": bool(scen.characters[cid].get("minor")),
+                         "brief": card(scen, s, cid).get("brief", ""),
+                         "summoned": any(q["npc"] == cid for q in s.get("summons", [])),
+                         "temporary": is_temporary(s, cid),   # 臨時出場（可以目送離去）
+                         "leaving": any(q["npc"] == cid for q in s.get("send_offs", [])),
+                         "party": cid in party, "factions": faction_list(scen, npc.get("factions")),
+                         "stance": relations.stance(scen, s, cid, pid),
+                         "status": stat_list(scen, "status", npc["status"]),   # 人物卡只顯示狀態
+                         "rel": [rel_pair(scen, s, cid, pid), rel_pair(scen, s, pid, cid)],   # 滑鼠提示框：雙向關係
+                         "tags": rel.get("tags", [])})
+        npcs.sort(key=lambda n: not n["present"])
+        actions, locked = [], []
+        chance_on = dice_rules(scen)["show_chance"]   # 世界可以關掉成功率顯示（例如想保留懸念）
+        for a in actions_now(scen, s):
+            if not visible(s, a):   # 限定其他主角的行動，對這位主角完全不存在
+                continue
+            opts = target_options(scen, s, a)
+            if not opts:
+                locked.append(a["name"])
+                continue
+            actions.append({"id": a["id"], "name": a["name"], "hint": a.get("hint", ""), "builtin": a.get("builtin"),
+                            "targets": [{"ref": t, "name": target_name(scen, s, t),
+                                         "chance": success_chance(scen, s, a, t) if chance_on else None}
+                                        for t in opts],
+                            # 組合互動：可以搭配的物品（前端先選物品再選對象）；一般行動是空清單
+                            "items": [{"id": i, "name": items.catalog(scen)[i]["name"], "count": s["inv"].get(i, 0),
+                                       "use": a["with_item"][i]} for i in with_item_options(s, a)]})
+        ms = g.memory_status()
+        loc = scen.locations[s["location"]]
+        mode = s.get("mode")
+        things = self.things()
+        leg = {k: (s.get("legacy") or {}).get(k, "") for k in ("ending", "summary")}
+        season = season_info(scen, s)
+        return {
+            "scenario": {"id": scen.id, "name": scen.name},
+            "time": time_text(scen, s), "clock": clock(scen, s),
+            "location": {"id": s["location"], "name": loc["name"], "desc": location_desc(scen, s),
+                         "area": loc.get("area", ""), "indoor": loc.get("indoor")},
+            # 季節與天氣（世界沒有時是空字串）；weather 已套用地點固定天氣
+            "environment": {"season": season["name"], "season_desc": season["desc"], "weather": current_weather(scen, s)},
+            "player": {"id": pid, "name": s["player"]["name"], "status": stat_list(scen, "status", s["player"]["status"]),
+                       "factions": faction_list(scen, s["player"].get("factions")),
+                       "items": [t for t in things if t["kind"] == "item"]},
+            "party": [{"id": c, "name": s["npcs"][c]["name"]} for c in party if c in s["npcs"]],
+            "factions": [{"id": f["id"], "name": f["name"], "desc": f.get("desc", "")} for f in scen.factions.values()],
+            "things": things,
+            "focus": [s["npcs"][c]["name"] for c in s.get("focus", []) if c in s["npcs"]],
+            "mode": {"id": mode["id"], "name": mode_name(scen, s),
+                     "with": [s["npcs"][w["id"]]["name"] for w in mode["with"] if w["id"] in s["npcs"]]} if mode else None,
+            "npcs": npcs, "actions": actions, "locked": locked, "ending": s.get("ending"),
+            "summons": [{"id": q["npc"], "name": s["npcs"][q["npc"]]["name"], "reason": q.get("reason", "")}
+                        for q in s.get("summons", []) if q["npc"] in s["npcs"]],
+            "send_offs": [{"id": q["npc"], "name": s["npcs"][q["npc"]]["name"], "reason": q.get("reason", "")}
+                          for q in s.get("send_offs", []) if q["npc"] in s["npcs"]],
+            "next_chapters": self.next_chapters() if s.get("ending") else [],
+            "legacy": leg if leg.get("ending") or leg.get("summary") else None,   # 這一局帶入的上一章傳承
+            "upgraded_from": g.upgraded_from,
+            "turns": [turn_view(t) for t in g.turns],
+            "memory": {"window": ms["window"], "summary": ms["summary"], "summary_count": ms["summary_count"],
+                       "busy": ms["busy"], "chronicle": ms["chronicle"], "log": ms["log"]},
+            "suggestions": g.suggestions,
+            "settings": self.settings_view(),
+            "engine": self.engine,
+        }
+
+    def next_chapters(self) -> list[dict]:
+        """結局後可以接續的下一章（結局不會再變，算一次就記住；撤回、開新局時 game 換了或 ending 變了就重算）。"""
+        g = self.game
+        key = (id(g), json.dumps(g.state.get("ending"), ensure_ascii=False))
+        if self._next_cache[0] != key:
+            self._next_cache = (key, next_chapters(g.scen, g.state["player"]["id"]))
+        return self._next_cache[1]
+
+    def card_view(self, cid: str) -> dict:
+        """人物檢視：描述（全部欄位，標出不送給說書人的）、數值（主角另有背包）、與主角之間的雙向關係。不含位置。"""
+        g, s, scen = self.game, self.game.state, self.game.scen
+        if cid not in scen.characters:
+            raise InvalidAction(f"沒有「{cid}」這個人物")
+        c = card(scen, s, cid)
+        pid = s["player"]["id"]
+        h = s["player"] if cid == pid else s["npcs"][cid]
+        desc = c.get("desc") or {}
+        learned = set(learned_skills(scen, h))
+        out = {"id": cid, "name": h["name"], "player": cid == pid, "minor": bool(c.get("minor")),
+               "gender": c.get("gender", ""), "age": h.get("age"), "brief": c.get("brief", ""),
+               "desc": [{"id": f["id"], "name": f["name"], "text": desc.get(f["id"], ""), "ai": f.get("ai", True),
+                         "multiline": bool(f.get("multiline"))} for f in scen.desc_defs],
+               "attrs": stat_list(scen, "attrs", h), "status": stat_list(scen, "status", h["status"]),
+               "skills": [dict(x, learned=x["id"] in learned) for x in stat_list(scen, "skills", h["skills"])],   # 詳細資訊只列學過的
+               "path": "player" if cid == pid else f"npcs.{cid}",
+               "factions": faction_list(scen, h.get("factions")),
+               "faction_options": [{"id": f["id"], "name": f["name"]} for f in scen.factions.values()]}
+        if cid == pid:
+            cat = items.catalog(scen)
+            inv = s.get("inv", {})
+            out["items"] = [{"id": i, "name": it["name"], "value": inv.get(i, 0), "min": 0} for i, it in cat.items()]
+        else:
+            out["stance"] = relations.stance(scen, s, cid, pid)
+            out["party"] = cid in s.get("party", [])
+            out["rel"] = [rel_pair(scen, s, cid, pid), rel_pair(scen, s, pid, cid)]
+        return out
+
+    def edit_card(self, body: dict) -> dict:
+        """修改人物：文字（brief、desc）與數值（stats）一起送來時，先檢查數值、全部通過才一起套用。"""
+        g = self.game
+        cid = str(body.get("id") or "")
+        if cid not in g.scen.characters:
+            raise InvalidAction(f"沒有「{cid}」這個人物")
+        if body.get("stats"):
+            g.edit_stats(body["stats"])
+        text = {k: body[k] for k in ("brief", "desc") if k in body}
+        if text:
+            g.edit_card(cid, text)
+        self.autosave()
+        return self.card_view(cid)
+
+    def autosave(self) -> None:
+        g = self.game
+        if len(g.turns) > 1:
+            g.save(SAVES / f"{g.scen.id}__autosave.json")
+        if g.last_messages:
+            LOGS.mkdir(exist_ok=True)
+            (LOGS / "last_prompt.json").write_text(json.dumps(g.last_messages, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    # --- 生命週期 ---
+
+    def beat(self, client: str, page: str) -> None:
+        self.clients[client] = {"page": page, "beat": time.time(), "bye": 0.0}
+
+    def bye(self, client: str) -> None:
+        if client in self.clients:
+            self.clients[client]["bye"] = time.time()
+
+    def alive_pages(self, now: float | None = None) -> dict[str, str]:
+        """目前還開著的視窗 {client: page}。視窗送出 bye 後 5 秒內沒有新心跳（重新整理會立刻再送）就算關閉；
+        長時間沒有心跳也算關閉（瀏覽器最小化時計時器會被節流，因此門檻放寬到 180 秒）。"""
+        now = now or time.time()
+        out = {}
+        for cid, c in self.clients.items():
+            closed = c["bye"] and c["bye"] >= c["beat"] and now - c["bye"] > 5
+            if not closed and now - c["beat"] <= 180:
+                out[cid] = c["page"]
+        return out
+
+    def watchdog(self) -> None:
+        """所有視窗都關閉時自動結束。"""
+        while not self.shutting_down:
+            time.sleep(1)
+            if self.clients and not self.alive_pages():
+                log("所有視窗都已關閉，準備結束。")
+                self.shutdown()
+
+    def current(self) -> dict:
+        """啟動介面顯示的「目前進度」。"""
+        g, s = self.game, self.game.state
+        return {"scenario": g.scen.name, "scenario_id": g.scen.id, "player": s["player"]["name"],
+                "time": time_text(g.scen, s), "turns": len(g.turns) - 1,
+                "ending": (s.get("ending") or {}).get("name"),
+                "pages": sorted(set(self.alive_pages().values()))}
+
+    def shutdown(self) -> None:
+        if self.shutting_down:
+            return
+        self.shutting_down = True
+        if self.stop_event:
+            self.stop_event.set()
+        if self.lock.acquire(timeout=10):
+            try:
+                self.game.wait_memory()
+                self.autosave()
+            finally:
+                self.lock.release()
+        if self.server:
+            self.server.stop()
+        if self.httpd:
+            threading.Thread(target=self.httpd.shutdown, daemon=True).start()
+
+
+# === HTTP ===
+
+class Handler(BaseHTTPRequestHandler):
+    app: App = None  # 由 main() 設定
+    server_version = f"{appinfo.NAME}/{appinfo.VERSION}"
+
+    def log_message(self, fmt, *args):  # 靜音每筆請求的紀錄
+        pass
+
+    # --- 工具 ---
+
+    def _host_ok(self) -> bool:
+        host = (self.headers.get("Host") or "").split(":")[0]
+        return host in ("127.0.0.1", "localhost")
+
+    def send_json(self, obj, status: int = 200) -> None:
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def error(self, msg: str, status: int = 400) -> None:
+        self.send_json({"error": msg}, status)
+
+    def body(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n:
+            return {}
+        return json.loads(self.rfile.read(n).decode("utf-8"))
+
+    def start_stream(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        broken = threading.Event()
+
+        def send(obj):
+            if broken.is_set():
+                return
+            try:
+                self.wfile.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+                self.wfile.flush()
+            except OSError:  # 視窗關了或重新整理：停止生成
+                broken.set()
+                if self.app.stop_event:
+                    self.app.stop_event.set()
+        return send
+
+    # --- 路由 ---
+
+    def do_GET(self):
+        if not self._host_ok():
+            return self.error("forbidden", 403)
+        path = self.path.split("?")[0]
+        app = self.app
+        try:
+            if path == "/api/state":
+                with app.lock:
+                    return self.send_json(app.view())
+            if path == "/api/saves":
+                return self.send_json(self.list_saves())
+            if path == "/api/scenarios":
+                return self.send_json(scenario_catalog())
+            if path == "/api/current":
+                return self.send_json({**app.current(), "engine": app.engine})
+            if path == "/api/debug/prompt":
+                return self.send_json(app.game.last_messages)
+            if path == "/api/card":
+                with app.lock:
+                    return self.send_json(app.card_view(self.query().get("id", "")))
+            if path == "/api/config":
+                return self.send_json(app.config_view())
+            if path.startswith("/api/workshop/"):
+                return self.workshop_get(path[len("/api/workshop/"):], self.query())
+            if path == "/api/setup":
+                return self.send_json(app.setup_view())
+            return self.serve_static(path)
+        except GAME_ERRORS as e:
+            return self.error(str(e))
+        except Exception as e:
+            traceback.print_exc()
+            return self.error(f"伺服器錯誤：{e}", 500)
+
+    def query(self) -> dict[str, str]:
+        q = urllib.parse.urlsplit(self.path).query
+        return {k: v[0] for k, v in urllib.parse.parse_qs(q).items()}
+
+    # --- 工坊 ---
+
+    def workshop_get(self, name: str, q: dict):
+        if name == "worlds":
+            return self.send_json(workshop.tree(DATA))
+        if name == "file":
+            return self.send_json(workshop.read(DATA, q.get("world", ""), q.get("path", "")))
+        if name == "validate":
+            return self.send_json(workshop.validate(DATA, q.get("world", "")))
+        if name == "refs":
+            return self.send_json(workshop.references(DATA, q.get("world", ""), q.get("path", "")))
+        return self.error("not found", 404)
+
+    def workshop_post(self, name: str, body: dict):
+        world, rel = body.get("world", ""), body.get("path", "")
+        if name == "file":
+            workshop.write(DATA, world, rel, body.get("data"))
+        elif name == "create":
+            rel = workshop.create(DATA, world, str(body.get("kind") or ""), str(body.get("name") or ""),
+                                  body.get("scenario") or None, str(body.get("id") or ""))
+        elif name == "delete":
+            workshop.delete(DATA, world, rel)
+        elif name == "new_world":
+            world = workshop.create_world(DATA, str(body.get("name") or ""), str(body.get("id") or ""),
+                                          body.get("copy_from") or None)
+        elif name == "new_scenario":
+            rel = workshop.create_scenario(DATA, world, str(body.get("name") or ""), str(body.get("id") or ""),
+                                           body.get("copy_from") or None)
+        else:
+            return self.error("not found", 404)
+        log(f"工坊：{name} {world}/{rel}")
+        return self.send_json({"ok": True, "world": world, "path": rel,   # 新建時是產生的世界 ID、檔名或劇本 ID
+                               "validation": workshop.validate(DATA, world), "note": WORKSHOP_NOTE})
+
+    # --- 推論引擎與模型（環境設定） ---
+
+    def setup_post(self, name: str, body: dict):
+        app = self.app
+        if name == "llama_check":
+            backend = str(body.get("backend") or "")
+            try:
+                app.releases[backend] = installer.llama_release(backend, GITHUB_API)
+            except installer.InstallError as e:
+                return self.error(str(e))
+            return self.send_json(app.releases[backend])
+        extra = {}
+        file = str(body.get("file") or "")
+        try:
+            if name == "llama_install":
+                app.setup_llama_install(str(body.get("backend") or ""))
+            elif name == "model":
+                app.setup_model(file)
+            elif name == "model_add":
+                extra = app.model_add(str(body.get("url") or ""), str(body.get("name") or ""), str(body.get("desc") or ""))
+            elif name == "model_import":
+                extra = app.model_import(str(body.get("path") or ""), str(body.get("name") or ""),
+                                         str(body.get("desc") or ""), bool(body.get("copy")))
+            elif name == "model_pick":
+                return self.send_json({"path": models.pick_file()})
+            elif name == "model_edit":
+                app.model_edit(file, body.get("values"))
+            elif name in ("model_remove", "model_delete", "model_activate"):
+                getattr(app, name)(file)
+            elif name == "cancel":
+                app.job_cancel.set()
+            else:
+                return self.error("not found", 404)
+        except installer.InstallError as e:
+            return self.error(str(e))
+        return self.send_json({**app.setup_view(), **extra})
+
+    def serve_static(self, path: str):
+        # 單一頁面 /；其他是 web_ 開頭的 JS／CSS
+        rel = PAGES.get(path.rstrip("/") or "/", path.lstrip("/"))
+        if not WEB_FILE.fullmatch(rel):   # 只送出 src 裡 web_ 開頭的網頁檔（單層，沒有子資料夾）
+            return self.error("not found", 404)
+        f = WEB / rel
+        if not f.is_file() or f.suffix not in STATIC_TYPES:
+            return self.error("not found", 404)
+        data = f.read_bytes()
+        if f.suffix == ".html":   # 遊戲名稱與版本只在 app.json 寫一次，送出網頁時代入
+            data = (data.decode("utf-8").replace("{{APP_TITLE}}", appinfo.TITLE).replace("{{APP_NAME}}", appinfo.NAME)
+                    .replace("{{APP_VERSION}}", appinfo.VERSION)
+                    .replace("{{UI_ATTRS}}", configfile.ui_html_attrs(self.app.cfg)).encode("utf-8"))
+        self.send_response(200)
+        self.send_header("Content-Type", STATIC_TYPES[f.suffix])
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        if not self._host_ok() or self.headers.get("X-LoreBox") != "1":
+            return self.error("forbidden", 403)
+        path = self.path.split("?")[0]
+        app = self.app
+        try:
+            body = self.body()
+            if path == "/api/heartbeat":
+                app.beat(str(body.get("client", "anon")), str(body.get("page", "game")))
+                return self.send_json({"ok": True, "engine": app.engine, "ui": configfile.ui_style(app.cfg)})
+            if path == "/api/bye":
+                app.bye(str(body.get("client", "anon")))
+                return self.send_json({"ok": True})
+            if path == "/api/shutdown":
+                self.send_json({"ok": True})
+                threading.Thread(target=app.shutdown, daemon=True).start()
+                return
+            if path == "/api/stop":
+                if app.stop_event:
+                    app.stop_event.set()
+                return self.send_json({"ok": True})
+            if path in ("/api/turn", "/api/reroll"):
+                return self.stream_turn(body, reroll=path == "/api/reroll")
+            if path == "/api/settings":
+                return self.settings(body)
+            if path == "/api/config":
+                changed = app.save_config(body.get("values"))
+                return self.send_json({**app.config_view(), "changed": changed})
+            if path == "/api/engine/restart":
+                app.restart_engine()
+                return self.send_json({"ok": True, "engine": app.engine})
+            if path.startswith("/api/workshop/"):
+                return self.workshop_post(path[len("/api/workshop/"):], body)
+            if path.startswith("/api/setup/"):
+                return self.setup_post(path[len("/api/setup/"):], body)
+
+            if not app.lock.acquire(timeout=0.5):
+                return self.error("正在處理上一個操作，請稍候", 409)
+            try:
+                return self.locked_post(path, body)
+            finally:
+                app.lock.release()
+        except Busy as e:
+            return self.error(str(e), 409)
+        except GAME_ERRORS as e:
+            return self.error(str(e))
+        except Exception as e:
+            traceback.print_exc()
+            return self.error(f"伺服器錯誤：{e}", 500)
+
+    def locked_post(self, path: str, body: dict):
+        app, g = self.app, self.app.game
+        if path == "/api/undo":
+            rec = g.undo()
+            if rec is None:
+                return self.error("沒有可撤回的回合")
+            app.autosave()
+            return self.send_json(app.view())
+        if path == "/api/suggest":
+            if not app.llm:
+                return self.error("模型尚未就緒")
+            g.suggest()
+            return self.send_json(app.view())
+        if path == "/api/save":
+            name = "".join(ch for ch in (body.get("name") or time.strftime("%Y%m%d_%H%M%S")) if ch not in '\\/:*?"<>|').strip()
+            if not name:
+                return self.error("存檔名稱無效")
+            g.wait_memory()
+            g.save(SAVES / f"{g.scen.id}__{name}.json")
+            return self.send_json({"ok": True, "name": name})
+        if path == "/api/load":
+            p = self.save_path(body)
+            if p is None:
+                return self.error("找不到存檔")
+            g.wait_memory()
+            app.game = Game.load(p, DATA, app.llm, app.cfg)
+            return self.send_json(app.view())
+        if path == "/api/card":
+            return self.send_json({"card": app.edit_card(body), "view": app.view()})
+        if path in ("/api/summon", "/api/summon_cancel"):
+            npc = str(body.get("npc") or "")
+            if path == "/api/summon":
+                g.summon(npc, str(body.get("reason") or "")[:100])
+            else:
+                g.cancel_summon(npc)
+            app.autosave()
+            return self.send_json(app.view())
+        if path in ("/api/send_off", "/api/send_off_cancel"):
+            npc = str(body.get("npc") or "")
+            if path == "/api/send_off":
+                g.send_off(npc, str(body.get("reason") or "")[:100])
+            else:
+                g.cancel_send_off(npc)
+            app.autosave()
+            return self.send_json(app.view())
+        if path == "/api/export":
+            out = g.export(str(body.get("format") or "md"), bool(body.get("with_input", True)),
+                           bool(body.get("with_rolls", False)))
+            return self.send_json({"file": out.name, "path": appinfo.short_path(out)})
+        if path == "/api/export_legacy":
+            lp = LEGACY / str(body.get("file") or "")
+            if not lp.is_file() or lp.resolve().parent != LEGACY.resolve():
+                return self.error("找不到這份傳承")
+            out = game_export.export_legacy(lp, appinfo.EXPORTS)
+            return self.send_json({"file": out.name, "path": appinfo.short_path(out)})
+        if path == "/api/open_exports":
+            appinfo.EXPORTS.mkdir(parents=True, exist_ok=True)
+            app.open_folder(appinfo.EXPORTS)
+            return self.send_json({"ok": True})
+        if path == "/api/delete_save":
+            p = self.save_path(body)
+            if p is None:
+                return self.error("找不到存檔")
+            p.unlink()
+            return self.send_json({"ok": True})
+        if path == "/api/new":
+            sid = body.get("scenario") or g.scen.id
+            g.wait_memory()
+            app.autosave()
+            legacy = None
+            if body.get("legacy"):
+                lp = LEGACY / str(body["legacy"])
+                if not lp.is_file() or lp.resolve().parent != LEGACY.resolve():
+                    return self.error("找不到這份傳承")
+                legacy = game_export.read_legacy(lp)
+            app.game = Game(load_scenario(DATA, sid), app.llm, app.cfg, protagonist=body.get("protagonist") or "",
+                            legacy=legacy)
+            return self.send_json(app.view())
+        return self.error("not found", 404)
+
+    def settings(self, body: dict):
+        app = self.app
+        if "debug" in body:
+            app.debug = bool(body["debug"])
+        return self.send_json(app.settings_view())
+
+    def save_path(self, body: dict) -> Path | None:
+        p = SAVES / f"{body.get('scenario', self.app.game.scen.id)}__{body.get('name', '')}.json"
+        if not p.is_file() or SAVES.resolve() not in p.resolve().parents:
+            return None
+        return p
+
+    def list_saves(self) -> list[dict]:
+        out = []
+        names = dict(list_scenarios(DATA))
+        for p in sorted(SAVES.glob("*__*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            sid, name = p.stem.split("__", 1)
+            item = {"scenario": sid, "name": name, "scenario_name": names.get(sid, sid),
+                    "time": time.strftime("%m-%d %H:%M", time.localtime(p.stat().st_mtime))}
+            try:   # 讀檔顯示主角與回合數；壞掉的存檔照樣列出，讀取時才報錯
+                data = json.loads(p.read_text(encoding="utf-8"))
+                last = data["turns"][-1].get("state") or data["initial_state"]
+                item.update(player=last["player"]["name"], turns=len(data["turns"]) - 1,
+                            version=data.get("version"), ending=(last.get("ending") or {}).get("name"))
+            except Exception:
+                item["broken"] = True
+            out.append(item)
+        return out
+
+    def stream_turn(self, body: dict, reroll: bool):
+        app = self.app
+        if not app.ready:
+            return self.error(f"模型尚未就緒：{app.engine['message']}", 503)
+        if not app.lock.acquire(timeout=0.5):
+            return self.error("正在處理上一個操作，請稍候", 409)
+        try:
+            g = app.game
+            stop = app.stop_event = threading.Event()
+            send = self.start_stream()
+            on_token = lambda t: send({"type": "token", "text": t})  # noqa: E731
+            try:
+                if reroll:
+                    rec = g.reroll(on_token, stop)
+                else:
+                    text = str(body.get("text") or "").strip()
+                    forced = None
+                    if body.get("action"):
+                        forced = {"action": body["action"], "target": body.get("target") or "self"}
+                        if body.get("item"):
+                            forced["item"] = str(body["item"])
+                        text = text or f"（{body.get('label') or body['action']}）"
+                    if not text:
+                        raise InvalidAction("請輸入行動")
+                    rec = g.play(text, on_token, forced=forced, stop=stop, defer_memory=True,
+                                 before_narrate=lambda r: send({"type": "verdict", "turn": turn_view(r)}))
+                send({"type": "done", "turn": turn_view(rec)})
+                if not reroll and app.settings_view()["suggestions"] == "auto" and app.llm and not stop.is_set():
+                    send({"type": "suggesting"})
+                    try:
+                        send({"type": "suggestions", "options": g.suggest()})
+                    except LLMError as e:
+                        send({"type": "notice", "message": f"建議選項產生失敗：{e}"})
+                g.start_memory()
+                app.autosave()
+            except GAME_ERRORS as e:
+                send({"type": "error", "message": str(e)})
+            except KeyboardInterrupt:
+                send({"type": "error", "message": "已取消"})
+            send({"type": "state", "view": app.view()})
+        finally:
+            app.stop_event = None
+            app.lock.release()
+
+
+# === 啟動 ===
+
+def find_app_browser() -> Path | None:
+    """找支援 --app 模式的 Chromium 系瀏覽器（Edge、Chrome、Brave）：先查系統登錄的 App Paths，再查常見安裝路徑。"""
+    names = {"msedge.exe": r"Microsoft\Edge\Application", "chrome.exe": r"Google\Chrome\Application",
+             "brave.exe": r"BraveSoftware\Brave-Browser\Application"}
+    if os.name == "nt":
+        import winreg
+        for exe in names:
+            for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                try:
+                    with winreg.OpenKey(hive, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}") as k:
+                        p = Path(winreg.QueryValue(k, None).strip('"'))
+                        if p.exists():
+                            return p
+                except OSError:
+                    pass
+    for exe, sub in names.items():
+        for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.environ.get("LOCALAPPDATA")):
+            if base and (Path(base) / sub / exe).exists():
+                return Path(base) / sub / exe
+    return None
+
+
+def open_window(url: str) -> None:
+    """用 Chromium 系瀏覽器的 app 模式開成獨立視窗（沒有網址列），找不到時改用預設瀏覽器。
+    使用遊戲資料夾裡的專用設定檔（_cache/browser），不會碰到玩家平常用的瀏覽器設定、歷史紀錄與擴充功能。
+    網頁快取放到 _cache/temp/browser 並限制大小，啟動時跟著 temp 清掉（網頁檔都在本機，快取幫助很小）。"""
+    exe = find_app_browser()
+    if exe:
+        log(f"以 {exe.name} 開啟遊戲視窗")
+        appinfo.BROWSER_PROFILE.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen([str(exe), f"--app={url}", "--window-size=1320,880",
+                          f"--user-data-dir={appinfo.BROWSER_PROFILE}", "--no-first-run", "--no-default-browser-check",
+                          f"--disk-cache-dir={appinfo.BROWSER_CACHE}", f"--disk-cache-size={BROWSER_CACHE_MB << 20}",
+                          "--disable-sync", "--disable-extensions"])
+    else:
+        webbrowser.open(url)
+
+
+def main() -> int:
+    appinfo.clear_temp()
+    appinfo.sandbox()
+    if sys.stdout is None:  # pythonw 沒有主控台：輸出寫到記錄檔
+        LOGS.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(LOGS / "app.log", "w", encoding="utf-8", buffering=1)
+    else:
+        for stream in (sys.stdout, sys.stderr):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+    ap = argparse.ArgumentParser(description=f"{appinfo.TITLE} 網頁版")
+    ap.add_argument("--offline", action="store_true", help="不載入模型")
+    ap.add_argument("--no-browser", action="store_true", help="不自動開啟視窗")
+    ap.add_argument("--port", type=int)
+    ap.add_argument("--config", type=Path)
+    args = ap.parse_args()
+
+    cfg_path = (args.config or appinfo.CONFIG).resolve()
+    cfg = appinfo.load_config(args.config)   # data\config.json 不存在或損毀時自動重建
+    try:
+        app = App(cfg, args.offline, cfg_path)
+    except (ValueError, FileNotFoundError) as e:
+        log(str(e))
+        return 1
+    Handler.app = app
+
+    base_port = args.port or int(cfg.get("web", {}).get("port", 8765))
+    for port in range(base_port, base_port + 20):
+        try:
+            app.httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            break
+        except OSError:
+            continue
+    else:
+        log("找不到可用的連接埠")
+        return 1
+    app.httpd.daemon_threads = True
+    url = f"http://127.0.0.1:{port}/"
+    log(f"{appinfo.TITLE} 網頁版：{url}")
+
+    if not args.offline:
+        threading.Thread(target=app.start_engine, daemon=True).start()
+    threading.Thread(target=app.watchdog, daemon=True).start()
+    if cfg.get("web", {}).get("open_browser", True) and not args.no_browser:
+        open_window(url)
+    try:
+        app.httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app.shutdown()
+    log("已結束。")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

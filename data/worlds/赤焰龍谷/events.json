@@ -1,0 +1,46 @@
+[
+    {
+        "name": "討伐成功",
+        "when": "npcs.伊格尼斯.status.生命 <= 0",
+        "effects": {"flags.巨龍已討伐": true, "mode": "exit"},
+        "chronicle": true,
+        "fact": "伴隨著震動整座火山的巨響，遠古紅龍伊格尼斯龐大的身軀轟然倒下，赤焰龍谷的陰霾終於散去！"
+    },
+    {
+        "name": "夜半龍嘯",
+        "check_on": "slot",
+        "when": "'深夜' in time.crossed and not flags.巨龍已討伐",
+        "once": false,
+        "chronicle": false,
+        "fact": "深夜時分，北方燼滅火山的方向傳來一聲低沉的龍吟，遠處夜空被龍息映得一片通紅。"
+    },
+    {
+        "name": "新的一天",
+        "check_on": "day",
+        "when": "true",
+        "once": false,
+        "chronicle": false,
+        "effects": {"flags.今日請客": "=0"}
+    },
+    {
+        "name": "灰燼風暴來襲",
+        "check_on": "slot",
+        "at": ["灰燼荒原"],
+        "when": "weather != '灰燼風暴'",
+        "chance": 35,
+        "once": false,
+        "chronicle": false,
+        "effects": {"weather": {"set": "灰燼風暴"}},
+        "fact": "火山方向颳來一陣狂風，漫天灰燼遮蔽了天光，四周一片昏黃"
+    },
+    {
+        "name": "風暴侵襲",
+        "at": ["灰燼荒原"],
+        "when": "weather == '灰燼風暴'",
+        "chance": 40,
+        "once": false,
+        "chronicle": false,
+        "effects": {"player.status.生命": -6},
+        "fact": "夾著火星的灰燼打在{player.name}身上，嗆得人幾乎喘不過氣"
+    }
+]

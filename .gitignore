@@ -1,0 +1,17 @@
+# 執行環境與暫存（可重建）
+/bin/
+/_cache/
+/_logs/
+__pycache__/
+*.pyc
+*.tmp
+*.part
+
+# 玩家資料（世界 data/worlds 例外，要納入版本控制）
+/data/saves/
+/data/legacy/
+/data/exports/
+/data/config.json
+/data/config.json.bad-*
+/data/models_user.json
+/data/worlds/UI測試世界/

@@ -1,0 +1,436 @@
+"""遊戲狀態：一個可直接存成 JSON 的 dict，數值的唯一真實來源。
+
+state = {
+    "turn": 0,
+    "time": {"day": 1, "slot": 4, "tick": 0},    # 時段內的第幾刻（世界沒有分刻度時一直是 0）
+    "location": "沈記茶肆",
+    "player": {"id": "<主角人物id>", "name": "...", "home": "...", "<能力值>": n, ...,
+               "skills": {"<技能>": n, ...}, "status": {"<狀態>": n 或 "選項", ...}},
+    "npcs": {"<id>": {同上（沒有 home）, "location": "...", "override": {"location", "until"}（選填）}},
+                                                # 主角與 NPC 都有 "factions": ["<陣營id>"]（第一個是主要陣營）
+    "party": ["<人物id>"],                      # 同行者：跟著主角移動，期間不照行程、不受位置覆寫影響
+    "rel": {"<from>": {"<to>": {"<關係值>": n, "tags": [...]}}},   # 人際關係，見 game_relations.py
+    "inv": {"<物品id>": n},                                         # 主角背包，見 game_items.py
+    "taken": ["<環境物id>"],                     # 已經撿走的環境物
+    "flags": {...},
+    "fired_events": [...],
+    "chronicle": [{"turn", "when", "text"}],   # 大事記（規則產生，永不遺失）
+    "focus": ["<人物id>"],                      # 焦點：正在和誰說話（對人物行動時自動設定）
+    "mode": {"id", "with": [{"id", "side"}], "since"} 或 None,   # 目前的模式；None＝探索
+    "summons": [{"npc", "reason"}],            # 安排出場：下一回合開始時人物來到主角所在地（送出前可取消）
+    "send_offs": [{"npc", "reason"}],          # 手動送客：下一回合開始時臨時出場的人物離開（送出前可取消）
+    "weather": {"<區域>": {"id": "晴", "until": {"day", "slot"} 或 None}},
+                                                # 天氣（以區域為鍵；目前只有 ""＝全世界共用一份）。id 是骰出或覆寫的天氣
+                                                # （世界沒有天氣時是 ""），until 是覆寫的期限（None＝沒有覆寫，跨時段就重骰）
+    "timers": {"<人物id>": {"<狀態>": 到期的絕對刻度}},   # 標籤狀態選項的 lasts 計時（見 game_rules.tick_statuses）
+    "legacy": {"ending", "flags", "summary", "chapter"},  # 上一章的傳承（沒有時是空的），運算式讀 legacy.ending、legacy.flags；
+                                                # summary（大事記）與 chapter（上一章名稱）放進說書人的系統 Prompt
+    "overrides": {"cards": {"<id>": {"brief", "desc"}}},  # 玩家改過的人物卡文字（Game 另存一份，撤回、讀檔後蓋回來）
+}
+主角與 NPC 都來自人物卡；主角不在 npcs 中。每個人物都有全部的技能與狀態（沒寫的是 init）。
+"""
+import random
+
+import game_items as items
+import game_relations as relations
+from game_chrono import pick_weather
+from game_expr import Flags, evaluate
+from game_scenario import Scenario, is_tag, stat_init, tag_option
+
+WORLD_AREA = ""   # 天氣的區域鍵：0.6.0 全世界共用一份；日後依地點的 area 分區時，由 weather_area() 決定
+
+
+def _values(scen: Scenario, card: dict, group: str) -> dict:
+    given = card.get(group) or {}
+    return {sid: given.get(sid, stat_init(sd)) for sid, sd in scen.sheet[group].items()}
+
+
+def _holder(scen: Scenario, cid: str, card: dict) -> dict:
+    return {"id": cid, "name": card.get("name", cid), **_values(scen, card, "attrs"),
+            "skills": _values(scen, card, "skills"), "status": _values(scen, card, "status"),
+            "factions": list(card.get("factions") or [])}
+
+
+def empty_legacy() -> dict:
+    return {"ending": "", "flags": {}, "summary": "", "chapter": ""}
+
+
+def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", legacy: dict | None = None,
+              rng: random.Random | None = None) -> dict:
+    """legacy：上一章的傳承包（game_export.legacy_package 產生），依劇本的 inherit 白名單帶入。
+    rng：開局骰天氣用（沒給時用新的亂數；開局狀態會整份存進存檔，重播不必重骰）。"""
+    rng = rng or random.Random()
+    start = scen.meta["start"]
+    pid = protagonist or scen.default_protagonist
+    if pid not in scen.characters:
+        raise ValueError(f"「{pid}」不是此劇本的出場人物")
+    entry = scen.playable_entry(pid)
+    player = _holder(scen, pid, scen.characters[pid])
+    if player_name:
+        player["name"] = player_name
+    # 住處：playable 的 home，沒寫時為起始地點；運算式用 player.home（例如「回住處才睡得著」）
+    player["home"] = entry.get("home") or entry.get("location") or start["location"]
+    npcs = {cid: {**_holder(scen, cid, card), "location": "away"}
+            for cid, card in scen.characters.items() if cid != pid}
+
+    state = {
+        "turn": 0,
+        "time": {"day": int(start.get("day", 1)), "slot": int(start.get("slot", 0)), "tick": int(start.get("tick", 0))},
+        "location": entry.get("location") or start["location"],
+        "player": player,
+        "npcs": npcs,
+        "rel": relations.build_table(scen, pid),
+        "inv": items.starting_inventory(scen, pid),
+        "taken": [],
+        "revealed": [],   # 已解鎖的秘密 id（關鍵字 type: secret）
+        "flags": dict(start.get("flags", {})),
+        "fired_events": [],
+        "chronicle": [],
+        "focus": [],
+        "mode": None,
+        "summons": [],
+        "send_offs": [],
+        "weather": {WORLD_AREA: {"id": "", "until": None}},
+        "timers": {},
+        "party": [c for c in start.get("party", []) if c in npcs],   # 主角本人不算
+        "legacy": empty_legacy(),
+        "overrides": {"cards": {}},
+    }
+    if legacy:
+        apply_legacy(scen, state, legacy)
+    refresh_npc_locations(scen, state)
+    update_ages(scen, state)
+    roll_weather(scen, state, rng)
+    ctx = build_ctx(scen, state)
+    for h in (state["player"], *state["npcs"].values()):   # 開局就帶著有持續時間的狀態（例如開場已經受傷）
+        for sid, sd in scen.status_defs.items():
+            if is_tag(sd):
+                set_timer(scen, state, h["id"], sid, lasts_ticks(scen, tag_option(sd, h["status"].get(sid)), ctx, rng))
+    return state
+
+
+# === 章節傳承 ===
+
+def _pick(rule, pool) -> set:
+    """inherit 的白名單：true＝全部，清單＝指定的那些。"""
+    if rule is True:
+        return set(pool)
+    return set(rule or []) & set(pool)
+
+
+def apply_legacy(scen: Scenario, state: dict, pkg: dict) -> None:
+    """把上一章的傳承包依劇本的 inherit 白名單套用到新局的狀態。
+    主角相同時才帶入主角的能力值、技能、狀態、物品與同行者（同行者取代 start.party）；關係與旗標一律帶入。"""
+    if pkg.get("world") != scen.world_id:
+        raise ValueError(f"傳承包屬於世界「{pkg.get('world')}」，不是這個世界")
+    cont = scen.meta.get("continues") or []
+    if pkg.get("scenario") not in cont:
+        raise ValueError(f"這個劇本不是接續「{pkg.get('scenario_name') or pkg.get('scenario')}」的章節")
+    inh = scen.meta.get("inherit") or {}
+    player = state["player"]
+    if pkg.get("protagonist") == player["id"]:
+        old = pkg.get("player", {})
+        for sid in _pick(inh.get("attrs"), scen.attr_defs):
+            if sid in old:
+                player[sid] = old[sid]
+        for g in ("skills", "status"):
+            for sid in _pick(inh.get(g), scen.sheet[g]):
+                if sid in old.get(g, {}):
+                    player[g][sid] = old[g][sid]
+        keep = _pick(inh.get("items"), items.catalog(scen))
+        for iid, n in (pkg.get("inv") or {}).items():
+            if iid in keep:
+                state["inv"][iid] = n
+        if "party" in inh and "party" in pkg:
+            keep = _pick(inh["party"], scen.characters)
+            state["party"] = [c for c in pkg["party"] if c in keep and c in state["npcs"]]
+    allowed = _pick(inh.get("rel"), scen.characters)
+    for a, row in (pkg.get("rel") or {}).items():
+        for b, rel in row.items():
+            if a in scen.characters and b in scen.characters and a != b and (a in allowed or b in allowed):
+                state["rel"].setdefault(a, {})[b] = {k: v for k, v in rel.items()
+                                                     if k == relations.TAGS or k in scen.relation_defs}
+    prefixes = inh.get("flags") or []
+    old_flags = pkg.get("flags") or {}
+    for k, v in old_flags.items():
+        if any(k.startswith(p) for p in prefixes):
+            state["flags"][k] = v
+    state["legacy"] = {"ending": (pkg.get("ending") or {}).get("id", ""), "flags": dict(old_flags),
+                       "summary": pkg.get("summary", ""), "chapter": pkg.get("scenario_name", "")}
+
+
+# === 人物卡 ===
+
+def card(scen: Scenario, state: dict, cid: str) -> dict:
+    """人物卡加上玩家在這一局改過的文字（簡介、描述；名字不能改）。"""
+    base = scen.characters[cid]
+    ov = state.get("overrides", {}).get("cards", {}).get(cid)
+    if not ov:
+        return base
+    out = dict(base)
+    if "brief" in ov:
+        out["brief"] = ov["brief"]
+    if "desc" in ov:
+        out["desc"] = {**(base.get("desc") or {}), **ov["desc"]}
+    return out
+
+
+def holder(state: dict, cid: str) -> dict:
+    return state["player"] if cid == state["player"]["id"] else state["npcs"][cid]
+
+
+# === 時間 ===
+
+def slot_name(scen: Scenario, state: dict) -> str:
+    return scen.time_slots[state["time"]["slot"]]
+
+
+def time_text(scen: Scenario, state: dict) -> str:
+    t = state["time"]
+    return scen.calendar.text(t["day"], slot_name(scen, state), t.get("tick", 0))
+
+
+def clock(scen: Scenario, state: dict) -> dict:
+    """結構化的時間（畫面可以把一天的時段畫成一排小格，刻度畫成進度）。"""
+    cal = scen.calendar
+    d = cal.date(state["time"]["day"])
+    slot = state["time"]["slot"]
+    return {"era": cal.era, "year": d["year"] if cal.dated else None,
+            "month": d["month"], "month_no": d["month_no"], "date": d["date"], "day": state["time"]["day"],
+            "slot": scen.time_slots[slot], "slot_index": slot, "slots": list(scen.time_slots),
+            "slot_hours": cal.slot_hours(),   # 每個時段的約略起訖時刻（calendar.day_start 沒寫時是 None）
+            "tick": state["time"].get("tick", 0), "ticks": cal.ticks, "tick_unit": cal.tick_unit,
+            "text": time_text(scen, state)}
+
+
+def update_ages(scen: Scenario, state: dict) -> list[str]:
+    """依目前日期重算主角與 NPC 的年齡（人物卡沒寫 age 的不處理），回傳年齡有變的人物 id。"""
+    changed = []
+    day = state["time"]["day"]
+    for h in (state["player"], *state["npcs"].values()):
+        age = scen.calendar.age(scen.characters[h["id"]], day)
+        if age is not None and h.get("age") != age:
+            if "age" in h:
+                changed.append(h["id"])
+            h["age"] = age
+    return changed
+
+
+def now_ticks(scen: Scenario, state: dict) -> int:
+    t = state["time"]
+    return scen.calendar.to_ticks(t["day"], t["slot"], t.get("tick", 0))
+
+
+def slots_between(scen: Scenario, start: int, end: int) -> int:
+    """從絕對刻度 start 到 end 之間跨過幾個時段交界（per_slot 效果套用的次數；不去重、不設上限）。"""
+    per = scen.calendar.per_slot
+    return max(0, end // per - start // per)
+
+
+def advance_time(scen: Scenario, state: dict, ticks: int, rng: random.Random | None = None) -> tuple[bool, list[str]]:
+    """推進 ticks 個刻度（不分刻度的世界，1 刻＝1 個時段）。
+    回傳 (是否跨日, 經過的時段名稱)：經過的時段是這次前進「進入」的每個時段（依序、不重複、最多一天），
+    給事件的 check_on: "slot" 與運算式 time.crossed 用，連續跳過好幾個時段也不會漏掉。
+    實際跨過幾個時段（算 per_slot 效果的次數）用 slots_between。
+    跨過時段交界時重骰天氣（rng 由 resolve 傳入，撤回／重播結果一致；覆寫期間不骰）。"""
+    if ticks <= 0:
+        return False, []
+    cal = scen.calendar
+    t = state["time"]
+    start = cal.to_ticks(t["day"], t["slot"], t.get("tick", 0))
+    end = start + ticks
+    day, slot, tick = cal.from_ticks(end)
+    first_slot = start // cal.per_slot + 1          # 第一個被「進入」的時段（以時段為單位的序號）
+    last_slot = end // cal.per_slot
+    crossed: list[str] = []
+    for n in range(first_slot, min(last_slot, first_slot + cal.slots - 1) + 1):   # 超過一整天時每個時段都經過了
+        name = scen.time_slots[n % cal.slots]
+        if name not in crossed:
+            crossed.append(name)
+    new_day = day > t["day"]
+    t.update(day=day, slot=slot, tick=tick)
+    refresh_npc_locations(scen, state)
+    if last_slot >= first_slot:
+        roll_weather(scen, state, rng or random.Random())
+    return new_day, crossed
+
+
+# === 天氣 ===
+
+def weather_area(scen: Scenario, location: str) -> str:
+    """地點所屬的天氣區域鍵（0.6.0 一律是全世界共用的 ""；日後依 area 分區時改這裡）。"""
+    return WORLD_AREA
+
+
+def weather_weights(scen: Scenario, state: dict, area: str = WORLD_AREA) -> dict[str, float] | None:
+    """骰天氣用的權重：月份 → 季節 → calendar.weather（日後在中間插入區域權重）。
+    地點固定天氣不骰，見 current_weather。"""
+    return scen.calendar.weather_weights(state["time"]["day"])
+
+
+def roll_weather(scen: Scenario, state: dict, rng: random.Random) -> None:
+    """重骰每個區域的天氣；覆寫還沒到期的區域不骰，到期的解除覆寫再骰。"""
+    for area, w in state.setdefault("weather", {WORLD_AREA: {"id": "", "until": None}}).items():
+        if w.get("until") is not None:
+            if not _expired(state, w["until"]):
+                continue
+            w["until"] = None
+        w["id"] = pick_weather(weather_weights(scen, state, area), rng) or ""
+
+
+def set_weather(state: dict, area: str, name: str | None, until: dict | None) -> None:
+    """天氣覆寫：name 為 None 時解除覆寫（天氣維持到下一次跨過時段重骰）。"""
+    w = state.setdefault("weather", {}).setdefault(area, {"id": "", "until": None})
+    if name is None:
+        w["until"] = None
+    else:
+        w.update(id=name, until=until)
+
+
+def current_weather(scen: Scenario, state: dict) -> str:
+    """主角所在地此刻的天氣：地點固定天氣優先，否則是所屬區域的天氣；世界沒有天氣時是 ""。"""
+    loc = scen.locations.get(state["location"], {})
+    if loc.get("weather"):
+        return loc["weather"]
+    return (state.get("weather") or {}).get(weather_area(scen, state["location"]), {}).get("id", "")
+
+
+def season_info(scen: Scenario, state: dict) -> dict:
+    """目前的季節：{"name", "desc"}（沒有季節時 name 是 ""）。"""
+    name = scen.calendar.season(state["time"]["day"])
+    return {"name": name, "desc": scen.calendar.season_desc(name)}
+
+
+# === 狀態計時 ===
+
+def lasts_ticks(scen: Scenario, option: dict, ctx: dict, rng) -> int | None:
+    """標籤選項的持續時間（刻度數）；沒有 lasts 時回傳 None。運算式出錯時丟出 ExprError（呼叫端處理）。"""
+    lasts = option.get("lasts") if isinstance(option, dict) else None
+    if not lasts:
+        return None
+    slots = evaluate(lasts.get("time", 0), ctx, rng)
+    ticks = evaluate(lasts.get("ticks", 0), ctx, rng)
+    return scen.calendar.duration(max(slots or 0, 0), max(ticks or 0, 0))
+
+
+def set_timer(scen: Scenario, state: dict, cid: str, sid: str, ticks: int | None) -> None:
+    """狀態設成有 lasts 的選項時開始（或重新）計時；ticks 為 None 時清除這個狀態的計時。"""
+    timers = state.setdefault("timers", {})
+    if ticks is None:
+        if sid in timers.get(cid, {}):
+            del timers[cid][sid]
+            if not timers[cid]:
+                del timers[cid]
+        return
+    timers.setdefault(cid, {})[sid] = now_ticks(scen, state) + max(ticks, 1)
+
+
+# === 人物位置 ===
+
+def _expired(state: dict, until) -> bool:
+    if not isinstance(until, dict):
+        return False
+    now = (state["time"]["day"], state["time"]["slot"])
+    return now >= (until.get("day", 0), until.get("slot", 0))
+
+
+def refresh_npc_locations(scen: Scenario, state: dict) -> None:
+    """NPC 目前所在地：同行者一律在主角身邊（位置的唯一例外，不看行程與覆寫）；
+    其他人有位置覆寫（呼喚、事件、分道揚鑣）時照覆寫，否則照人物卡的行程（時段名 → 地點，沒寫的用 default）。"""
+    sname = slot_name(scen, state)
+    party = set(state.get("party", []))
+    for cid, npc in state["npcs"].items():
+        if cid in party:
+            npc.pop("override", None)
+            npc["location"] = state["location"]
+            continue
+        ov = npc.get("override")
+        if ov and _expired(state, ov.get("until")):
+            del npc["override"]
+            ov = None
+        if ov:
+            npc["location"] = ov["location"]
+            continue
+        sched = scen.characters[cid].get("schedule") or {}
+        npc["location"] = sched.get(sname, sched.get("default", "away"))
+
+
+def release_on_leave(scen: Scenario, state: dict, left: str) -> list[str]:
+    """主角離開 left：until 為 "leave" 的覆寫解除，人物回歸行程。
+    回傳被留在 left 的人物 id（覆寫解除前人在那裡、主角走後就不在身邊了），給說書人一句交代。"""
+    stayed = []
+    for cid, npc in state["npcs"].items():
+        ov = npc.get("override")
+        if ov and ov.get("until", "leave") == "leave" and ov["location"] == left:
+            del npc["override"]
+            if npc.get("location") == left:
+                stayed.append(cid)
+    refresh_npc_locations(scen, state)
+    return [c for c in stayed if state["npcs"][c]["location"] != state["location"]]   # 照行程剛好也在目的地的不算
+
+
+def present_npcs(state: dict) -> list[str]:
+    """在場人物：人在主角所在地（同行者由 refresh_npc_locations 保證和主角同地）。"""
+    return [cid for cid, n in state["npcs"].items() if n["location"] == state["location"]]
+
+
+# === 同行 ===
+
+def join_party(scen: Scenario, state: dict, cid: str) -> None:
+    party = state.setdefault("party", [])
+    if cid not in party:
+        party.append(cid)
+    refresh_npc_locations(scen, state)
+
+
+def leave_party(scen: Scenario, state: dict, cid: str) -> None:
+    """離開隊伍：留在目前地點，主角離開這裡之後才回到自己的行程（用 until: leave 的位置覆寫）。"""
+    state["party"] = [c for c in state.get("party", []) if c != cid]
+    state["npcs"][cid]["override"] = {"location": state["location"], "until": "leave"}
+    refresh_npc_locations(scen, state)
+
+
+def absent_npcs(state: dict) -> list[str]:
+    """不在場的出場人物（「不在場人物」選單）。"""
+    here = set(present_npcs(state))
+    return [cid for cid in state["npcs"] if cid not in here]
+
+
+# === 運算式 ===
+
+def build_ctx(scen: Scenario, state: dict, target: str | None = None, new_day: bool = False,
+              crossed: list[str] | None = None, with_item: str = "") -> dict:
+    """運算式的根命名空間。player / npc / npcs 直接引用 state 內的資料，效果套用後即時反映。
+    target 是本次行動對象的 id（人物、物品、環境物、地點、技能皆可）；是 NPC 時 npc 才有值。
+    with_item 是組合互動時玩家選的物品 id（其他時候是 ""）。weather 是主角所在地的天氣（套用地點固定天氣後）。"""
+    loc_id = state["location"]
+    loc = scen.locations.get(loc_id, {})
+    date = scen.calendar.date(state["time"]["day"])
+    npc = relations.NpcView(scen, state, target) if target in state["npcs"] else None
+    flags = state["flags"]
+    if not isinstance(flags, Flags):
+        flags = state["flags"] = Flags(flags)
+    leg = state.get("legacy") or empty_legacy()
+    mode = state.get("mode")
+    return {
+        "player": state["player"],
+        "npc": npc,
+        "npcs": relations.NpcsView(scen, state),
+        "rel": relations.RelView(scen, state, target if npc is not None else None),
+        "inv": items.InvView(scen, state),
+        "flags": flags,
+        "time": {"day": state["time"]["day"], "slot": state["time"]["slot"], "tick": state["time"].get("tick", 0),
+                 "slot_name": slot_name(scen, state), "new_day": new_day, "crossed": list(crossed or []),
+                 "year": date["year"], "month": date["month_no"], "month_name": date["month"],
+                 "date": date["date"], "day_of_year": date["day_of_year"],
+                 "season": scen.calendar.season(state["time"]["day"])},
+        "weather": current_weather(scen, state),
+        "with_item": with_item or "",
+        "location": loc_id,
+        "here": {"id": loc_id, "name": loc.get("name", loc_id)},
+        "target": target or "",
+        "party": list(state.get("party", [])),   # 同行者的 id：'莉莉絲' in party
+        "mode": mode["id"] if mode else "",
+        "legacy": {"ending": leg.get("ending", ""), "flags": Flags(leg.get("flags") or {})},
+        "turn": state["turn"],
+    }

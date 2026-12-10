@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" {{UI_ATTRS}}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="app-name" content="{{APP_NAME}}">
+<meta name="app-version" content="{{APP_VERSION}}">
+<title>{{APP_TITLE}}</title>
+<link rel="stylesheet" href="/web_app.css">
+</head>
+<body>
+<!-- 單一頁面：主選單、遊戲、工坊三個畫面，網址的 #menu、#game、#workshop 決定顯示哪一個（web_app.js 的 LB.show） -->
+<section id="scr-menu" class="screen" hidden>
+  <div id="frame">
+    <nav id="menu">
+      <h1>{{APP_NAME}} <span class="ver">V{{APP_VERSION}}</span></h1>
+      <div class="sub">AI 說書人互動故事</div>
+      <button id="btn-continue" class="item" hidden>
+        繼續遊戲<small id="continue-info"></small>
+      </button>
+      <button class="item" data-panel="new">開始新局</button>
+      <button class="item" data-panel="saves">讀取紀錄</button>
+      <button class="item" id="btn-workshop">自訂工坊</button>
+      <button class="item" id="btn-env">環境設定</button>
+      <button class="item quit" id="btn-quit">離開遊戲</button>
+      <div class="spacer"></div>
+      <div id="engine" class="engine">連線中…</div>
+    </nav>
+
+    <section id="panel">
+      <div data-name="home" class="pane">
+        <section id="guide" class="card guide" hidden>
+          <h3>第一次使用：先完成三個步驟</h3>
+          <p class="small">遊戲需要「推論引擎」與「模型」才能說故事。下載前請先看看建議，選適合這台電腦的版本，避免跑不動。</p>
+          <div id="guide-hw" class="small"></div>
+          <ol id="guide-steps"></ol>
+          <div class="btns"><button type="button" id="btn-guide-skip" class="link">略過參數設定（沿用目前的數值）</button></div>
+        </section>
+        <h2>歡迎</h2>
+        <p>從左邊選擇要做的事。遊戲中隨時可以按「主選單」回來，進度每回合都會自動存檔；關掉視窗後程式會自動結束。</p>
+        <p class="small">模型在背景載入，載入完成前也可以先選劇本。</p>
+      </div>
+
+      <div data-name="new" class="pane" hidden>
+        <h2>開始新局</h2>
+        <label>劇本<select id="new-scenario"></select></label>
+        <p id="new-scen-desc" class="small pre" hidden></p>
+        <div id="new-error" class="error" hidden></div>
+        <label>主角<select id="new-protagonist"></select></label>
+        <div id="new-preview" class="preview" hidden></div>
+        <label id="new-legacy-row" hidden>上一章的傳承<select id="new-legacy"></select></label>
+        <p id="new-legacy-tools" class="small" hidden><button type="button" id="btn-legacy-export" class="link">匯出這份傳承</button>（複製到 data\exports，可以分享給別人放進他的 data\legacy 接續遊玩）<span id="legacy-export-result"></span></p>
+        <p id="new-warn" class="small" hidden>目前的進度已自動存檔，開新局後可以從「讀取紀錄」找回（自動存檔）。</p>
+        <div class="btns"><button id="btn-new" class="primary">開始</button></div>
+      </div>
+
+      <div data-name="saves" class="pane" hidden>
+        <h2>讀取紀錄</h2>
+        <div id="save-list"></div>
+      </div>
+
+    </section>
+  </div>
+</section>
+
+<section id="scr-game" class="screen" hidden>
+  <header id="topbar">
+    <strong id="scen-name"></strong>
+    <span id="clock" class="clock"></span>
+    <button type="button" id="mode-badge" class="mode-badge" data-ref="self" hidden></button>
+    <span id="engine" class="engine"></span>
+    <span class="spacer"></span>
+    <button type="button" data-open="dlg-saves">存檔</button>
+    <button type="button" id="btn-settings">設定</button>
+    <button type="button" id="btn-menu" title="回到主選單（進度已自動存檔）">主選單</button>
+  </header>
+
+  <main id="game-main">
+    <!-- 左欄：主角、同行者、目前地點、記憶。視窗太窄時自動收合 -->
+    <aside id="col-left" class="col" data-col="left">
+      <button type="button" class="col-toggle" title="收合／展開左欄"></button>
+      <div class="col-body">
+        <section class="panel" data-panel="player">
+          <h3 class="phead"><span id="player-name" class="ref" data-ref="self">主角</span></h3>
+          <div id="player-card"></div>
+          <div id="player-items" class="refs"></div>
+        </section>
+        <section class="panel" data-panel="party" hidden>
+          <h3 class="phead">同行 <small id="party-info"></small></h3>
+          <div id="party" class="cards"></div>
+        </section>
+        <section class="panel" data-panel="here">
+          <h3 class="phead"><span id="here-name" class="ref" data-ref="here" title="點一下看看這裡能做什麼"></span> <small id="here-meta"></small></h3>
+          <div id="here-desc" class="small"></div>
+          <div id="here-things" class="refs"></div>
+        </section>
+        <section class="panel" data-panel="memory">
+          <h3 class="phead">記憶 <small id="memory-info"></small></h3>
+          <h4>前情摘要</h4>
+          <div id="memory-summary" class="pre"></div>
+          <h4>大事記</h4>
+          <ul id="chronicle"></ul>
+        </section>
+      </div>
+    </aside>
+    <div class="splitter" data-col="left" title="拖曳調整寬度（雙擊還原）"></div>
+
+    <section id="story-col">
+      <div id="story"></div>
+      <div id="composer">
+        <div id="suggestions"></div>
+        <div id="summons" hidden></div>
+        <div id="pending" hidden><span id="pending-text"></span><button type="button" id="btn-pending-clear" class="mini" title="取消">✕</button></div>
+        <div class="row">
+          <textarea id="input" rows="2" placeholder="輸入你的行動或台詞（Enter 送出，Shift+Enter 換行）"></textarea>
+          <div class="btns">
+            <button type="button" id="btn-send" class="primary">送出</button>
+            <button type="button" id="btn-stop" hidden>停止</button>
+          </div>
+        </div>
+        <div class="row small">
+          <button type="button" id="btn-reroll" title="重寫上一回合的敘事，數值結果不變">重寫敘事</button>
+          <button type="button" id="btn-undo" title="撤回上一回合">撤回</button>
+          <button type="button" id="btn-suggest" title="產生下一步建議">給我建議</button>
+          <span id="status-msg"></span>
+          <span class="spacer"></span>
+          <span class="small tip">點畫面上的人名、地點、物品可以選擇行動</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="splitter" data-col="right" title="拖曳調整寬度（雙擊還原）"></div>
+    <!-- 右欄：敵方（有對手時，0.6.0 起有資料）、在場人物、人物池、墓地（有人死亡時，0.6.0 起有資料） -->
+    <aside id="col-right" class="col" data-col="right">
+      <button type="button" class="col-toggle" title="收合／展開右欄"></button>
+      <div class="col-body">
+        <section class="panel" data-panel="enemies" hidden>
+          <h3 class="phead">敵方</h3>
+          <div id="enemies" class="cards"></div>
+        </section>
+        <section class="panel" data-panel="people">
+          <h3 class="phead">在場人物</h3>
+          <div id="npcs" class="cards"></div>
+        </section>
+        <section class="panel" data-panel="pool">
+          <h3 class="phead" data-info="不在這裡的人物（不知道在哪裡）。點名字可以看資料；「安排出場」讓對方下一回合來到你身邊，不占回合。">人物池 <small id="pool-info"></small></h3>
+          <div id="pool"></div>
+        </section>
+        <section class="panel" data-panel="graveyard" hidden>
+          <h3 class="phead">墓地</h3>
+          <div id="graveyard"></div>
+        </section>
+      </div>
+    </aside>
+  </main>
+
+  <div id="menu-pop" class="pop" role="menu" hidden></div>
+  <div id="rel-tip" class="rel-tip" hidden></div>
+
+  <div id="loading" hidden>
+    <div class="box">
+      <div class="spinner"></div>
+      <div id="loading-msg">載入中…</div>
+    </div>
+  </div>
+
+
+  <dialog id="dlg-saves">
+    <div class="tabs"><button type="button" data-tab="save">存檔</button><button type="button" data-tab="export">匯出故事</button></div>
+    <div class="tab" data-tab="save">
+      <p class="small">每回合都會自動存檔；這裡可以另存一份有名字的存檔。讀取存檔請到主選單。</p>
+      <div class="row">
+        <input id="save-name" placeholder="存檔名稱（留空則用目前時間）">
+        <button type="button" id="btn-save" class="primary">存檔</button>
+      </div>
+      <div id="save-list"></div>
+    </div>
+    <div class="tab" data-tab="export" hidden>
+      <p class="small">把目前為止的故事存成文字檔，放在遊戲資料夾的 data\exports。</p>
+      <label><input type="radio" name="export-fmt" value="md" checked> Markdown（.md，有標題與分隔）</label>
+      <label><input type="radio" name="export-fmt" value="txt"> 純文字（.txt）</label>
+      <label><input type="checkbox" id="export-input" checked> 包含玩家輸入</label>
+      <label><input type="checkbox" id="export-rolls"> 包含擲骰與數值變化</label>
+      <div class="row"><button type="button" id="btn-export" class="primary">匯出</button></div>
+      <p id="export-result" class="small"></p>
+    </div>
+    <div class="dlg-btns"><button type="button" value="close">關閉</button></div>
+  </dialog>
+
+  <dialog id="dlg-summon">
+    <h3 id="summon-title">安排出場</h3>
+    <p class="small">下一回合開始時，這個人物會來到你所在的地方，說書人把登場寫進那一回合。送出回合前都可以取消。</p>
+    <label>出場方式（選填）<input id="summon-reason" maxlength="100" placeholder="例如：巧遇、找上門、緊急救援、暗中偷襲"></label>
+    <div id="summon-quick" class="row small"><button type="button">巧遇</button><button type="button">找上門</button><button type="button">緊急救援</button><button type="button">暗中偷襲</button></div>
+    <div class="dlg-btns"><button type="button" value="close">取消</button><button type="button" id="summon-ok" class="primary">安排</button></div>
+  </dialog>
+
+  <!-- 詳細資訊：預設唯讀；按「修改」才變成輸入欄，「儲存」或「取消」回到唯讀 -->
+  <dialog id="dlg-card" class="card-dlg">
+    <header class="card-head">
+      <div>
+        <h3 id="card-title"></h3>
+        <div id="card-meta" class="small"></div>
+      </div>
+      <span class="spacer"></span>
+      <button type="button" id="card-edit">修改</button>
+      <button type="button" id="card-cancel" hidden>取消</button>
+      <button type="button" id="card-save" class="primary" hidden>儲存</button>
+      <button type="button" value="close" class="close" title="關閉（Esc）">✕</button>
+    </header>
+    <div id="card-error" class="error" hidden></div>
+    <div id="card-body"></div>
+  </dialog>
+</section>
+
+<section id="scr-workshop" class="screen" hidden>
+  <div id="frame">
+    <nav id="side">
+      <div class="top">
+        <h1>自訂工坊</h1>
+        <div class="wrow"><select id="world" title="世界"></select><button type="button" id="btn-new-world" class="mini" title="新建世界">＋</button></div>
+      </div>
+      <div id="tree"></div>
+      <div class="bottom">
+        <button type="button" id="btn-menu">回主選單</button>
+      </div>
+    </nav>
+
+    <main id="main">
+      <div id="empty" class="pane">
+        <h2>自訂工坊</h2>
+        <p>從左邊選擇要編輯的項目。世界放「這個世界有什麼、規則是什麼」，劇本放「這次發生什麼故事」。</p>
+        <p class="small">修改後約 1 秒自動存檔（Ctrl+Z 撤銷、Ctrl+Y 重做），並用遊戲的載入器檢查所有劇本，有問題的欄位會標紅。修改不會影響正在進行的遊戲；開新局或讀檔時才會載入新的內容。</p>
+        <p class="small">新建世界按左上角的「＋」，新建劇本按「劇本」旁的「＋」；都可以從空白範本開始，或複製現有的世界／劇本。</p>
+      </div>
+
+      <div id="editor" hidden>
+        <header>
+          <div class="titles">
+            <h2 id="doc-title"></h2>
+            <div class="small"><span id="doc-path"></span> <span id="dirty" hidden>・存檔中…</span></div>
+          </div>
+          <div id="mode" class="seg"><button type="button" data-mode="form">表單</button><button type="button" data-mode="json">JSON</button></div>
+          <span id="doc-msg" class="small"></span>
+          <button type="button" id="btn-undo" title="撤銷（Ctrl+Z）">↶ 撤銷</button>
+          <button type="button" id="btn-redo" title="重做（Ctrl+Y）">↷ 重做</button>
+          <button type="button" id="btn-revert" title="回到這次開啟工坊後第一次打開這個檔案時的內容（之後仍可撤銷）">還原到開啟時</button>
+          <button type="button" id="btn-delete" class="del">刪除</button>
+        </header>
+        <div id="doc-error" class="error" hidden></div>
+        <ul id="doc-issues" class="issues" hidden></ul>
+        <div id="doc-body"></div>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="dlg-new">
+    <form method="dialog">
+      <h3 id="new-title"></h3>
+      <label>名稱<input id="new-name" type="text" autocomplete="off"></label>
+      <label>ID（選填，留空時從名稱產生；決定資料夾或檔名，之後不能改）<input id="new-id" type="text" autocomplete="off" placeholder="留空時從名稱產生"></label>
+      <label>起點<select id="new-from"></select></label>
+      <div id="new-error" class="error" hidden></div>
+      <div class="btns"><button value="cancel" formnovalidate>取消</button><button id="new-ok" value="ok" class="primary">建立</button></div>
+    </form>
+  </dialog>
+
+  <footer id="validation">
+    <button type="button" id="val-summary">驗證中…</button>
+    <button type="button" id="btn-validate" class="mini">重新驗證</button>
+    <ul id="val-list"></ul>
+  </footer>
+</section>
+
+<!-- 環境設定：主選單、遊戲共用的視窗（web_settings.js）。每次修改立即寫入 config.json -->
+<dialog id="dlg-env" class="env">
+  <header class="env-head">
+    <h2>環境設定</h2>
+    <div class="tabs" role="tablist">
+      <button type="button" data-tab="engine">推論引擎</button>
+      <button type="button" data-tab="models">模型管理</button>
+      <button type="button" data-tab="params">參數設定</button>
+      <button type="button" data-tab="game">遊戲</button>
+      <button type="button" data-tab="ui">介面設定</button>
+    </div>
+    <span id="env-saved" class="small" aria-live="polite"></span>
+    <button type="button" id="btn-env-close" class="close" title="關閉（Esc）">✕</button>
+  </header>
+
+  <div id="env-restart" class="banner" hidden>
+    <span id="env-restart-text"></span>
+    <button type="button" id="btn-env-reload" class="primary">立即重載</button>
+  </div>
+  <div id="env-next" class="notice" hidden></div>
+  <div id="setup-job" class="job" hidden>
+    <div class="jhead"><b id="job-title"></b><span id="job-status"></span></div>
+    <div class="bar"><div id="job-bar"></div></div>
+    <div class="jfoot"><span id="job-detail" class="small"></span><button type="button" id="btn-job-cancel">取消</button></div>
+  </div>
+  <div id="env-error" class="error" hidden></div>
+
+  <div class="env-body">
+    <div data-tabpane="engine">
+      <section class="card">
+        <h3 data-fold="env.engine.status">目前狀態</h3>
+        <div id="engine-status"></div>
+        <div id="hw-info" class="small"></div>
+        <div class="btns"><button type="button" id="btn-env-restart">重新載入模型</button></div>
+      </section>
+      <section class="card">
+        <h3 data-fold="env.engine.install" data-info="推論引擎是 llama.cpp，從 GitHub（ggml-org/llama.cpp）下載最新的 Windows 版本，安裝到遊戲資料夾的 bin\llama，不會安裝到系統。">選擇版本</h3>
+        <div id="backend-list"></div>
+        <div class="install-area">
+          <button type="button" id="btn-llama-check" class="primary">下載並安裝</button>
+          <div id="llama-release" class="small"></div>
+          <div class="confirm"><button type="button" id="btn-llama-install" class="primary" hidden>確認下載並安裝</button></div>
+        </div>
+      </section>
+    </div>
+
+    <div data-tabpane="models" hidden>
+      <section class="card">
+        <h3 data-info="「預設」的模型跟著遊戲更新；「自訂」是你自己加入的，可以編輯和移出清單。下載的模型存在遊戲資料夾的 bin\models，中斷的下載下次會從斷點續傳。">模型清單</h3>
+        <div class="model-tools">
+          <button type="button" id="btn-open-import">加入電腦上的模型檔…</button>
+          <button type="button" id="btn-open-url">從網址加入模型…</button>
+        </div>
+        <div class="model-filter">
+          <select id="model-show" aria-label="篩選">
+            <option value="all">全部</option>
+            <option value="fit">適合這台電腦</option>
+            <option value="installed">已下載／可使用</option>
+            <option value="uncensored">無限制版</option>
+            <option value="user">自訂</option>
+          </select>
+          <select id="model-sort" aria-label="排序">
+            <option value="rec">建議優先</option>
+            <option value="size">檔案大小</option>
+            <option value="name">名稱</option>
+          </select>
+          <input type="search" id="model-search" placeholder="搜尋名稱或簡介">
+        </div>
+        <div id="model-msg" class="small"></div>
+        <div id="model-list"></div>
+      </section>
+    </div>
+
+    <div data-tabpane="params" hidden>
+      <section class="card">
+        <h3 data-fold="env.params.presets" data-info="不熟悉這些設定的話，選符合顯示卡記憶體（顯存）的檔次按「套用」，之後仍可以自己微調下面的數值。">依硬體檔次套用推薦值</h3>
+        <div id="hw-tier" class="small"></div>
+        <div id="preset-list" class="presets"></div>
+        <div id="preset-note" class="small"></div>
+      </section>
+      <form id="env-form" autocomplete="off"></form>
+      <p id="env-path" class="small"></p>
+    </div>
+
+    <div data-tabpane="game" hidden>
+      <form id="game-form" autocomplete="off"></form>
+      <section class="card">
+        <h3 data-fold="env.game.session" data-info="只限這次執行，不寫入設定檔。">這次執行</h3>
+        <label class="inline"><input type="checkbox" id="set-debug"> 除錯資訊（意圖解析、世界書、Token 統計）</label>
+        <p class="small"><a href="/api/debug/prompt" target="_blank">查看最後一次送給說書人的完整 prompt</a></p>
+        <div class="btns"><button type="button" id="btn-layout-reset">還原遊戲版面（欄寬與面板收合）</button></div>
+      </section>
+    </div>
+
+    <div data-tabpane="ui" hidden>
+      <form id="ui-form" autocomplete="off"></form>
+      <section class="card">
+        <h3 data-fold="env.ui.preview">預覽</h3>
+        <div class="preview-ui">按鈕與側欄文字　<button type="button">按鈕</button></div>
+        <div class="preview-story">爐火在橡木酒館的角落劈啪作響。莉莉絲把法杖靠在桌邊，抬眼看你：「你也是為了那張懸賞令來的？」</div>
+      </section>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlg-model-import" class="env-sub">
+  <h3 data-info="已經在別處下載好的 .gguf 檔，不必重新下載。「直接使用原位置」不佔額外空間，但檔案搬走或刪除後就不能用；「複製到遊戲資料夾」會複製一份到 bin\models。遊戲不會刪除遊戲資料夾以外的檔案。">加入電腦上的模型檔</h3>
+  <label>檔案路徑<span class="path-row"><input type="text" id="imp-path" placeholder="D:\Models\model.gguf"><button type="button" id="btn-imp-pick">選擇檔案…</button></span></label>
+  <label>名稱<input type="text" id="imp-name" placeholder="留空時用檔名"></label>
+  <label>簡介<input type="text" id="imp-desc" placeholder="選填"></label>
+  <label class="inline"><input type="radio" name="imp-mode" value="link" checked> 直接使用原位置</label>
+  <label class="inline"><input type="radio" name="imp-mode" value="copy"> 複製到遊戲資料夾（bin\models）</label>
+  <div id="imp-msg" class="small"></div>
+  <div class="btns"><button type="button" value="close">取消</button><button type="button" id="btn-imp-model" class="primary">加入</button></div>
+</dialog>
+
+<dialog id="dlg-model-url" class="env-sub">
+  <h3 data-info="貼上 .gguf 檔案的下載網址（Hugging Face 檔案頁面的網址會自動換成下載連結）。加入清單後再按「下載」。">從網址加入模型</h3>
+  <label>網址<input type="text" id="add-url" placeholder="https://huggingface.co/…/resolve/main/…gguf"></label>
+  <label>名稱<input type="text" id="add-name" placeholder="留空時用檔名"></label>
+  <label>簡介<input type="text" id="add-desc" placeholder="例如：適合 8G 顯示卡的中文模型"></label>
+  <div id="add-msg" class="small"></div>
+  <div class="btns"><button type="button" value="close">取消</button><button type="button" id="btn-add-model" class="primary">加入清單</button></div>
+</dialog>
+
+<script src="/web_app.js"></script>
+<script src="/web_settings.js"></script>
+<script src="/web_menu.js"></script>
+<script src="/web_game.js"></script>
+<script src="/web_workshop.js"></script>
+<script>LB.start();</script>
+</body>
+</html>

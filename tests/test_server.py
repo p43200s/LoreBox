@@ -1,0 +1,343 @@
+"""網頁伺服器的 API（離線模式，不需要模型）：遊戲回合、環境設定，以及模型管理的完整流程——
+從網址加入並下載（本機假伺服器）、加入電腦上的檔案（直接使用／複製）、啟用、編輯、刪除、移出清單。
+
+用暫存的 bin、設定檔、自訂模型清單，不會動到玩家的設定；遊戲的自動存檔會寫到 data\\saves。"""
+import http.server
+import json
+import os
+import shutil
+import sys
+import threading
+import urllib.parse
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 用 -I 執行時也找得到 _paths
+import _paths  # noqa: E402
+import sys_appinfo as appinfo  # noqa: E402
+from _server import ApiError, AppServer  # noqa: E402
+
+BODY = b"GGUF" + b"x" * 5000
+
+
+class _Files(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_HEAD(self):
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(BODY)))
+        self.end_headers()
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(BODY)))
+        self.end_headers()
+        self.wfile.write(BODY)
+
+
+class ServerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = _paths.temp_dir(None, "lbsrv_")
+        cls.bin = cls.tmp / "bin"
+        (cls.bin / "models").mkdir(parents=True)
+        cls.cfg = cls.tmp / "config.json"
+        cfg = appinfo.default_config()
+        cfg["game"]["scenario"] = _paths.SID
+        appinfo.write_json(cls.cfg, cfg)
+        cls.user = cls.tmp / "models_user.json"
+        cls.outside = cls.tmp / "elsewhere"
+        cls.outside.mkdir()
+        cls.files = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Files)
+        threading.Thread(target=cls.files.serve_forever, daemon=True).start()
+        cls.file_url = f"http://127.0.0.1:{cls.files.server_address[1]}/dl/"
+        _paths.OUT.mkdir(parents=True, exist_ok=True)
+        env = {"LOREBOX_BIN": str(cls.bin), "LOREBOX_USER_MODELS": str(cls.user),
+               "LOREBOX_HW": json.dumps({"gpus": [{"name": "Test GPU", "vram_gb": 4.0, "vendor": "nvidia",
+                                                    "driver": "560.0"}], "ram_gb": 16, "cpu": "Test", "threads": 8})}
+        cls.srv = AppServer("--offline", "--port", "8790", "--config", str(cls.cfg), env=env,
+                            log=_paths.OUT / "test_server.log")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.stop()
+        cls.files.shutdown()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def api(self, path, body=None):
+        return self.srv.api(path, body)
+
+    def row(self, setup, file):
+        return next((m for m in setup["catalog"] if m["file"] == file), None)
+
+    def disk_cfg(self):
+        return json.loads(self.cfg.read_text(encoding="utf-8"))
+
+    # --- 遊戲 ---
+
+    def test_a_state_and_offline_turn(self):
+        st = self.api("/api/state")
+        self.assertTrue(st["actions"])
+        kinds = {t["kind"] for t in st["things"]}
+        self.assertTrue({"self", "here", "npc", "object", "exit", "item", "absent"} <= kinds)   # 左鍵選單的對象
+        self.assertIn("tick", st["clock"])
+        self.assertIsNone(st["mode"])
+        talk = next(x for x in st["actions"] if x["id"] == "喝酒請客")
+        ref = talk["targets"][0]["ref"]
+        self.assertTrue(ref.startswith("npc:"))
+        events = self.api("/api/turn", {"action": talk["id"], "target": ref})
+        kinds = [e["type"] for e in events]
+        self.assertIn("verdict", kinds)
+        self.assertIn("done", kinds)
+        view = next(e for e in events if e["type"] == "state")["view"]
+        self.assertEqual(view["focus"], [talk["targets"][0]["name"]])
+        self.assertEqual(view["turns"][-1]["target"], ref)
+        self.api("/api/undo", {})
+
+    def test_a2_card_summon_export(self):
+        """人物檢視與修改、安排出場佇列、回合的 at、故事匯出、開新局預覽、全域預設。"""
+        self.api("/api/new", {})
+        st = self.api("/api/state")
+        self.assertTrue(st["turns"][0]["at"]["time"])
+        absent = next(n for n in st["npcs"] if not n["present"])
+        self.assertNotIn("location", absent)                         # 不在場人物不給位置
+        card = self.api(f"/api/card?id={urllib.parse.quote(absent['id'])}")
+        self.assertEqual(card["name"], absent["name"])
+        self.assertEqual(len(card["rel"]), 2)                         # 雙向關係
+        self.assertNotIn("location", card)
+        rel = card["rel"][0]["stats"][0]
+        path = f"rel.{card['rel'][0]['from']}.{card['rel'][0]['to']}.{rel['id']}"
+        res = self.api("/api/card", {"id": absent["id"], "brief": "改過的簡介", "stats": {path: 42}})
+        self.assertEqual(res["card"]["brief"], "改過的簡介")
+        self.assertEqual(res["card"]["rel"][0]["stats"][0]["value"], 42)
+        with self.assertRaises(ApiError):
+            self.api("/api/card", {"id": absent["id"], "stats": {"flags.x": 1}})
+        view = self.api("/api/summon", {"npc": absent["id"], "reason": "路過"})
+        self.assertEqual(view["summons"], [{"id": absent["id"], "name": absent["name"], "reason": "路過"}])
+        self.assertTrue(next(n for n in view["npcs"] if n["id"] == absent["id"])["summoned"])
+        view = self.api("/api/summon_cancel", {"npc": absent["id"]})
+        self.assertEqual(view["summons"], [])
+        self.api("/api/summon", {"npc": absent["id"]})
+        events = self.api("/api/turn", {"action": "等待", "target": "here"})
+        view = next(e for e in events if e["type"] == "state")["view"]
+        self.assertTrue(next(n for n in view["npcs"] if n["id"] == absent["id"])["present"])
+        out = self.api("/api/export", {"format": "txt", "with_input": False, "with_rolls": True})
+        self.assertTrue(out["file"].endswith(".txt"))
+        (_paths.DATA / "exports" / out["file"]).unlink()
+        cat = self.api("/api/scenarios")
+        sc = next(x for x in cat if not x.get("error"))
+        self.assertIn("description", sc)
+        self.assertTrue({"brief", "desc", "location", "opening"} <= set(sc["playable"][0]))
+        # 遊戲設定寫入 config.json 後立即作用在目前的遊戲（不必開新局）；/api/settings 只剩除錯開關
+        self.api("/api/config", {"values": {"game.show_chance": False, "game.nsfw": True}})
+        self.assertFalse(self.disk_cfg()["game"]["show_chance"])
+        st = self.api("/api/state")["settings"]
+        self.assertEqual((st["show_chance"], st["nsfw"]), (False, True))
+        self.assertEqual(self.api("/api/settings", {"debug": True, "nsfw": False}),
+                         {**st, "debug": True})
+        self.api("/api/config", {"values": {"game.show_chance": True, "game.nsfw": False}})
+        self.api("/api/settings", {"debug": False})
+        self.api("/api/new", {})
+
+    def test_a3_factions_and_party(self):
+        """狀態附上陣營、立場、同行與時段時刻；詳細資訊可以改陣營（改了立場跟著變）。"""
+        self.api("/api/new", {})
+        st = self.api("/api/state")
+        self.assertEqual([f["name"] for f in st["factions"]], ["王國", "精靈", "矮人", "龍"])
+        self.assertEqual(st["player"]["factions"], [{"id": "王國", "name": "王國"}])
+        npc = {n["id"]: n for n in st["npcs"]}
+        self.assertEqual((npc["莉莉絲"]["stance"], npc["伊格尼斯"]["stance"]), ("盟友", "敵對"))
+        self.assertEqual((st["party"], npc["莉莉絲"]["party"]), ([], False))
+        self.assertEqual(st["clock"]["slot_hours"][0]["text"], "05:00–11:00")
+        card = self.api("/api/card?id=" + urllib.parse.quote("伊格尼斯"))
+        self.assertEqual((card["stance"], card["factions"][0]["id"], len(card["faction_options"])), ("敵對", "龍", 4))
+        res = self.api("/api/card", {"id": "伊格尼斯", "stats": {"npcs.伊格尼斯.factions": ["王國"]}})
+        self.assertEqual((res["card"]["stance"], res["card"]["factions"]), ("盟友", [{"id": "王國", "name": "王國"}]))
+        with self.assertRaises(ApiError):
+            self.api("/api/card", {"id": "伊格尼斯", "stats": {"npcs.伊格尼斯.factions": ["沒有這個"]}})
+        # 莉莉絲：信任提高到門檻後可以邀請同行，狀態的 party 跟著變
+        self.api("/api/card", {"id": "莉莉絲", "stats": {"rel.莉莉絲.亞瑟.信任": 30}})
+        st = self.api("/api/state")
+        invite = next(a for a in st["actions"] if a["builtin"] == "invite")
+        events = self.api("/api/turn", {"action": invite["id"], "target": "npc:莉莉絲"})
+        view = next(e for e in events if e["type"] == "state")["view"]
+        self.assertEqual(view["party"], [{"id": "莉莉絲", "name": "莉莉絲"}])
+        self.assertTrue(next(n for n in view["npcs"] if n["id"] == "莉莉絲")["party"])
+        self.api("/api/new", {})
+
+    def test_a4_environment_send_off_combo(self):
+        """0.6.0：季節與天氣、時段描述、目送離去佇列、組合互動的物品清單與 /api/turn 的 item。"""
+        st = self.api("/api/new", {}) and self.api("/api/state")
+        self.assertEqual(st["environment"]["season"], "秋")
+        self.assertIn(st["environment"]["weather"], {"晴", "多雲", "霧", "細雨"})
+        self.assertEqual(st["time"], "星曆742年紅葉月初一・清晨")
+        # 目送離去：安排出場的巴林是臨時出場；排隊、取消、再排，下一回合開始時離開
+        self.api("/api/summon", {"npc": "巴林"})
+        events = self.api("/api/turn", {"action": "等待", "target": "here"})
+        view = next(e for e in events if e["type"] == "state")["view"]
+        balin = next(n for n in view["npcs"] if n["id"] == "巴林")
+        self.assertEqual((balin["present"], balin["temporary"], balin["leaving"]), (True, True, False))
+        self.assertFalse(next(n for n in view["npcs"] if n["id"] == "莉莉絲")["temporary"])   # 行程本來就在這裡
+        view = self.api("/api/send_off", {"npc": "巴林"})
+        self.assertEqual(view["send_offs"], [{"id": "巴林", "name": "巴林", "reason": ""}])
+        self.assertTrue(next(n for n in view["npcs"] if n["id"] == "巴林")["leaving"])
+        self.assertEqual(self.api("/api/send_off_cancel", {"npc": "巴林"})["send_offs"], [])
+        self.api("/api/send_off", {"npc": "巴林", "reason": "回鍛造坊趕工"})
+        events = self.api("/api/turn", {"action": "檢視", "target": "here"})   # 不耗時（黃昏巴林照行程本來就會來酒館）
+        view = next(e for e in events if e["type"] == "state")["view"]
+        self.assertFalse(next(n for n in view["npcs"] if n["id"] == "巴林")["present"])
+        self.assertEqual(view["send_offs"], [])
+        with self.assertRaises(ApiError):
+            self.api("/api/send_off", {"npc": "莉莉絲"})                  # 不是臨時出場
+        # 組合互動：第二章走到龍巢（固定灼熱），進入決戰後，有聖水才出現「潑灑聖水」
+        self.api("/api/new", {"scenario": f"{_paths.WORLD}.屠龍遠征"})
+        for to in ("斷崖山道", "燼滅龍巢"):
+            self.api("/api/turn", {"action": "前往", "target": "exit:" + to})
+        self.api("/api/turn", {"action": "挑戰遠古紅龍", "target": "npc:伊格尼斯"})
+        st = self.api("/api/state")
+        self.assertEqual((st["environment"]["weather"], st["mode"]["name"]), ("灼熱", "龍巢決戰"))
+        self.assertNotIn("潑灑聖水", [a["id"] for a in st["actions"]])
+        self.api("/api/card", {"id": "亞瑟", "stats": {"inv.聖水": 2}})
+        st = self.api("/api/state")
+        act = next(a for a in st["actions"] if a["id"] == "潑灑聖水")
+        self.assertEqual(act["items"], [{"id": "聖水", "name": "聖水", "count": 2, "use": 1}])
+        events = self.api("/api/turn", {"action": "潑灑聖水", "target": "npc:伊格尼斯", "item": "聖水"})
+        view = next(e for e in events if e["type"] == "state")["view"]
+        self.assertEqual(next(t for t in view["player"]["items"] if t["name"] == "聖水")["count"], 1)
+        self.assertEqual(next(e for e in events if e["type"] == "verdict")["turn"]["item_name"], "聖水")
+        self.api("/api/new", {"scenario": _paths.SID})
+
+    def test_b_post_needs_header(self):
+        import urllib.error
+        import urllib.request
+        req = urllib.request.Request(self.srv.url + "api/setup/model_activate", data=b"{}",
+                                     headers={"Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(cm.exception.code, 403)
+
+    def test_b2_static_files(self):
+        """只送出三個頁面與 src 裡 web_ 開頭的檔案；程式碼、設定、文件、跳出資料夾的路徑一律 404。"""
+        import urllib.error
+        import urllib.request
+
+        def get(path):
+            try:
+                with urllib.request.urlopen(self.srv.url.rstrip("/") + path, timeout=10) as r:
+                    return r.status, r.headers.get("Content-Type", ""), r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, "", b""
+        for path in ("/",):
+            with self.subTest(path=path):
+                code, ctype, body = get(path)
+                self.assertEqual(code, 200)
+                self.assertIn("text/html", ctype)
+                self.assertNotIn(b"{{APP_", body)          # 名稱與版本已代入
+        for path in ("/web_app.js", "/web_app.css", "/web_settings.js", "/web_menu.js", "/web_game.js", "/web_workshop.js"):
+            with self.subTest(path=path):
+                self.assertEqual(get(path)[0], 200)
+        for path in ("/app.py", "/sys_appinfo.py", "/app.json", "/default_config.py", "/doc_HANDOFF.md",
+                     "/tool_ensure_python.bat", "/web_nope.js", "/../data/config.json", "/%2e%2e/src/app.py",
+                     "/web_app.js/../app.py", "/game/", "/workshop/", "/web_launcher.js", "/web_common.js"):
+            with self.subTest(path=path):
+                self.assertEqual(get(path)[0], 404)
+
+    # --- 模型管理 ---
+
+    def test_c_default_catalog(self):
+        s = self.api("/api/setup")
+        rows = s["catalog"]
+        self.assertTrue(rows)
+        self.assertTrue(all(r["source"] == "default" for r in rows))
+        self.assertTrue(any(r["fits"] for r in rows))       # 假的 4 GB 顯示卡
+        self.assertTrue(any(not r["fits"] for r in rows))
+        self.assertFalse(self.user.exists())
+        first = rows[0]["file"]
+        for path in ("/api/setup/model_edit", "/api/setup/model_remove"):
+            with self.subTest(path=path), self.assertRaises(ApiError):   # 預設清單不能改、不能移除
+                self.api(path, {"file": first, "values": {"name": "x"}})
+
+    def test_d_add_url_and_download(self):
+        s = self.api("/api/setup/model_add", {"url": self.file_url + "net.gguf", "name": "網路模型", "desc": ""})
+        r = self.row(s, "net.gguf")
+        self.assertEqual((r["source"], r["installed"]), ("user", False))
+        self.api("/api/setup/model", {"file": "net.gguf"})
+        job = self.srv.wait_job()
+        self.assertTrue(job["ok"], job)
+        self.assertEqual((self.bin / "models" / "net.gguf").read_bytes(), BODY)
+        s = self.api("/api/setup")
+        self.assertTrue(self.row(s, "net.gguf")["installed"])
+        # 使用中的模型原本不存在 → 下載完自動啟用
+        self.assertEqual(self.disk_cfg()["server"]["model"], "net.gguf")
+        self.api("/api/setup/model_edit", {"file": "net.gguf", "values": {"name": "改名", "family": "測試系列",
+                                                                           "vram_min": "4", "uncensored": True}})
+        r = self.row(self.api("/api/setup"), "net.gguf")
+        self.assertEqual((r["name"], r["family"], r["vram_min"], r["uncensored"]), ("改名", "測試系列", 4, True))
+
+    def test_e_import_link(self):
+        p = self.outside / "外部模型.gguf"
+        p.write_bytes(BODY)
+        s = self.api("/api/setup/model_import", {"path": str(p), "name": "", "desc": "", "copy": False})
+        r = self.row(s, "外部模型.gguf")
+        self.assertTrue(r["installed"])
+        self.assertTrue(r["path"])
+        self.api("/api/setup/model_activate", {"file": "外部模型.gguf"})
+        self.assertEqual(self.disk_cfg()["server"]["model"], "外部模型.gguf")
+        with self.assertRaises(ApiError) as cm:   # 遊戲資料夾外的檔案不刪
+            self.api("/api/setup/model_delete", {"file": "外部模型.gguf"})
+        self.assertIn("移出清單", cm.exception.msg)
+        with self.assertRaises(ApiError):         # 同一個檔案不能加兩次
+            self.api("/api/setup/model_import", {"path": str(p), "copy": False})
+        self.api("/api/setup/model_remove", {"file": "外部模型.gguf"})
+        self.assertTrue(p.exists())
+        self.assertIsNone(self.row(self.api("/api/setup"), "外部模型.gguf"))
+
+    def test_f_import_copy(self):
+        p = self.outside / "copy-me.gguf"
+        p.write_bytes(BODY * 3)
+        self.api("/api/setup/model_import", {"path": str(p), "name": "複製的", "desc": "", "copy": True})
+        job = self.srv.wait_job()
+        self.assertTrue(job["ok"], job)
+        dest = self.bin / "models" / "copy-me.gguf"
+        self.assertEqual(dest.read_bytes(), p.read_bytes())
+        r = self.row(self.api("/api/setup"), "copy-me.gguf")
+        self.assertEqual((r["source"], r["name"], r["path"], r["installed"]), ("user", "複製的", "", True))
+        with self.assertRaises(ApiError):         # bin\models 已經有同名檔案
+            self.api("/api/setup/model_import", {"path": str(p), "copy": True})
+        self.api("/api/setup/model_delete", {"file": "copy-me.gguf"})
+        self.assertFalse(dest.exists())
+        r = self.row(self.api("/api/setup"), "copy-me.gguf")
+        self.assertFalse(r["installed"])          # 刪了檔案，清單上的項目還在
+        self.api("/api/setup/model_remove", {"file": "copy-me.gguf"})
+
+    def test_g_local_file_then_list(self):
+        (self.bin / "models" / "dropped.gguf").write_bytes(BODY)
+        r = self.row(self.api("/api/setup"), "dropped.gguf")
+        self.assertEqual(r["source"], "local")
+        s = self.api("/api/setup/model_import", {"path": str(self.bin / "models" / "dropped.gguf"), "name": "手動放入",
+                                                 "desc": "", "copy": False})
+        r = self.row(s, "dropped.gguf")
+        self.assertEqual((r["source"], r["name"], r["path"]), ("user", "手動放入", ""))
+
+    def test_h_bad_input(self):
+        for body in ({"path": "relative.gguf"}, {"path": str(self.outside / "nope.gguf")}):
+            with self.subTest(body=body), self.assertRaises(ApiError):
+                self.api("/api/setup/model_import", body)
+        with self.assertRaises(ApiError):
+            self.api("/api/setup/model_add", {"url": "https://example.com/readme.md"})
+        with self.assertRaises(ApiError):
+            self.api("/api/setup/model_delete", {"file": "../config.json"})
+
+    def test_i_config_lists_outside_models(self):
+        p = self.outside / "for-config.gguf"
+        p.write_bytes(BODY)
+        self.api("/api/setup/model_import", {"path": str(p), "copy": False})
+        cfg = self.api("/api/config")
+        opts = next(f for f in cfg["fields"] if f["key"] == "server.model")["options"]
+        self.assertIn("for-config.gguf", [o[0] for o in opts])
+        self.api("/api/config", {"values": {"server.model": "for-config.gguf"}})
+        self.assertEqual(self.disk_cfg()["server"]["model"], "for-config.gguf")
+
+
+if __name__ == "__main__":
+    unittest.main()

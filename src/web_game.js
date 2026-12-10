@@ -1,0 +1,1255 @@
+"use strict";
+// 遊戲畫面：所有遊戲邏輯都在 Python 端，這裡只負責顯示與送出操作。
+//
+// 互動一律用左鍵：畫面上帶 data-ref 的東西（主角名、地點、人物、物品、環境物、出口、敘事裡畫底線的名稱）
+// 點下去跳出選單，列出能對它做的行動（view.actions 中 targets 含這個 ref 的行動），最後一項是「其他……」：
+// 選了之後在輸入框寫下想做的事，送出時由規則判為「其他」，說書人依輸入發揮。
+// 人物（含主角）的選單另有「詳細資訊…」（檢視與修改）；不在場人物另有「安排出場…」（下一回合到場）。
+
+const Game = (() => {
+const root = document.getElementById("scr-game");
+const $ = (sel) => root.querySelector(sel);
+const { api, el } = LB;
+
+let view = null;      // 最近一次 /api/state 的內容
+let busy = false;     // 是否正在生成
+let pending = null;   // 「其他……」選好的對象：{action, ref, name}
+
+const KIND = { self: "自己", here: "這裡", npc: "在場人物", absent: "不在場", item: "隨身物品", object: "環境", exit: "出口" };
+
+// === API ===
+
+// NDJSON 串流：每行一個事件
+async function stream(path, body, onEvent) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-LoreBox": "1" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(data.error || res.statusText);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      if (line.trim()) onEvent(JSON.parse(line));
+    }
+  }
+}
+
+// === 可點的東西 ===
+
+const thing = (ref) => view?.things.find((t) => t.ref === ref);
+
+function refNode(tag, ref, text, cls = "") {
+  const n = el(tag, "ref " + cls, text);
+  n.dataset.ref = ref;
+  return n;
+}
+
+// 敘事裡出現的名稱（目前可以點的東西）畫底線。長的名稱先比對，避免「伊格尼斯」被「格尼斯」之類的短名稱切開
+let nameRe = null;
+let nameRef = {};
+function buildNames() {
+  nameRef = {};
+  for (const t of view.things) if (t.name && !(t.name in nameRef)) nameRef[t.name] = t.ref;
+  const names = Object.keys(nameRef).filter((n) => n.length >= 2).sort((a, b) => b.length - a.length);
+  nameRe = names.length ? new RegExp(names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g") : null;
+}
+
+function linkText(text) {
+  if (!nameRe) return [document.createTextNode(text)];
+  const out = [];
+  let last = 0;
+  for (const m of text.matchAll(nameRe)) {
+    if (m.index > last) out.push(document.createTextNode(text.slice(last, m.index)));
+    out.push(refNode("span", nameRef[m[0]], m[0], "inline"));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(document.createTextNode(text.slice(last)));
+  return out;
+}
+
+// === 行動選單 ===
+
+function actionsFor(ref) {
+  const out = [];
+  for (const a of view.actions) {
+    if (a.builtin === "other") continue;
+    for (const t of a.targets) {
+      if (t.ref === ref) out.push({ a, t, label: a.name });
+      else if (ref === "self" && t.ref.startsWith("skill:")) out.push({ a, t, label: `${a.name}：${t.name}` });   // 修練
+    }
+  }
+  return out;
+}
+
+function closeMenu() {
+  $("#menu-pop").hidden = true;
+}
+
+function openMenu(ref, anchor) {
+  const t = thing(ref) || (ref === "self" ? { ref, kind: "self", name: view.player.name } : null);
+  const pop = $("#menu-pop");
+  pop.replaceChildren();
+  if (!t) {
+    pop.append(el("div", "pop-head", "（現在不在這裡）"));
+  } else {
+    const head = el("div", "pop-head");
+    head.append(el("b", null, t.name), el("small", null, "　" + (KIND[t.kind] || "") + (t.count > 1 ? ` ×${t.count}` : "")));
+    pop.append(head);
+    if (t.desc) pop.append(el("div", "pop-desc", t.desc));
+    const ready = ["ready", "offline"].includes(view.engine.state) && !busy && !view.ending;
+    const list = actionsFor(ref);
+    for (const { a, t: target, label } of list) {
+      const b = el("button", "pop-item", label + (a.items.length ? "…" : ""));
+      b.type = "button";
+      b.title = a.hint || "";
+      b.disabled = !ready;
+      addChance(b, target);
+      // 組合互動（行動有搭配物品）：從對象的選單點，接著選要用的物品
+      b.onclick = () => (a.items.length ? comboMenu(a, { target, anchor }) : act(a, target, label));
+      pop.append(b);
+    }
+    if (t.kind === "item") {   // 組合互動：先選物品，再選對象
+      const iid = ref.slice(5);
+      for (const a of view.actions.filter((x) => x.items.some((i) => i.id === iid))) {
+        const b = el("button", "pop-item", `${a.name}…`);
+        b.type = "button";
+        b.title = (a.hint ? a.hint + "\n" : "") + "接著選擇對象";
+        b.disabled = !ready;
+        b.onclick = () => comboMenu(a, { item: a.items.find((i) => i.id === iid), anchor });
+        pop.append(b);
+      }
+    }
+    const other = view.actions.find((a) => a.builtin === "other" && a.targets.some((x) => x.ref === ref));
+    if (other) {
+      const b = el("button", "pop-item other", "其他……");
+      b.type = "button";
+      b.title = "自己寫想做的事";
+      b.disabled = !ready || view.engine.state !== "ready";
+      b.onclick = () => { closeMenu(); setPending({ action: other.id, ref, name: t.name }); };
+      pop.append(b);
+    }
+    if (!list.length && !other) pop.append(el("div", "pop-desc", "現在沒有能做的事"));
+    if (ref === "self" && view.locked.length) pop.append(el("div", "pop-desc", "尚未解鎖：" + view.locked.join("、")));
+    const cid = cardId(ref);
+    const npc = ref.startsWith("npc:") && view.npcs.find((n) => n.id === cid);
+    if (npc && (npc.temporary || npc.leaving)) {   // 臨時出場的人：下一回合開始時離開，不占回合
+      const b = el("button", "pop-item extra", npc.leaving ? "取消目送離去" : "目送離去");
+      b.type = "button";
+      b.title = "讓這個臨時出場的人在下一回合離開（說書人會寫出告別），不占回合";
+      b.disabled = busy || !!view.ending;
+      b.onclick = () => { closeMenu(); npc.leaving ? cancelSendOff(cid) : sendOff(cid); };
+      pop.append(b);
+    }
+    if (ref.startsWith("absent:")) {
+      const queued = view.summons.some((q) => q.id === cid);
+      const b = el("button", "pop-item extra", queued ? "取消安排出場" : "安排出場…");
+      b.type = "button";
+      b.title = "讓這個人物在下一回合來到你身邊（巧遇、救援、偷襲……），不占回合";
+      b.disabled = busy || !!view.ending;
+      b.onclick = () => { closeMenu(); queued ? cancelSummon(cid) : openSummon(cid); };
+      pop.append(b);
+    }
+    if (cid) {
+      const b = el("button", "pop-item extra", "詳細資訊…");
+      b.type = "button";
+      b.title = "檢視描述、陣營、數值與關係，也可以修改";
+      b.onclick = () => { closeMenu(); openCard(cid); };
+      pop.append(b);
+    }
+  }
+  pop.hidden = false;
+  LB.place(pop, anchor);   // 貼著被點的東西出現，整個留在視窗內
+  pop.querySelector("button:not(:disabled)")?.focus();
+}
+
+function addChance(b, target) {
+  if (target.chance != null && view.settings.show_chance) {
+    const pct = Math.round(target.chance * 100);
+    b.append(el("span", "chance " + (pct >= 70 ? "hi" : pct >= 40 ? "mid" : "lo"), ` ${pct}%`));
+  }
+}
+
+function act(a, target, label, item) {
+  closeMenu();
+  const who = target.ref.startsWith("skill:") || ["self", "here"].includes(target.ref) ? "" : "：" + target.name;
+  submit({ action: a.id, target: target.ref, item: item?.id,
+           label: `${label}${who}${item ? `（${item.name}）` : ""}` });
+}
+
+// 組合互動的第二段：已選對象 → 選物品；已選物品 → 選對象。只有一個選擇時直接執行
+function comboMenu(a, { target, item, anchor }) {
+  const choices = target ? a.items : a.targets;
+  if (choices.length === 1) {
+    return target ? act(a, target, a.name, choices[0]) : act(a, choices[0], a.name, item);
+  }
+  const pop = $("#menu-pop");
+  pop.replaceChildren(el("div", "pop-head", target ? `${a.name} → ${target.name}：用哪一件？` : `${a.name}（${item.name}）：對誰？`));
+  for (const c of choices) {
+    const b = el("button", "pop-item", target ? `${c.name}${c.use ? `（用掉 ${c.use}，有 ${c.count}）` : "（不消耗）"}` : c.name);
+    b.type = "button";
+    if (!target) addChance(b, c);
+    b.onclick = () => (target ? act(a, target, a.name, c) : act(a, c, a.name, item));
+    pop.append(b);
+  }
+  const back = el("button", "pop-item extra", "取消");
+  back.type = "button";
+  back.onclick = closeMenu;
+  pop.append(back);
+  pop.hidden = false;
+  LB.place(pop, anchor);
+  pop.querySelector("button")?.focus();
+}
+
+// 對象 ref → 人物 id（主角、在場、不在場人物）；不是人物時為 null
+function cardId(ref) {
+  if (ref === "self") return view.player.id;
+  const m = /^(npc|absent):(.+)$/.exec(ref);
+  return m ? m[2] : null;
+}
+
+function setPending(p) {
+  pending = p;
+  $("#pending").hidden = !p;
+  if (p) $("#pending-text").textContent = `其他 → ${p.name}：在下面寫下想做的事`;
+  $("#input").focus();
+}
+
+// === 故事區 ===
+
+function renderNarration(node, text, link) {
+  node.replaceChildren();
+  for (const para of text.split(/\n+/)) {
+    if (!para.trim()) continue;
+    const p = el("p");
+    // 「」內的台詞上色
+    for (const part of para.split(/(「[^」]*」?)/)) {
+      if (!part) continue;
+      const kids = link ? linkText(part) : [document.createTextNode(part)];
+      if (part.startsWith("「")) {
+        const s = el("span", "speech");
+        s.append(...kids);
+        p.append(s);
+      } else {
+        p.append(...kids);
+      }
+    }
+    node.append(p);
+  }
+}
+
+function renderVerdict(node, t) {
+  node.replaceChildren();
+  if (!t.action || t.turn === 0) return;
+  const show = view?.settings.show_numbers;
+  node.append(`〔${t.action_name}${t.target_name ? " → " + t.target_name : ""}${t.item_name ? `（${t.item_name}）` : ""}`);
+  if (t.check) {
+    if (show) {
+      const c = t.check;
+      const bonus = c.bonus >= 0 ? `+${c.bonus}` : `${c.bonus}`;
+      node.append(`｜${c.dice}[${c.rolls.join(",")}]${bonus} = ${c.total} vs ${c.dc} → `);
+    } else {
+      node.append("｜");
+    }
+    node.append(el("span", `outcome-${t.check.outcome}`, t.check.outcome_text));
+  }
+  node.append("〕");
+  for (const x of t.revealed || []) node.append(el("span", "chip secret", `解開秘密：${x}`));
+  if (show) {
+    const me = view?.player.name;
+    for (const d of t.deltas) {
+      // 誰的數值：NPC 對主角只寫 NPC；NPC 之間寫「甲→乙」；主角自己的能力值不寫
+      let who = d.who && d.who !== me ? d.who : "";
+      if (d.whom && d.whom !== me) who = `${d.who}→${d.whom}`;
+      const prefix = who ? who + "・" : "";
+      if (d.owner === "tags") {
+        for (const x of d.after.filter((v) => !d.before.includes(v))) node.append(el("span", "chip up", `${prefix}關係 +${x}`));
+        for (const x of d.before.filter((v) => !d.after.includes(v))) node.append(el("span", "chip down", `${prefix}關係 −${x}`));
+        continue;
+      }
+      if (typeof d.after === "string") {   // 標籤型狀態：直接顯示新的選項
+        node.append(el("span", "chip", `${prefix}${d.label}：${d.after}`));
+        continue;
+      }
+      const diff = d.after - d.before;
+      node.append(el("span", "chip " + (diff > 0 ? "up" : "down"), `${prefix}${d.label} ${diff > 0 ? "+" : ""}${diff}`));
+    }
+  }
+  if (t.legacy) node.append(el("span", "chip", "已保存這一章的傳承"));
+}
+
+function renderDebug(node, t) {
+  node.replaceChildren();
+  if (!view?.settings.debug || t.turn === 0) return;
+  const lines = [];
+  if (t.intent) lines.push("意圖：" + JSON.stringify(t.intent));
+  if (t.facts?.length) lines.push("事實：" + t.facts.join("／"));
+  if (t.ticks) lines.push(`耗時：${t.ticks} 刻` + (t.mode ? `；局面：${t.mode}` : ""));
+  if (t.lore?.length) lines.push("世界書：" + t.lore.join("、"));
+  if (t.prompt_estimate) lines.push(`prompt 估計：約 ${t.prompt_estimate} tokens`);
+  if (t.trimmed?.length) lines.push("容量不足，已縮減：" + t.trimmed.join("、"));
+  if (t.stats) lines.push(`敘事：${t.stats.seconds}s，prompt ${t.stats.prompt_tokens}（快取 ${t.stats.cached_tokens}），生成 ${t.stats.gen_tokens} tokens，${t.stats.tok_per_s} tok/s`);
+  if (lines.length) node.append(el("div", "debug", lines.join("\n")));
+}
+
+// 回合分隔線「── 時間｜地點 ──」：和上一回合相同的部分淡化，跨日、移動時突顯
+function renderSep(node, at, prev) {
+  node.replaceChildren();
+  if (!at || !at.time) return;
+  const cls = (same, changed) => (!prev ? "" : changed ? "hl" : same ? "dim" : "");
+  node.append("── ",
+    el("span", cls(prev && prev.time === at.time, prev && prev.day !== at.day), at.time), "｜",
+    el("span", cls(prev && prev.loc_id === at.loc_id, prev && prev.loc_id !== at.loc_id), at.loc), " ──");
+}
+
+function turnNode(t, prev) {
+  const div = el("div", "turn");
+  const sep = el("div", "sep");
+  div.append(sep);
+  if (t.turn > 0) div.append(el("div", "player", t.input));
+  const verdict = el("div", "verdict");
+  const narr = el("div", "narration");
+  const debug = el("div");
+  div.append(verdict, narr, debug);
+  div._parts = { sep, verdict, narr, debug };
+  div._prevAt = prev || null;
+  div._turn = t;
+  fillTurn(div, t, false);
+  return div;
+}
+
+function fillTurn(div, t, link) {
+  div._turn = t;
+  renderSep(div._parts.sep, t.at, div._prevAt);
+  renderVerdict(div._parts.verdict, t);
+  renderNarration(div._parts.narr, t.narration || "", link);
+  renderDebug(div._parts.debug, t);
+}
+
+// 只有最後一回合的敘事畫底線：名稱對應的是「現在」能點的東西
+function linkLast() {
+  const turns = $("#story").querySelectorAll(".turn");
+  for (const d of turns) if (d._linked) { d._linked = false; renderNarration(d._parts.narr, d._turn.narration || "", false); }
+  const last = turns[turns.length - 1];
+  if (last && last._turn) {
+    renderNarration(last._parts.narr, last._turn.narration || "", true);
+    last._linked = true;
+  }
+}
+
+function renderStory() {
+  $("#story").replaceChildren(...view.turns.map((t, i) => turnNode(t, i ? view.turns[i - 1].at : null)));
+  linkLast();
+  scrollBottom(true);
+}
+
+function scrollBottom(force) {
+  const s = $("#story");
+  if (force || s.scrollHeight - s.scrollTop - s.clientHeight < 160) s.scrollTop = s.scrollHeight;
+}
+
+// 結局橫幅：故事結束時固定顯示在故事最後（撤回後自動移除）
+function showEnding() {
+  const old = $("#ending-banner");
+  if (!view?.ending || busy) { old?.remove(); return; }
+  const kind = { good: "圓滿結局", bad: "遺憾結局", normal: "結局" }[view.ending.kind] || "結局";
+  const b = old || el("div", "ending");
+  b.id = "ending-banner";
+  const file = view.turns[view.turns.length - 1]?.legacy;   // 這一章剛保存的傳承包
+  b.replaceChildren(el("div", "ending-kind", kind), el("div", "ending-title", `── ${view.ending.name} ──`),
+    el("div", "small", file ? "故事到此結束，這一章的傳承已經保存（接續的章節開新局時可以帶入）。也可以撤回上一回合換個走向。"
+      : "故事到此結束。也可以撤回上一回合換個走向。"));
+  if (file && view.next_chapters.length) {
+    const row = el("div", "ending-next");
+    for (const n of view.next_chapters) {
+      const btn = el("button", "primary", `進入下一章：${n.name}`);
+      btn.type = "button";
+      btn.title = "以下一章開新局，並帶入剛保存的傳承（目前進度已自動存檔）";
+      btn.onclick = () => nextChapter(n, file);
+      row.append(btn);
+    }
+    b.append(row);
+  }
+  if (!old || b !== $("#story").lastElementChild) $("#story").append(b);
+  scrollBottom(true);
+}
+
+function notice(msg) {
+  $("#story").append(el("div", "notice", msg));
+  scrollBottom(true);
+}
+
+// === 狀態列與側欄 ===
+
+// 數值型狀態：長條＋數值與分級（不顯示數值時只有分級）；上限是運算式的狀態沒有長條
+function statRow(s) {
+  const row = el("div", "stat");
+  const name = el("span", "sname", s.name);
+  name.title = s.name;
+  const show = view.settings.show_numbers;
+  const val = el("span", "val", (show ? s.value + " " : "") + (s.tier || ""));
+  if (s.max == null) {
+    row.append(name, el("span"), val);
+    return row;
+  }
+  const bar = el("div", "bar");
+  const fill = el("i");
+  fill.style.width = Math.max(0, Math.min(100, ((s.value - s.min) / (s.max - s.min)) * 100)) + "%";
+  bar.append(fill);
+  if (!show) bar.style.visibility = "hidden";
+  row.append(name, bar, val);
+  return row;
+}
+
+// 人物卡的內容：數值型狀態一列一條，標籤型狀態與關係標籤放成一排小標籤。
+// 名稱欄寬依這張卡最長的狀態名稱決定（上限 5 個字，更長的截斷、滑鼠移上去看全名）
+function cardBody(box, status, relTags = []) {
+  const bars = status.filter((s) => typeof s.value !== "string");
+  const longest = Math.max(2, ...bars.map((s) => [...s.name].length));
+  box.style.setProperty("--name-w", Math.min(5, longest) + "em");
+  box.append(...bars.map(statRow));
+  const chips = el("div", "chips");
+  for (const s of status.filter((x) => typeof x.value === "string")) {
+    const c = el("span", "chip", s.value);
+    c.title = s.name;
+    chips.append(c);
+  }
+  for (const t of relTags) chips.append(el("span", "chip rel", t));
+  if (chips.children.length) box.append(chips);
+}
+
+const STANCE_CLS = { 盟友: "good", 敵對: "bad", 立場矛盾: "accent" };
+
+// 側欄的人物卡（同行者、在場人物）：名字（可點）、主要陣營與對主角的立場、狀態。
+// 滑鼠移到卡片上顯示與主角之間雙向的關係分級與標籤（提示框不攔截滑鼠，放在卡片旁邊）
+function npcCard(n, side) {
+  const box = el("div", "ccard" + (n.focus ? " focus" : ""));
+  const head = el("div", "chead");
+  head.append(refNode("span", n.ref, n.name));
+  const f = n.factions[0];
+  if (f || n.stance !== "中立") {
+    head.append(el("span", "badge " + (STANCE_CLS[n.stance] || ""), (f ? f.name + "・" : "") + n.stance));
+  }
+  if (n.focus) head.append(el("small", null, "交談中"));
+  box.append(head);
+  cardBody(box, n.status, n.tags);
+  box.addEventListener("mouseenter", () => showRelTip(box, n, side));
+  box.addEventListener("mouseleave", hideRelTip);
+  return box;
+}
+
+function showRelTip(anchor, n, side) {
+  const tip = $("#rel-tip");
+  tip.replaceChildren(...n.rel.map((r) => {
+    const sec = el("div", "rsec");
+    sec.append(el("div", "rlabel", r.label));
+    const list = r.stats.map((s) => `${s.name}：${s.tier || "—"}`);
+    if (list.length) sec.append(el("div", null, list.join("　")));
+    if (r.tags.length) sec.append(el("div", "small", "標籤：" + r.tags.join("、")));
+    return sec;
+  }));
+  tip.hidden = false;
+  LB.placeSide(tip, anchor, side);
+}
+
+function hideRelTip() { $("#rel-tip").hidden = true; }
+
+// 時段格子：世界有寫 day_start 時依每格的時刻上色（深夜 → 黎明 → 白天 → 黃昏），滑鼠移上去顯示約略時刻
+function sky(hours) {
+  const len = (hours.end - hours.start + 24) % 24 || 24;
+  const mid = (hours.start + len / 2) % 24;
+  return mid < 4.5 || mid >= 20.5 ? "night" : mid < 7.5 ? "dawn" : mid < 17 ? "day" : "dusk";
+}
+
+function renderClock(c) {
+  const box = $("#clock");
+  box.replaceChildren(el("span", "clock-text", view.time));
+  const strip = el("span", "slots" + (c.slot_hours ? " sky" : ""));
+  c.slots.forEach((s, i) => {
+    const cell = el("i", i < c.slot_index ? "past" : i === c.slot_index ? "now" : "");
+    const h = c.slot_hours?.[i];
+    if (h) cell.classList.add("sky-" + sky(h));
+    cell.title = h ? `${s}・約 ${h.text}` : s;
+    if (i === c.slot_index && c.ticks) {   // 目前的時段：刻度畫成進度
+      const fill = el("b");
+      fill.style.width = Math.round((c.tick / c.ticks) * 100) + "%";
+      cell.append(fill);
+    }
+    strip.append(cell);
+  });
+  box.append(strip);
+  box.title = `${c.slot}${c.ticks ? `，第 ${c.tick}／${c.ticks} ${c.tick_unit}` : ""}`;
+  const env = view.environment || {};
+  if (env.weather || env.season) {   // 天氣（滑鼠移上去看季節與說明）
+    const w = el("span", "weather", env.weather || env.season);
+    w.title = [env.season && `季節：${env.season}${env.season_desc ? `（${env.season_desc}）` : ""}`,
+               env.weather && view.location.indoor ? "人在室內" : ""].filter(Boolean).join("\n");
+    box.append(w);
+  }
+}
+
+function thingsList(kinds, empty) {
+  const list = view.things.filter((t) => kinds.includes(t.kind));
+  if (!list.length) return empty ? [el("span", "small", empty)] : [];
+  return list.map((t) => {
+    const n = refNode("button", t.ref, t.name + (t.count > 1 ? `×${t.count}` : ""), "chip-btn " + t.kind);
+    n.type = "button";
+    n.title = t.desc || "";
+    return n;
+  });
+}
+
+function renderSide() {
+  const v = view;
+  buildNames();
+  hideRelTip();
+  $("#scen-name").textContent = v.scenario.name;
+  renderClock(v.clock);
+  const mb = $("#mode-badge");
+  mb.hidden = !v.mode;
+  if (v.mode) mb.textContent = `⚔ ${v.mode.name}${v.mode.with.length ? "：" + v.mode.with.join("、") : ""}`;
+  mb.title = "目前的局面；點一下看看能做什麼（包括結束這個局面）";
+
+  // 左欄：主角、同行者、目前地點、記憶
+  $("#player-name").textContent = v.player.name;
+  const pc = el("div", "ccard player");
+  if (v.player.factions.length) pc.append(el("div", "small", "陣營：" + v.player.factions.map((f) => f.name).join("、")));
+  cardBody(pc, v.player.status);
+  $("#player-card").replaceChildren(pc);
+  $("#player-items").replaceChildren(el("div", "small", "隨身物品"), ...thingsList(["item"], "（沒有）"));
+  const party = v.npcs.filter((n) => n.party);
+  root.querySelector('[data-panel="party"]').hidden = !party.length;
+  $("#party-info").textContent = party.length ? `${party.length} 人` : "";
+  $("#party").replaceChildren(...party.map((n) => npcCard(n, "left")));
+  $("#here-name").textContent = v.location.name;
+  const io = v.location.indoor === true ? "室內" : v.location.indoor === false ? "室外" : "";
+  $("#here-meta").textContent = [v.location.area, io].filter(Boolean).join("・");
+  $("#here-desc").textContent = v.location.desc;
+  const parts = [];
+  for (const [kinds, title] of [[["object"], "看得到的東西"], [["exit"], "可以前往"]]) {
+    const list = thingsList(kinds);
+    if (list.length) parts.push(el("div", "small", title), ...list);
+  }
+  $("#here-things").replaceChildren(...parts);
+  const m = v.memory;
+  $("#memory-info").textContent = `原文 ${m.window[0]}～${m.window[1]} 回合・摘要 ${m.summary_count} 次${m.busy ? "・整理中…" : ""}`;
+  $("#memory-summary").textContent = m.summary || "（尚無，回合數還沒超過原文視窗）";
+  $("#chronicle").replaceChildren(...(m.chronicle.length ? m.chronicle : [{ when: "", text: "（尚無）" }])
+    .map((c) => el("li", null, `${c.when ? c.when + "　" : ""}${c.text}`)));
+
+  // 右欄：在場人物（同行者在左欄）、人物池。敵方與墓地 0.6.0 起才有資料
+  const here = v.npcs.filter((n) => n.present && !n.party);
+  $("#npcs").replaceChildren(...(here.length ? here.map((n) => npcCard(n, "left"))
+    : [el("div", "small", party.length ? "（除了同行者，這裡沒有別人）" : "（這裡沒有別人）")]));
+  // 人物池：不在場的人物（不顯示位置，保留巧遇感），可以安排出場
+  const away = v.npcs.filter((n) => !n.present);
+  $("#pool-info").textContent = away.length ? `${away.length} 人` : "";
+  $("#pool").replaceChildren(...(away.length ? away.map((n) => {
+    const row = el("div", "pool-row" + (n.summoned ? " queued" : ""));
+    const name = refNode("span", n.ref, n.name);
+    name.title = n.brief || "";
+    const btn = el("button", "mini", n.summoned ? "已安排 ✕" : "安排出場");
+    btn.type = "button";
+    btn.title = n.summoned ? "取消安排出場" : "讓這個人物在下一回合來到你身邊，不占回合";
+    btn.disabled = busy || !!v.ending;
+    btn.onclick = () => (n.summoned ? cancelSummon(n.id) : openSummon(n.id));
+    row.append(name, el("small", null, n.minor ? "配角" : ""), btn);
+    return row;
+  }) : [el("div", "small", "（所有人都在這裡）")]));
+  renderSummons();
+
+  renderEngine(v.engine);
+  renderSuggestions(v.suggestions);
+  updateButtons();
+}
+
+function renderEngine(e) {
+  const tag = $("#engine");
+  tag.className = "engine " + e.state;
+  tag.textContent = { ready: "模型就緒", loading: "模型載入中", error: "模型錯誤", offline: "離線模式" }[e.state] || e.state;
+  tag.title = e.message;
+  $("#loading").hidden = e.state !== "loading";
+  $("#loading-msg").textContent = e.message;
+  if (e.state === "error" && !renderEngine.shown) {
+    renderEngine.shown = true;
+    notice("推論引擎啟動失敗：" + e.message);
+  }
+}
+
+function renderSuggestions(opts, loading) {
+  const box = $("#suggestions");
+  box.replaceChildren();
+  if (loading) { box.append(el("span", "hint", "正在想下一步的建議…")); return; }
+  for (const o of opts || []) {
+    const b = el("button", null, o.text);
+    b.type = "button";
+    b.onclick = () => submit({ action: o.action, target: o.target, text: o.text });
+    box.append(b);
+  }
+}
+
+function updateButtons() {
+  const ready = view && ["ready", "offline"].includes(view.engine.state);
+  const llm = view && view.engine.state === "ready";
+  const hasTurns = view && view.turns.length > 1;
+  const ended = !!view?.ending;
+  showEnding();
+  $("#btn-send").disabled = busy || !llm || ended;
+  $("#btn-stop").hidden = !busy;
+  $("#btn-send").hidden = busy;
+  $("#btn-reroll").disabled = busy || !llm || !hasTurns;
+  $("#btn-undo").disabled = busy || !hasTurns;
+  $("#btn-suggest").disabled = busy || !llm || ended;
+  $("#btn-suggest").hidden = view?.settings.suggestions === "off";
+  for (const b of root.querySelectorAll("#suggestions button")) b.disabled = busy || !ready || ended;
+  for (const b of root.querySelectorAll("#pool button, #summons button")) b.disabled = busy || ended;
+  $("#input").placeholder = ended ? "故事已經結束：可以撤回上一回合，或從主選單開新局"
+    : llm ? "輸入你的行動或台詞（Enter 送出，Shift+Enter 換行）"
+    : ready ? "離線模式：點人名、地點、物品選擇行動" : "等待模型載入…";
+}
+
+function setBusy(b, msg = "") {
+  busy = b;
+  $("#status-msg").textContent = msg;
+  updateButtons();
+}
+
+// === 操作 ===
+
+async function refresh(full = true) {
+  view = await api("/api/state");
+  buildNames();
+  if (full) renderStory();
+  renderSide();
+}
+
+// 一回合：本地先顯示玩家輸入，再依串流事件逐步填入裁定與敘事
+async function submit(body) {
+  if (busy) return;
+  const text = body.text ?? $("#input").value.trim();
+  if (!body.action && pending) {   // 「其他……」：玩家寫的文字＋選好的對象
+    if (!text) { $("#input").focus(); return; }
+    Object.assign(body, { action: pending.action, target: pending.ref });
+  }
+  if (!body.action && !text) return;
+  body.text = text || undefined;
+  const shown = text || `（${body.label}）`;
+  const div = turnNode({ turn: -1, input: shown, narration: "" }, view.turns[view.turns.length - 1]?.at);
+  div.querySelector(".player")?.remove();
+  div.prepend(el("div", "player", shown));
+  $("#story").append(div);
+  $("#input").value = "";
+  setPending(null);
+  renderSuggestions([]);
+  scrollBottom(true);
+  await runStream("/api/turn", body, div);
+}
+
+async function reroll() {
+  const nodes = $("#story").querySelectorAll(".turn");
+  const div = nodes[nodes.length - 1];
+  if (!div || busy) return;
+  renderSuggestions([]);
+  div._parts.narr.replaceChildren();
+  await runStream("/api/reroll", {}, div);
+}
+
+async function runStream(path, body, div) {
+  setBusy(true, "說書人思考中…");
+  let text = "";
+  const narr = div._parts.narr;
+  let failed = false;
+  try {
+    await stream(path, body, (ev) => {
+      switch (ev.type) {
+        case "verdict":
+          renderSep(div._parts.sep, ev.turn.at, div._prevAt);
+          renderVerdict(div._parts.verdict, ev.turn);
+          $("#status-msg").textContent = "說書中…";
+          break;
+        case "token":
+          if (!text) narr.classList.add("streaming");
+          text += ev.text;
+          narr.textContent = text;
+          scrollBottom();
+          break;
+        case "done":
+          narr.classList.remove("streaming");
+          fillTurn(div, ev.turn, false);
+          break;
+        case "suggesting":
+          renderSuggestions(null, true);
+          $("#status-msg").textContent = "產生建議中…（可以直接輸入）";
+          break;
+        case "suggestions":
+          renderSuggestions(ev.options);
+          break;
+        case "notice":
+          notice(ev.message);
+          break;
+        case "error":
+          failed = true;
+          notice(ev.message);
+          break;
+        case "state":
+          view = ev.view;
+          break;
+      }
+    });
+  } catch (e) {
+    failed = true;
+    notice(e.message);
+  }
+  narr.classList.remove("streaming");
+  setBusy(false);
+  if (failed) {
+    await refresh(true);  // 回合不成立：以伺服器狀態重畫
+  } else {
+    renderSide();
+    linkLast();
+    scrollBottom();
+  }
+  $("#input").focus();
+}
+
+async function simple(path, body) {
+  if (busy) return;
+  setBusy(true);
+  try {
+    view = await api(path, body || {});
+    buildNames();
+    renderStory();
+    renderSide();
+  } catch (e) {
+    notice(e.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function suggestNow() {
+  if (busy) return;
+  setBusy(true, "產生建議中…");
+  renderSuggestions(null, true);
+  try {
+    view = await api("/api/suggest", {});
+    renderSide();
+  } catch (e) {
+    renderSuggestions([]);
+    notice(e.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+// === 版面：左右欄可拖曳調寬、可收合，面板標題可折疊（都記在瀏覽器裡）；視窗太窄時左欄自動收合 ===
+
+const COL_DEFAULT = { left: 280, right: 320 };
+const NARROW = 1000;            // 視窗（換算縮放後）窄於這個寬度時左欄自動收合，不寫進記錄
+const forceOpen = { left: false };   // 自動收合時玩家手動打開左欄（只限這次）
+const zoomOf = () => parseFloat(getComputedStyle(document.body).zoom) || 1;
+
+function colState() {
+  const saved = LB.store.get("game.cols", {});
+  const out = {};
+  for (const side of ["left", "right"]) out[side] = { w: COL_DEFAULT[side], closed: false, ...(saved[side] || {}) };
+  return out;
+}
+
+function saveCol(side, patch) {
+  const st = colState();
+  LB.store.set("game.cols", { ...st, [side]: { ...st[side], ...patch } });
+}
+
+const narrow = () => innerWidth / zoomOf() < NARROW;
+const autoClosed = (side) => side === "left" && narrow() && !forceOpen.left;
+
+function applyLayout() {
+  const st = colState();
+  for (const side of ["left", "right"]) {
+    const col = root.querySelector(`.col[data-col="${side}"]`);
+    const closed = st[side].closed || autoClosed(side);
+    col.classList.toggle("closed", closed);
+    col.style.width = closed ? "" : st[side].w + "px";
+    root.querySelector(`.splitter[data-col="${side}"]`).hidden = closed;
+    const t = col.querySelector(".col-toggle");
+    t.textContent = (side === "left") === closed ? "»" : "«";
+    t.title = (closed ? "展開" : "收合") + (side === "left" ? "左欄" : "右欄");
+  }
+}
+
+function toggleCol(side) {
+  const st = colState();
+  if (autoClosed(side)) forceOpen.left = true;
+  else if (side === "left" && narrow() && !st.left.closed) forceOpen.left = false;   // 窄視窗下收回去
+  else saveCol(side, { closed: !st[side].closed });
+  applyLayout();
+}
+
+function bindLayout() {
+  for (const split of root.querySelectorAll(".splitter")) {
+    const side = split.dataset.col;
+    const col = root.querySelector(`.col[data-col="${side}"]`);
+    split.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      split.setPointerCapture(e.pointerId);
+      const main = $("#game-main").getBoundingClientRect();
+      const z = zoomOf();
+      const move = (ev) => {
+        const px = side === "left" ? ev.clientX - main.left : main.right - ev.clientX;
+        col.style.width = Math.round(Math.max(200, Math.min(main.width * 0.4, px)) / z) + "px";
+      };
+      const up = () => {
+        split.removeEventListener("pointermove", move);
+        saveCol(side, { w: parseInt(col.style.width, 10) });
+      };
+      split.addEventListener("pointermove", move);
+      split.addEventListener("pointerup", up, { once: true });
+    });
+    split.addEventListener("dblclick", () => { saveCol(side, { w: COL_DEFAULT[side] }); applyLayout(); });
+    col.querySelector(".col-toggle").onclick = () => toggleCol(side);
+  }
+  LB.decorate(root);
+  for (const h of root.querySelectorAll(".panel > h3.phead")) LB.foldable(h, "game.panel." + h.parentElement.dataset.panel);
+  window.addEventListener("resize", () => { if (!root.hidden) applyLayout(); });
+  LB.on("layout-reset", () => {   // 環境設定「遊戲」分頁的「還原遊戲版面」
+    LB.store.set("game.cols", {});
+    forceOpen.left = false;
+    const folds = LB.store.get("folds", {});
+    for (const k of Object.keys(folds)) if (k.startsWith("game.")) delete folds[k];
+    LB.store.set("folds", folds);
+    for (const p of root.querySelectorAll(".panel.folded")) {
+      p.classList.remove("folded");
+      p.querySelector(":scope > h3 .fold").textContent = "▾";
+    }
+    applyLayout();
+  });
+}
+
+// === 對話框 ===
+
+function openDialog(id) {
+  const d = $("#" + id);
+  if (id === "dlg-saves") {
+    loadSaveList();
+    saveTab("save");
+    $("#export-result").replaceChildren();
+  }
+  d.showModal();
+}
+
+function saveTab(name) {
+  for (const b of root.querySelectorAll("#dlg-saves .tabs button")) b.classList.toggle("on", b.dataset.tab === name);
+  for (const p of root.querySelectorAll("#dlg-saves .tab")) p.hidden = p.dataset.tab !== name;
+}
+
+async function exportStory() {
+  const box = $("#export-result");
+  try {
+    const r = await api("/api/export", { format: root.querySelector('input[name="export-fmt"]:checked').value,
+      with_input: $("#export-input").checked, with_rolls: $("#export-rolls").checked });
+    const open = el("button", "link", "開啟資料夾");
+    open.type = "button";
+    open.onclick = () => api("/api/open_exports", {}).catch((e) => alert(e.message));
+    box.replaceChildren(el("span", null, `已匯出：${r.path}　`), open);
+  } catch (e) {
+    box.replaceChildren(el("span", "error", e.message));
+  }
+}
+
+// === 安排出場 ===
+
+function renderSummons() {
+  const come = view.summons || [];
+  const go = view.send_offs || [];
+  const box = $("#summons");
+  box.hidden = !come.length && !go.length;
+  const chips = (list, cancel) => list.map((q) => {
+    const chip = el("span", "chip");
+    const x = el("button", "mini", "✕");
+    x.type = "button";
+    x.title = "取消";
+    x.disabled = busy;
+    x.onclick = () => cancel(q.id);
+    chip.append(q.name + (q.reason ? `（${q.reason}）` : ""), x);
+    return chip;
+  });
+  box.replaceChildren(...(come.length ? [el("span", null, "下一回合出場："), ...chips(come, cancelSummon)] : []),
+                      ...(go.length ? [el("span", null, "下一回合離開："), ...chips(go, cancelSendOff)] : []));
+}
+
+async function sendOff(cid) {
+  try {
+    view = await api("/api/send_off", { npc: cid });
+    buildNames();
+    renderSide();
+  } catch (e) { notice(e.message); }
+}
+
+async function cancelSendOff(cid) {
+  try {
+    view = await api("/api/send_off_cancel", { npc: cid });
+    buildNames();
+    renderSide();
+  } catch (e) { notice(e.message); }
+}
+
+function openSummon(cid) {
+  const n = view.npcs.find((x) => x.id === cid);
+  if (!n) return;
+  const d = $("#dlg-summon");
+  d.dataset.id = cid;
+  $("#summon-title").textContent = `安排出場：${n.name}`;
+  $("#summon-reason").value = "";
+  d.showModal();
+  $("#summon-reason").focus();
+}
+
+async function summonNow() {
+  const d = $("#dlg-summon");
+  try {
+    view = await api("/api/summon", { npc: d.dataset.id, reason: $("#summon-reason").value.trim() });
+    d.close();
+    buildNames();
+    renderSide();
+  } catch (e) { alert(e.message); }
+}
+
+async function cancelSummon(cid) {
+  try {
+    view = await api("/api/summon_cancel", { npc: cid });
+    buildNames();
+    renderSide();
+  } catch (e) { notice(e.message); }
+}
+
+// === 詳細資訊（預設唯讀，按「修改」才變成輸入欄；「儲存」或「取消」回到唯讀） ===
+// 文字（簡介、描述）只改這一局、撤回不還原；數值、陣營改的是目前的狀態，撤回上一回合時一起還原。
+
+let card = null;      // 對話框裡的人物（/api/card 的內容）
+let editing = false;
+
+async function openCard(cid) {
+  try {
+    card = await api(`/api/card?id=${encodeURIComponent(cid)}`);
+    editing = false;
+    renderCard();
+    $("#dlg-card").showModal();
+  } catch (e) { notice(e.message); }
+}
+
+function cardSection(title, key, nodes, note) {
+  const sec = el("section", "csec");
+  const h = el("h4", null, title);
+  if (note) h.append(" ", LB.info(note));
+  sec.append(h, ...nodes);
+  LB.foldable(h, "card." + key);
+  return sec;
+}
+
+// 唯讀：「名稱 值（分級）」多欄緊密排列；修改：數字欄（標籤型狀態是下拉選單）
+function statGrid(list, prefix) {
+  const box = el("div", "kv");
+  for (const s of list) {
+    const k = el("span", "k", s.name);
+    k.title = s.name;
+    let v;
+    if (!editing) {
+      const tagType = typeof s.value === "string";
+      v = el("span", "v", tagType ? s.value : `${s.value}${s.tier ? `（${s.tier}）` : ""}`);
+    } else if (s.options) {
+      v = el("select");
+      for (const o of s.options) {
+        const opt = el("option", null, o);
+        opt.value = o;
+        opt.selected = o === s.value;
+        v.append(opt);
+      }
+      Object.assign(v.dataset, { path: prefix + s.id, orig: s.value, text: "1" });
+    } else {
+      v = el("input");
+      Object.assign(v, { type: "number", value: s.value });
+      if (s.min != null) v.min = s.min;
+      if (s.max != null) v.max = s.max;
+      Object.assign(v.dataset, { path: prefix + s.id, orig: String(s.orig ?? s.value) });
+    }
+    box.append(k, v);
+  }
+  return box;
+}
+
+// 技能、物品：只列有的；修改時可改數量（0＝移除），下方「加入」從還沒有的裡面搜尋
+function ownedGrid(all, has, prefix, what) {
+  const owned = all.filter(has);
+  const nodes = [owned.length || editing ? statGrid(owned, prefix) : el("div", "small", `（沒有${what}）`)];
+  if (!editing) return nodes;
+  const rest = all.filter((x) => !has(x));
+  if (!rest.length) return nodes;
+  const grid = nodes[0];
+  const pick = el("input");
+  const listId = `card-add-${prefix.replace(/\W/g, "") || "x"}-${what}`;
+  Object.assign(pick, { type: "search", placeholder: `加入${what}（輸入名稱搜尋）` });
+  pick.setAttribute("list", listId);
+  const dl = el("datalist");
+  dl.id = listId;
+  for (const x of rest) { const o = el("option"); o.value = x.name; dl.append(o); }
+  pick.onchange = () => {
+    const x = rest.find((r) => r.name === pick.value.trim());
+    if (!x || grid.querySelector(`[data-path="${CSS.escape(prefix + x.id)}"]`)) return;
+    const added = statGrid([{ ...x, value: x.value || 1, orig: x.value }], prefix);
+    grid.append(...added.childNodes);
+    pick.value = "";
+  };
+  const row = el("div", "add-row");
+  row.append(pick, dl);
+  return [...nodes, row];
+}
+
+function textNodes(c) {
+  const field = (label, value, data, rows) => {
+    if (!editing) return value ? [el("div", "dk", label), el("div", "dv pre", value)] : [];
+    const t = el("textarea");
+    t.rows = rows;
+    t.value = value;
+    Object.assign(t.dataset, data, { orig: value });
+    const l = el("label", null, label);
+    l.append(t);
+    return [l];
+  };
+  const out = [...field("簡介", c.brief, { field: "brief" }, 1)];
+  for (const f of c.desc) out.push(...field(f.name + (f.ai ? "" : "（不給說書人）"), f.text, { desc: f.id }, f.multiline ? 3 : 1));
+  return out.length ? out : [el("div", "small", "（沒有描述）")];
+}
+
+// 陣營：唯讀時列出（第一個是主要陣營）與對主角的立場；修改時勾選（新勾的排在後面）
+function factionNodes(c) {
+  const out = [];
+  if (!editing) {
+    out.push(el("div", null, c.factions.length ? c.factions.map((f) => f.name).join("、") : "（沒有陣營）"));
+  } else {
+    const box = el("div", "checks");
+    box.dataset.factions = c.path + ".factions";
+    box.dataset.orig = c.factions.map((f) => f.id).join(",");
+    for (const f of c.faction_options) {
+      const l = el("label");
+      const i = el("input");
+      Object.assign(i, { type: "checkbox", value: f.id, checked: c.factions.some((x) => x.id === f.id) });
+      l.append(i, f.name);
+      box.append(l);
+    }
+    out.push(box);
+  }
+  if (!c.player) out.push(el("div", "small", `對${view.player.name}的立場：${c.stance}${c.party ? "・同行中" : ""}`));
+  return out;
+}
+
+function renderCard() {
+  const c = card;
+  $("#card-title").textContent = "詳細資訊：" + c.name;
+  $("#card-meta").textContent = [c.player ? "主角" : c.minor ? "配角" : "", c.gender, c.age != null ? `${c.age} 歲` : ""]
+    .filter(Boolean).join("・");
+  $("#card-edit").hidden = editing;
+  $("#card-edit").disabled = busy;
+  $("#card-cancel").hidden = $("#card-save").hidden = !editing;
+  $("#card-error").hidden = true;
+  const secs = [cardSection("描述", "desc", textNodes(c), editing ? "只改這一局，不改世界檔；撤回不會還原。名字不能修改。" : "")];
+  if (c.faction_options.length) secs.push(cardSection("陣營", "factions", factionNodes(c), editing ? "第一個是主要陣營。" : ""));
+  if (c.attrs.length) secs.push(cardSection("能力值", "attrs", [statGrid(c.attrs, c.path + ".")]));
+  if (c.status.length) secs.push(cardSection("狀態", "status", [statGrid(c.status, c.path + ".status.")]));
+  if (c.skills.length) secs.push(cardSection("技能", "skills", ownedGrid(c.skills, (s) => s.learned, c.path + ".skills.", "技能")));
+  if (c.items) secs.push(cardSection("隨身物品", "items", ownedGrid(c.items, (i) => i.value > 0, "inv.", "物品")));
+  for (const r of c.rel || []) {
+    const nodes = [statGrid(r.stats, `rel.${r.from}.${r.to}.`)];
+    if (editing) {
+      const tags = el("input");
+      tags.value = r.tags.join("、");
+      Object.assign(tags.dataset, { path: `rel.${r.from}.${r.to}.tags`, orig: tags.value, tags: "1" });
+      tags.placeholder = "關係標籤，用頓號分隔";
+      const l = el("label", "wide", "關係標籤");
+      l.append(tags);
+      nodes.push(l);
+    } else if (r.tags.length) nodes.push(el("div", "small", "標籤：" + r.tags.join("、")));
+    secs.push(cardSection(r.label, "rel" + (r.from === c.id ? "out" : "in"), nodes));
+  }
+  $("#card-body").replaceChildren(...secs);
+  if (editing) $("#card-body").querySelector("textarea, input, select")?.focus();
+}
+
+function showCardError(msg) {
+  $("#card-error").textContent = msg;
+  $("#card-error").hidden = false;
+}
+
+async function saveCard() {
+  const body = { id: card.id };
+  const b = $("#card-body");
+  const brief = b.querySelector('[data-field="brief"]');
+  if (brief.value !== brief.dataset.orig) body.brief = brief.value;
+  const desc = {};
+  for (const t of b.querySelectorAll("[data-desc]")) if (t.value !== t.dataset.orig) desc[t.dataset.desc] = t.value;
+  if (Object.keys(desc).length) body.desc = desc;
+  const stats = {};
+  for (const i of b.querySelectorAll("[data-path]")) {
+    if (i.value === i.dataset.orig) continue;
+    if (i.dataset.tags) stats[i.dataset.path] = i.value.split(/[、,，\s]+/).filter(Boolean);
+    else if (i.dataset.text) stats[i.dataset.path] = i.value;
+    else {
+      const n = Number(i.value);
+      if (i.value === "" || !Number.isFinite(n)) { showCardError(`「${i.previousElementSibling.textContent}」必須是數字`); return; }
+      stats[i.dataset.path] = n;
+    }
+  }
+  const fb = b.querySelector("[data-factions]");
+  if (fb) {
+    const orig = fb.dataset.orig ? fb.dataset.orig.split(",") : [];
+    const on = [...fb.querySelectorAll("input:checked")].map((x) => x.value);
+    const ids = [...orig.filter((x) => on.includes(x)), ...on.filter((x) => !orig.includes(x))];
+    if (ids.join(",") !== fb.dataset.orig) stats[fb.dataset.factions] = ids;
+  }
+  if (Object.keys(stats).length) body.stats = stats;
+  if (Object.keys(body).length === 1) { editing = false; renderCard(); return; }
+  try {
+    const r = await api("/api/card", body);
+    view = r.view;
+    card = r.card;
+    editing = false;
+    renderCard();
+    buildNames();
+    renderStory();
+    renderSide();
+  } catch (e) { showCardError(e.message); }
+}
+
+// === 結局後進入下一章 ===
+
+async function nextChapter(n, file) {
+  if (busy) return;
+  setBusy(true, "準備下一章…");
+  try {
+    view = await api("/api/new", { scenario: n.id, legacy: file, protagonist: n.protagonist });
+    buildNames();
+    renderStory();
+    renderSide();
+  } catch (e) {
+    notice(e.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function loadSaveList() {
+  const list = await api("/api/saves");
+  $("#save-list").replaceChildren(...list.map((s) => {
+    const row = el("div", "save-item");
+    row.append(el("span", null, `${s.name}　`), el("small", null, `${s.scenario_name}・${s.time}`));
+    return row;
+  }));
+  if (!list.length) $("#save-list").append(el("div", "small", "（沒有存檔）"));
+}
+
+// 環境設定寫入後（顯示數值、成功率、劇情建議、除錯資訊）立即更新畫面，不必重新整理或重開局
+async function onConfig() {
+  if (!view) return;
+  view.settings = await api("/api/settings", {});
+  renderStory();
+  renderSide();
+  updateButtons();
+}
+
+// === 生命週期 ===
+
+function onBeat(r) {
+  if (!view) return;
+  const was = view.engine.state;
+  view.engine = r.engine;
+  renderEngine(r.engine);
+  if (was !== r.engine.state) updateButtons();
+}
+
+function onBeatFail() {
+  $("#engine").className = "engine error";
+  $("#engine").textContent = "已離線";
+}
+
+function bind() {
+  $("#btn-send").onclick = () => submit({});
+  $("#btn-stop").onclick = () => api("/api/stop", {});
+  $("#btn-reroll").onclick = reroll;
+  $("#btn-undo").onclick = () => simple("/api/undo");
+  $("#btn-suggest").onclick = suggestNow;
+  $("#btn-pending-clear").onclick = () => setPending(null);
+  $("#input").addEventListener("keydown", (e) => {
+    // isComposing：中文輸入法選字時按 Enter 不送出
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      if (!$("#btn-send").disabled) submit({});
+    }
+    if (e.key === "Escape" && pending) setPending(null);
+  });
+  // 左鍵點任何帶 data-ref 的東西：跳出行動選單；點別處關閉
+  root.addEventListener("click", (e) => {
+    const r = e.target.closest("[data-ref]");
+    if (r && root.contains(r) && view) {
+      e.preventDefault();
+      openMenu(r.dataset.ref, r);
+    } else if (!e.target.closest("#menu-pop")) {
+      closeMenu();
+    }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
+  $("#story").addEventListener("scroll", closeMenu);
+  for (const b of root.querySelectorAll("[data-open]")) b.onclick = () => openDialog(b.dataset.open);
+  for (const d of root.querySelectorAll("dialog")) {
+    for (const b of d.querySelectorAll('button[value="close"]')) b.onclick = () => d.close();
+  }
+  $("#btn-settings").onclick = () => Settings.open("game");
+  LB.on("config", () => { onConfig().catch(() => {}); });
+  $("#btn-save").onclick = async () => {
+    try {
+      const r = await api("/api/save", { name: $("#save-name").value.trim() });
+      $("#save-name").value = "";
+      $("#status-msg").textContent = `已存檔：${r.name}`;
+      loadSaveList();
+    } catch (e) { alert(e.message); }
+  };
+  $("#btn-menu").onclick = () => LB.show("menu");   // 進度每回合都已自動存檔
+  for (const b of root.querySelectorAll("#dlg-saves .tabs button")) b.onclick = () => saveTab(b.dataset.tab);
+  $("#btn-export").onclick = exportStory;
+  $("#summon-ok").onclick = summonNow;
+  $("#summon-reason").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); summonNow(); }
+  });
+  for (const b of root.querySelectorAll("#summon-quick button")) b.onclick = () => { $("#summon-reason").value = b.textContent; };
+  $("#card-save").onclick = saveCard;
+  $("#card-edit").onclick = () => { editing = true; renderCard(); };
+  $("#card-cancel").onclick = () => { editing = false; renderCard(); };
+  bindLayout();
+}
+
+// 每次進入遊戲畫面都向伺服器取最新狀態（主選單可能開了新局或讀了檔）
+function onShow() {
+  closeMenu();
+  setPending(null);
+  applyLayout();
+  refresh().then(() => {
+    $("#input").focus();
+    if (view?.upgraded_from) notice(`這個存檔是舊格式（第 ${view.upgraded_from} 版），已自動升級；原檔備份為 .bak。`);
+  }).catch((e) => notice("無法連線遊戲伺服器：" + e.message));
+}
+
+bind();
+LB.onBeat(onBeat, onBeatFail);
+
+return { show: onShow, canLeave: () => true };
+})();

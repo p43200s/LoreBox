@@ -1,0 +1,429 @@
+"""兩條 LLM 管線的 prompt 組裝：① 意圖解析（JSON）② 說書人敘事（串流）。
+
+說書人的 system prompt 整局固定（世界觀、角色卡、寫作規則），每回合變動的情境與裁定
+只放在最後一則 user 訊息，讓 llama-server 的 prompt cache 能重用前綴、加快回應。
+"""
+import game_geo as geo
+import game_items as items
+import game_relations as relations
+from game_rules import available_actions, learned_skills, mode_name, parse_ref, target_name, with_item_options
+from game_scenario import Scenario, is_tag
+from game_state import build_ctx, card, current_weather, present_npcs, season_info, slot_name, time_text
+
+OUTCOME_TEXT = {"crit": "大成功", "success": "成功", "failure": "失敗", "fumble": "大失敗"}
+
+
+# === ① 意圖解析 ===
+
+KIND_LABEL = {"self": "自己", "here": "這裡", "npc": "在場人物", "absent": "不在場人物", "item": "隨身物品",
+              "object": "環境中的東西", "exit": "前往", "skill": "技能"}
+
+
+def ref_label(scen: Scenario, state: dict, ref: str) -> str:
+    """給模型看的對象：「npc:莉莉絲（在場人物）」「here（這裡：橡木酒館）」。模型照抄 ref 即可。"""
+    kind, _ = parse_ref(ref)
+    name = target_name(scen, state, ref)
+    if kind in ("self", "here"):
+        return f"{ref}（{KIND_LABEL[kind]}{'：' + name if name else ''}）"
+    rid = ref.split(":", 1)[1]
+    return f"{ref}（{KIND_LABEL[kind]}{'' if name == rid else '：' + name}）"
+
+
+def other_action_id(scen: Scenario) -> str:
+    return scen.builtin("other")["id"]
+
+
+def _item_part(scen: Scenario, state: dict, action: dict) -> str:
+    """組合互動的行動：「。搭配物品（item）：治療藥水、火藥桶」。"""
+    usable = with_item_options(state, action)
+    if not usable:
+        return ""
+    cat = items.catalog(scen)
+    return "。搭配物品（item）：" + "、".join(i if cat.get(i, {}).get("name", i) == i else f"{i}（{cat[i]['name']}）"
+                                        for i in usable)
+
+
+def action_lines(scen: Scenario, state: dict, avail: list, skip: str = "") -> list[str]:
+    """給模型看的行動清單（skip：不列的行動 id）。"""
+    return [f"- {a['id']}（{a['name']}）：{a.get('hint', '')}。可選對象：{'、'.join(ref_label(scen, state, r) for r in refs)}"
+            + _item_part(scen, state, a)
+            for a, refs in avail if a["id"] != skip]
+
+
+def build_intent_request(scen: Scenario, state: dict, player_input: str, last_narration: str,
+                         with_reason: bool = False) -> tuple[list[dict], dict, dict]:
+    """回傳 (messages, json_schema, options)。options: action_id -> 可選目標串列。"""
+    avail = available_actions(scen, state)
+    options = {a["id"]: refs for a, refs in avail}
+    other = other_action_id(scen)
+    lines = action_lines(scen, state, avail)
+
+    system = (
+        "你是文字冒險遊戲的指令解析器。閱讀玩家輸入，判斷玩家這一回合主要想做的「一個」行動與對象，只輸出 JSON。\n\n"
+        "【可用行動】\n" + "\n".join(lines) + "\n\n"
+        "【判斷規則】\n"
+        "1. 選最符合玩家主要意圖的行動；一句話包含多個動作時，選最關鍵、最有目的性的那一個。\n"
+        "2. target 必須照抄該行動列出的可選對象之一（括號前的部分，例如 npc:某人、self、here）。\n"
+        f"3. 玩家只是發呆、自言自語，或想做的事不在清單中，選 {other}，target 選最相關的對象（沒有就選 self）。\n"
+        "4. 對在場人物說話時，依說話內容判斷屬於哪一個行動。\n"
+        "5. 會消耗金錢、體力等資源的行動，只有玩家明確表示「現在」要付出時才選；"
+        "承諾未來要做的事、免費幫忙，都只算對話。"
+    )
+    ctx = last_narration[-400:] if last_narration else "（故事剛開始）"
+    present = "、".join(state["npcs"][c]["name"] for c in present_npcs(state)) or "無"
+    user = (f"【目前情境】{time_text(scen, state)}，{scen.locations[state['location']]['name']}，在場人物：{present}\n"
+            f"【前情最後一段】{ctx}\n\n【玩家輸入】{player_input}")
+
+    all_targets = sorted({r for refs in options.values() for r in refs})
+    props = {
+        "action": {"type": "string", "enum": list(options)},
+        "target": {"type": "string", "enum": all_targets},
+    }
+    usable = sorted({i for a, _ in avail for i in with_item_options(state, a)})
+    if usable:   # 有組合互動可用時才加 item（不影響沒有組合互動的回合）
+        props["item"] = {"type": "string", "enum": ["", *usable]}
+        system += ("\n6. 選了列有「搭配物品」的行動時，item 照抄玩家要用的那件物品 id；其他行動 item 填空字串。")
+    if with_reason:  # 先寫一句理由再選行動（JSON 依屬性順序生成）。範例劇本實測準確率無差異、每回合慢約 0.3 秒，故預設關閉
+        props = {"reason": {"type": "string", "maxLength": 60}, **props}
+        system += f"\n{7 if usable else 6}. reason 先用一句話（30 字內）說明玩家這回合的主要意圖，再據此選擇 action。"
+    schema = {"type": "object", "properties": props, "required": list(props)}
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}], schema, options
+
+
+def normalize_intent(raw: dict, options: dict, state: dict, other: str) -> tuple[str, str, str]:
+    """把模型輸出修正成合法的 (行動, 對象 ref, 備註)。other 是「其他」行動的 id。"""
+    action = raw.get("action")
+    target = str(raw.get("target") or "")
+    if action not in options:
+        return other, "self", f"未知行動 {action!r}，改為 {other}"
+    valid = options[action]
+    if target in valid:
+        return action, target, ""
+    same_id = [r for r in valid if r.partition(":")[2] == target]   # 模型只寫了 ID、沒寫類別
+    if len(same_id) == 1:
+        return action, same_id[0], ""
+    npcs = [r for r in valid if r.startswith("npc:")]
+    if len(npcs) == 1 and not any(r in ("self", "here") for r in valid):
+        return action, npcs[0], f"對象 {target!r} 不合法，自動改為唯一在場者"
+    for r in ("self", "here"):
+        if r in valid:
+            return action, r, ""
+    if len(valid) == 1:
+        return action, valid[0], ""
+    return other, "self", f"{action} 的對象 {target!r} 不合法，改為 {other}"
+
+
+def normalize_item(scen: Scenario, state: dict, action_id: str, raw) -> str | None:
+    """組合互動的物品：行動有 with_item 時回傳合法的物品 id（模型沒選或選錯時用第一件可用的）；其他行動回傳 None。"""
+    act = next((a for a in scen.actions if a["id"] == action_id), None)
+    usable = with_item_options(state, act) if act and act.get("with_item") else []
+    if not usable:
+        return None
+    item = str(raw or "").removeprefix("item:")
+    return item if item in usable else usable[0]
+
+
+def _mentions(text: str, name: str) -> bool:
+    """輸入提到了這個名稱：整個名稱，或其中任意連續兩個字（「回酒館」算提到「橡木酒館」）。"""
+    if not name:
+        return False
+    if len(name) < 2:
+        return name in text
+    return any(name[i:i + 2] in text for i in range(len(name) - 1))
+
+
+def guard_go(scen: Scenario, state: dict, action: str, target: str, text: str,
+             options: dict, other: str) -> tuple[str, str, str]:
+    """模型判成「前往」時，輸入必須提到目的地（地點名稱或 id），否則改判為「其他」。
+    避免「告知前往屠龍」這類對話被當成移動（玩家點選與指令不經過這裡）。"""
+    act = next((a for a in scen.actions if a["id"] == action), None)
+    if not act or act.get("builtin") != "go" or not target.startswith("exit:"):
+        return action, target, ""
+    lid = target.partition(":")[2]
+    loc = scen.locations.get(lid, {})
+    if _mentions(text, loc.get("name", "")) or _mentions(text, lid):
+        return action, target, ""
+    valid = options.get(other, ["self"])
+    keep = next((f"npc:{c}" for c in state.get("focus", []) if f"npc:{c}" in valid), None)
+    return other, keep or ("self" if "self" in valid else valid[0]), \
+        f"輸入沒有提到目的地「{loc.get('name', lid)}」，不當作移動，改為 {other}"
+
+
+# === ② 說書人敘事 ===
+
+def card_text(scen: Scenario, c: dict, name: str = "", age: int | None = None) -> str:
+    """人物卡轉成說書人讀的文字：姓名（性別，目前年齡）＋世界定義的描述欄位（ai 為 false 的欄位不送）。
+    數值（能力值、技能、狀態）會變動，不放在這裡，放在每回合訊息的尾端。"""
+    age = c.get("age") if age is None else age
+    who = [x for x in (c.get("gender"), f"{age}歲" if age is not None else "") if x]
+    lines = [f"■ {name or c['name']}" + (f"（{'，'.join(who)}）" if who else "")]
+    if c.get("minor") and c.get("brief"):
+        lines.append(f"  簡介：{c['brief']}")
+    values = c.get("desc") or {}
+    for f in scen.desc_defs:
+        v = values.get(f["id"])
+        if v and f.get("ai", True):
+            lines.append(f"  {f['name']}：{v}")
+    return "\n".join(lines)
+
+
+def brief_text(scen: Scenario, c: dict, age: int | None = None) -> str:
+    """一行簡介：人物卡的 brief；沒寫時取第一個送給 AI 的描述欄位前 40 字。"""
+    age = c.get("age") if age is None else age
+    who = [x for x in (c.get("gender"), f"{age}歲" if age is not None else "") if x]
+    text = c.get("brief", "")
+    if not text:
+        values = c.get("desc") or {}
+        for f in scen.desc_defs:
+            if values.get(f["id"]) and f.get("ai", True):
+                v = str(values[f["id"]])
+                text = v if len(v) <= 40 else v[:40] + "…"
+                break
+    return f"- {c['name']}" + (f"（{'，'.join(who)}）" if who else "") + (f"：{text}" if text else "")
+
+
+def _main_npcs(scen: Scenario, state: dict) -> list[str]:
+    """主要人物（不含配角）：配角不在場時完全不告訴說書人。"""
+    return [cid for cid in state["npcs"] if not scen.characters[cid].get("minor")]
+
+
+def layered(scen: Scenario, state: dict, full_cards_max: int) -> bool:
+    """人物多時改用分層：系統 prompt 只放一行簡介，在場人物的完整人物卡放進每回合訊息。
+    人物少時全部完整放在系統 prompt，內容穩定、prompt cache 命中率最高。"""
+    return len(_main_npcs(scen, state)) > full_cards_max
+
+
+def present_cards_text(scen: Scenario, state: dict, layer: bool) -> str:
+    """每回合訊息裡的在場人物卡：分層時是所有在場人物，不分層時只有在場的配角（系統 prompt 沒有他們）。"""
+    return "\n".join(card_text(scen, card(scen, state, c), age=state["npcs"][c].get("age"))
+                     for c in present_npcs(state) if layer or scen.characters[c].get("minor"))
+
+
+def sheet_text(scen: Scenario, h: dict, attrs: bool = True) -> str:
+    """「魅力：出眾、體力：疲憊、琵琶：宗師、左手：受傷」：能力值與狀態的分級文字＋有值的技能。不給數字。"""
+    parts = []
+    groups = [("attrs", h), ("status", h["status"])] if attrs else [("status", h["status"])]
+    for group, values in groups:
+        for sid, sd in scen.sheet[group].items():
+            if sd.get("hidden"):
+                continue
+            tier = scen.tier_label(group, sid, values[sid])
+            if tier and not (is_tag(sd) and tier == (sd.get("init") or sd["options"][0]["name"])):
+                parts.append(f"{sd.get('name', sid)}：{tier}")
+    for sid in learned_skills(scen, h):
+        sd = scen.skill_defs[sid]
+        tier = scen.tier_label("skills", sid, h["skills"][sid])
+        if tier and not sd.get("hidden"):
+            parts.append(f"{sd.get('name', sid)}：{tier}")
+    return "、".join(parts)
+
+
+def _location_text(scen: Scenario, lid: str) -> str:
+    """系統 prompt 的地點清單：「- 沈記茶肆（室內）：描述」＋自訂欄位。"""
+    loc = scen.locations[lid]
+    lines = [f"- {geo.place_label(scen, lid)}：{loc.get('desc', '')}"]
+    values = loc.get("fields") or {}
+    for f in scen.field_defs("location"):
+        if values.get(f["id"]) and f.get("ai", True):
+            lines.append(f"  {f['name']}：{values[f['id']]}")
+    return "\n".join(lines)
+
+
+def factions_text(scen: Scenario) -> str:
+    """系統 prompt 的陣營說明與陣營之間的立場（世界固定的設定；人物屬於哪個陣營會變動，放在每回合訊息）。"""
+    if not scen.factions:
+        return ""
+    lines = [f"- {f['name']}" + (f"：{f['desc']}" if f.get("desc") else "") for f in scen.factions.values()]
+    pairs = []
+    ids = list(scen.factions)
+    for i, a in enumerate(ids):
+        for b in ids[i + 1:]:
+            ab, ba = relations.faction_stance(scen, a, b), relations.faction_stance(scen, b, a)
+            na, nb = scen.factions[a]["name"], scen.factions[b]["name"]
+            if ab == ba:
+                if ab != "中立":
+                    pairs.append(f"{na}與{nb}：{ab}")
+            else:
+                pairs.append(f"{na}對{nb}：{ab}；{nb}對{na}：{ba}")
+    return "\n".join(lines) + (f"\n陣營關係（沒列出的是中立）：{'；'.join(pairs)}" if pairs else "")
+
+
+def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool = False) -> str:
+    m = scen.meta
+    pname = state["player"]["name"]
+    pcard = card(scen, state, state["player"]["id"])
+    main = _main_npcs(scen, state)
+    if layer:
+        chars = [brief_text(scen, card(scen, state, cid), state["npcs"][cid].get("age")) for cid in main]
+        chars.append("（在場人物的完整資料見每回合的【在場人物資料】）")
+    else:
+        chars = [card_text(scen, card(scen, state, cid), age=state["npcs"][cid].get("age")) for cid in main]
+    locs = "\n".join(_location_text(scen, lid) for lid in scen.locations)
+    leg = state.get("legacy") or {}
+    prev = (f"【前情提要（上一章「{leg.get('chapter') or '前一章'}」）】\n{leg['summary']}\n\n"
+            if leg.get("summary") else "")   # 整局不變，放在系統 Prompt 不影響快取
+    fac = factions_text(scen)
+    fac = f"【陣營】\n{fac}\n\n" if fac else ""
+    rating = ("【內容分級】本作為虛構的成人向作品。劇情發展到親密情節時，可以直接而細膩地描寫，不需迴避、淡化或說教。"
+              if nsfw else
+              "【內容分級】一般向。親密情節點到為止，以含蓄筆法帶過。")
+    return f"""你是一位說書人，以「{m.get('narrator_style', '生動的小說筆法')}」講述一個互動故事。玩家扮演主角{pname}。
+
+【世界觀】
+{m['world']}
+
+{prev}【主角】
+{card_text(scen, pcard, pname, state["player"].get("age"))}
+
+【登場人物】
+{chr(10).join(chars)}
+
+【地點】
+{locs}
+
+{fac}【寫作規則】
+1. 以第三人稱敘事，主角稱為「{pname}」。
+2. 每回合的「本回合裁定」是遊戲系統已經決定的結果，必須如實呈現：不可改變成敗，也不可自行添加裁定以外的實質進展（例如關係突破、得到財物、新的秘密）。失敗要寫在出錯的那一瞬間並交代後果；不合理的行動就寫出嘗試與失敗。
+3. 嚴禁寫出任何數字分數或系統用語（好感度、信任值、檢定、骰子、成功、失敗等字眼），人物態度只能透過神態、語氣與行為表現。時間用天色、鐘聲、飢餓等感官呈現，不寫幾點幾分。
+4. 人物的態度要符合「人物現況」，但表現方式以人物的性格為準；情緒激動時可以打破平常的說話方式，不要重複同一句口頭禪。只有「在場人物」能出現與說話；玩家若找不在場的人，就寫主角沒見到對方（可以從旁人或環境得知對方去向）。
+5. 時間與地點以「目前情境」為準。主角只有在裁定中出現「來到了某地」時才會移動，否則整回合都留在目前地點，不可自行走去別處。「前情摘要」與「大事記」是已經發生的事，敘事不可與之矛盾；「相關設定」是背景資料，自然融入即可，不要整段照抄。
+6. 接著上一段的結尾寫下去：不重新進場、不回顧之前的經過，也不要複述玩家輸入，而是把它改寫成故事。
+7. 主角的言行以玩家輸入為準：不替主角做玩家沒寫的後續動作或重要決定，也不要讓主角說太多話。主角不知道還沒得知的秘密，最多只能推測。
+8. 每回合約 150～350 字，以人物台詞（用「」）與動作神態為主；結尾停在玩家可以介入的時刻，並寫出對方的初步反應。
+9. 只輸出故事正文，不要標題、不要列點、不要任何說明或後記。
+
+{rating}"""
+
+
+def _faction_part(scen: Scenario, state: dict, cid: str) -> str:
+    """「陣營：精靈；對亞瑟：盟友」（世界沒有陣營、或兩人都沒有陣營時是空字串）。"""
+    if not scen.factions:
+        return ""
+    names = relations.faction_names(scen, relations.factions_of(state, cid))
+    pid = state["player"]["id"]
+    st = relations.stance(scen, state, cid, pid)
+    parts = ([f"陣營：{names}"] if names else []) + (
+        [f"對{state['player']['name']}：{st}"] if names and relations.factions_of(state, pid) else [])
+    return "；".join(parts)
+
+
+def _npc_status_line(scen: Scenario, state: dict, cid: str) -> str:
+    """在場人物現況：所屬陣營與對主角的立場、對主角的關係、狀態與技能（配角不給數值）。"""
+    npc = state["npcs"][cid]
+    parts = []
+    if fac := _faction_part(scen, state, cid):
+        parts.append(fac)
+    if not scen.characters[cid].get("minor"):
+        desc = relations.describe(scen, state, cid, state["player"]["id"])
+        if desc:
+            parts.append(f"對{state['player']['name']}的{desc}")
+        if sheet := sheet_text(scen, npc, attrs=False):
+            parts.append(sheet)
+    return npc["name"] + (f"（{'；'.join(parts)}）" if parts else "")
+
+
+def build_turn_message(scen: Scenario, state: dict, player_input: str, result: dict,
+                       chronicle: str = "", lore: str = "", cards: str = "",
+                       absent_only: set[str] | None = None) -> str:
+    """cards：分層時在場人物的完整人物卡。absent_only：容量不足時只列這些不在場人物（None 表示全部）。"""
+    """本回合的 user 訊息：情境＋大事記＋相關設定（關鍵字）＋玩家輸入＋系統裁定（resolve 之後的狀態）。
+    會變動的內容都放在 prompt 尾端，前面的系統設定與歷史才能命中 prompt cache。"""
+    if result.get("builtin") == "other":
+        verdict = "- 行動：其他（系統未做判定。依玩家輸入自然推展，但不可產生任何實質進展）"
+    else:
+        target = f" → {result['target_name']}" if result.get("target_name") else ""
+        used = f"（使用：{result['item_name']}）" if result.get("item_name") else ""
+        oc = result.get("check") and OUTCOME_TEXT[result["check"]["outcome"]]
+        verdict = f"- 行動：{result['action_name']}{target}{used}" + (f"｜結果：{oc}" if oc else "")
+    facts = "\n".join(f"- {f}" for f in result["facts"])
+
+    present = present_npcs(state)
+    who = "；".join(_npc_status_line(scen, state, c) for c in present) or "無（除主角外沒有登場人物在此）"
+    party = "、".join(state["npcs"][c]["name"] for c in state.get("party", []) if c in state["npcs"])
+    pfac = relations.faction_names(scen, relations.factions_of(state, state["player"]["id"]))
+    absent = []
+    for cid, npc in state["npcs"].items():
+        if scen.characters[cid].get("minor"):
+            continue
+        if cid not in present and (absent_only is None or cid in absent_only):
+            where = scen.locations.get(npc["location"], {}).get("name", "不在鎮上")
+            absent.append(f"{npc['name']}（在{where}）" if npc["location"] in scen.locations else f"{npc['name']}（不在鎮上）")
+    between = relations.scene_lines(scen, state, present)
+    exits = ""
+    if geo.has_map(scen):
+        here = state["location"]
+        exits = "、".join(
+            scen.locations[to]["name"] + (f"（{d}）" if (d := geo.exit_info(scen, here, to).get("desc")) else "")
+            for to in geo.open_exits(scen, state, build_ctx(scen, state)))
+    ptiers = sheet_text(scen, state["player"])
+    ctx = build_ctx(scen, state)
+    things = "、".join(o["name"] + (f"（{o['desc']}）" if o.get("desc") else "")
+                       for oid in geo.visible_objects(scen, state, ctx) for o in [scen.objects[oid][1]])
+    focus = "、".join(state["npcs"][c]["name"] for c in state.get("focus", []) if c in state["npcs"])
+    mode = mode_name(scen, state)
+    return (
+        f"【目前情境】{time_text(scen, state)}，{geo.place_label(scen, state['location'])}\n"
+        + environment_text(scen, state)
+        + (f"【從這裡可前往】{exits}\n" if exits else "")
+        + (f"【這裡看得到的東西】{things}\n" if things else "")
+        + f"【在場人物現況】{who}\n"
+        + (f"【同行】{party}（跟著主角一起行動）\n" if party else "")
+        + (f"【主角正在交談的對象】{focus}\n" if focus else "")
+        + (f"【目前的局面】{mode}（直到裁定寫出「結束了」為止都在這個局面中）\n" if mode else "")
+        + (f"【在場人物資料】\n{cards}\n" if cards else "")
+        + (f"【在場人物之間的關係】{'；'.join(between)}\n" if between else "")
+        + (f"【不在場（不可出現）】{'、'.join(absent)}\n" if absent else "")
+        + (f"【主角陣營】{pfac}\n" if pfac else "")
+        + (f"【主角狀態】{ptiers}\n" if ptiers else "")
+        + (f"【主角隨身物品】{held}\n" if (held := items.held_text(scen, state)) else "")
+        + (f"\n【重要經歷（大事記）】\n{chronicle}\n" if chronicle else "")
+        + (f"\n【相關設定】\n{lore}\n" if lore else "")
+        + f"\n【玩家輸入】{player_input}\n\n"
+        f"【本回合裁定（必須遵守）】\n{verdict}\n{facts}\n\n"
+        + (_ending_instruction(result["ending"]) if result.get("ending") else "請接續故事。")
+    )
+
+
+def environment_text(scen: Scenario, state: dict) -> str:
+    """季節、天氣與這個時段的地點描述（每回合變動，放在 user 訊息）。室內只能從窗外、雨聲感知天氣。"""
+    out = ""
+    season = season_info(scen, state)
+    weather = current_weather(scen, state)
+    loc = scen.locations[state["location"]]
+    if season["name"] or weather:
+        parts = []
+        if season["name"]:
+            parts.append(f"季節：{season['name']}" + (f"（{season['desc']}）" if season["desc"] else ""))
+        if weather:
+            parts.append(f"天氣：{weather}" + ("（主角在室內，只能從窗外、聲響等感知天氣）" if loc.get("indoor") else ""))
+        out += f"【季節與天氣】{'；'.join(parts)}\n"
+    sdesc = (loc.get("slot_desc") or {}).get(slot_name(scen, state))
+    if sdesc:
+        out += f"【此刻的{loc['name']}】{sdesc}（這個時段以此為準，取代地點清單裡的描述）\n"
+    return out
+
+
+def _ending_instruction(ending: dict) -> str:
+    return (f"【故事結局：{ending['name']}】\n{ending.get('text', '')}\n\n"
+            "這是故事的最後一回合。請先寫出本回合的經過，再順勢寫下結局：收束主角與主要人物的命運，"
+            "可以比平常長一些（約 300～600 字），結尾不再留下懸念，也不要等待主角回應。")
+
+
+def build_narrator_messages(scen: Scenario, state: dict, nsfw: bool, window: list[dict],
+                            summary: str, turn_message: str, layer: bool = False) -> list[dict]:
+    """window：以原文送出的回合 [{turn, input, narration}]。window[0] 為開場白時從故事開頭送起；
+    否則把前情摘要併入第一則 user 訊息。過去回合只保留玩家輸入與正文以節省 context。"""
+    msgs = [{"role": "system", "content": build_narrator_system(scen, state, nsfw, layer)}]
+    for i, h in enumerate(window):
+        if h.get("turn", 0) == 0 and not h.get("input"):
+            user = "（故事開始）"
+        else:
+            user = f"【玩家輸入】{h['input']}"
+            if i == 0 and summary:
+                user = f"【前情摘要】\n{summary}\n\n" + user
+        msgs.append({"role": "user", "content": user})
+        msgs.append({"role": "assistant", "content": h["narration"]})
+    if not window and summary:  # 理論上不會發生：視窗至少保留 1 回合
+        turn_message = f"【前情摘要】\n{summary}\n\n" + turn_message
+    msgs.append({"role": "user", "content": turn_message})
+    return msgs

@@ -1,0 +1,213 @@
+"""故事引擎：運算式、擲骰、曆法、劇本載入與驗證、回合裁定、遊戲流程與存讀檔。不需要模型。"""
+import json
+import random
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 用 -I 執行時也找得到 _paths
+import _paths  # noqa: E402
+import sys_appinfo as appinfo  # noqa: E402
+import sys_saves as saves  # noqa: E402
+from game_chrono import cn_number
+from game_expr import ExprError, Flags, evaluate, parse_dice, render
+from game_game import Game
+from game_rules import (InvalidAction, available_actions, classify, resolve, success_chance,
+                        target_options)
+from game_scenario import list_scenarios, load_scenario
+from game_state import new_state, present_npcs
+
+SID = _paths.SID
+
+
+def config() -> dict:
+    return appinfo.default_config()
+
+
+class ExprTests(unittest.TestCase):
+    def test_arithmetic_and_compare(self):
+        self.assertEqual(evaluate("1 + 2 * 3", {}), 7)
+        self.assertEqual(evaluate("7 // 2", {}), 3)
+        self.assertTrue(evaluate("3 > 2 and not false", {}))
+        self.assertEqual(evaluate("'a' if 1 < 2 else 'b'", {}), "a")
+
+    def test_attribute_access(self):
+        ctx = {"player": {"charm": 45}, "flags": Flags()}
+        self.assertEqual(evaluate("player.charm // 20", ctx), 2)
+        self.assertFalse(evaluate("flags.never_set", ctx))
+
+    def test_functions(self):
+        rng = random.Random(1)
+        self.assertEqual(evaluate("rand(3, 3)", {}, rng), 3)
+        self.assertEqual(evaluate("clamp(150, 0, 100)", {}), 100)
+        for _ in range(50):
+            self.assertTrue(2 <= evaluate("roll('2d6')", {}, rng) <= 12)
+
+    def test_rejects_unsafe(self):
+        for src in ("__import__('os')", "player.__class__", "open('x')", "[x for x in y]"):
+            with self.subTest(src=src), self.assertRaises(ExprError):
+                evaluate(src, {"player": {}, "y": []})
+
+    def test_dice_spec(self):
+        self.assertEqual(parse_dice("2d6"), (2, 6))
+        self.assertEqual(parse_dice(" 1D20 "), (1, 20))
+        for bad in ("d6", "2d1", "0d6", "101d6", "2x6"):
+            with self.subTest(bad=bad), self.assertRaises(ExprError):
+                parse_dice(bad)
+
+    def test_render(self):
+        self.assertEqual(render("{player.name}到了", {"player": {"name": "亞瑟"}}), "亞瑟到了")
+
+
+class DiceRuleTests(unittest.TestCase):
+    def test_classify(self):
+        self.assertEqual(classify(12, 12, 20, 12, 2, True), "crit")      # 大成功不看難度
+        self.assertEqual(classify(12, 12, 20, 12, 2, False), "success")  # 沒有 crit 區塊算一般成功
+        self.assertEqual(classify(2, 30, 5, 12, 2, True), "fumble")      # 大失敗不看加值
+        self.assertEqual(classify(7, 9, 9, 12, 2, True), "success")
+        self.assertEqual(classify(7, 8, 9, 12, 2, True), "failure")
+        self.assertEqual(classify(12, 12, 20, None, None, True), "failure")
+
+
+class CalendarTests(unittest.TestCase):
+    def test_cn_number(self):
+        self.assertEqual(cn_number(1), "一")
+        self.assertEqual(cn_number(10), "十")
+        self.assertEqual(cn_number(12), "十二")
+        self.assertEqual(cn_number(21), "二十一")
+
+
+class ScenarioTests(unittest.TestCase):
+    def test_sample_world_loads(self):
+        self.assertIn(SID, dict(list_scenarios(_paths.DATA)))
+        scen = load_scenario(_paths.DATA, SID)
+        self.assertTrue(scen.playable)
+        self.assertTrue(scen.actions)
+        self.assertTrue(scen.locations)
+
+    def test_validator_rejects_bad_effect(self):
+        data = _paths.copy_data(self)
+        p = data / "worlds" / _paths.WORLD / "actions.json"
+        actions = json.loads(p.read_text(encoding="utf-8-sig"))
+        next(a for a in actions if a["name"] == "酒館歇息")["effects"] = {"player.no_such_stat": 1}
+        p.write_text(json.dumps(actions, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaises(ValueError) as cm:
+            load_scenario(data, SID)
+        self.assertIn("no_such_stat", str(cm.exception))
+
+    def test_validator_rejects_bad_expression(self):
+        data = _paths.copy_data(self)
+        p = data / "worlds" / _paths.WORLD / "actions.json"
+        actions = json.loads(p.read_text(encoding="utf-8-sig"))
+        next(a for a in actions if a["name"] == "酒館歇息")["effects"] = {"player.status.生命": "rand(1,"}
+        p.write_text(json.dumps(actions, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            load_scenario(data, SID)
+
+
+class RuleTests(unittest.TestCase):
+    def setUp(self):
+        self.scen = load_scenario(_paths.DATA, SID)
+        self.state = new_state(self.scen)
+
+    def test_new_state(self):
+        pid = self.state["player"]["id"]
+        self.assertEqual(pid, self.scen.default_protagonist)
+        self.assertNotIn(pid, self.state["npcs"])
+        self.assertEqual(self.state["turn"], 0)
+
+    def test_every_protagonist_can_start(self):
+        for p in self.scen.playable:
+            with self.subTest(pid=p["id"]):
+                st = new_state(self.scen, protagonist=p["id"])
+                self.assertEqual(st["player"]["id"], p["id"])
+        with self.assertRaises(ValueError):
+            new_state(self.scen, protagonist="nobody")
+
+    def test_resolve_every_available_action(self):
+        acts = available_actions(self.scen, self.state)
+        self.assertTrue(acts)
+        for action, targets in acts:
+            for target in targets:
+                with self.subTest(action=action["id"], target=target):
+                    st = json.loads(json.dumps(self.state))
+                    res = resolve(self.scen, st, action["id"], target, random.Random(7))
+                    self.assertIsInstance(res["facts"], list)
+                    self.assertEqual(st["turn"], self.state["turn"] + 1)
+
+    def test_invalid_action(self):
+        with self.assertRaises(InvalidAction):
+            resolve(self.scen, self.state, "no_such_action", None, random.Random(1))
+        talk = self.scen.action("喝酒請客")
+        bad = "npc:no_such_npc"
+        self.assertNotIn(bad, target_options(self.scen, self.state, talk))
+        with self.assertRaises(InvalidAction):
+            resolve(self.scen, self.state, "喝酒請客", bad, random.Random(1))
+
+    def test_success_chance_range(self):
+        for action, targets in available_actions(self.scen, self.state):
+            for target in targets:
+                p = success_chance(self.scen, self.state, action, target)
+                if p is not None:
+                    self.assertTrue(0 <= p <= 1, (action["id"], p))
+
+    def test_same_seed_same_result(self):
+        action, targets = available_actions(self.scen, self.state)[0]
+        a = json.loads(json.dumps(self.state))
+        b = json.loads(json.dumps(self.state))
+        ra = resolve(self.scen, a, action["id"], targets[0], random.Random(42))
+        rb = resolve(self.scen, b, action["id"], targets[0], random.Random(42))
+        self.assertEqual(ra["facts"], rb["facts"])
+        self.assertEqual(a, b)
+
+
+class GameTests(unittest.TestCase):
+    def setUp(self):
+        self.scen = load_scenario(_paths.DATA, SID)
+        self.game = Game(self.scen, None, config())
+
+    def first_action(self):
+        action, targets = available_actions(self.scen, self.game.state)[0]
+        return {"action": action["id"], "target": targets[0]}
+
+    def test_offline_turn_and_undo(self):
+        before = json.loads(json.dumps(self.game.state))
+        tokens = []
+        rec = self.game.play("測試", tokens.append, forced=self.first_action())
+        self.assertEqual(rec["narration"], "".join(tokens))   # 離線模式：敘事＝裁定事實
+        self.assertEqual(len(self.game.turns), 2)
+        self.game.undo()
+        self.assertEqual(self.game.state, before)
+        self.assertEqual(len(self.game.turns), 1)
+
+    def test_save_and_load(self):
+        self.game.play("測試", lambda t: None, forced=self.first_action())
+        d = _paths.temp_dir(self)
+        path = self.game.save(d / f"{SID}__t.json")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(data["version"], saves.SAVE_VERSION)
+        self.assertEqual(data.get("app_version"), appinfo.VERSION)
+        g2 = Game.load(path, _paths.DATA, None, config())
+        self.assertEqual(g2.state, self.game.state)
+        self.assertEqual(len(g2.turns), len(self.game.turns))
+        self.assertNotIn("nsfw", data)   # 遊戲設定不跟著存檔
+
+    def test_settings_follow_config(self):
+        """成人內容、記憶設定直接讀環境設定：改了 cfg 立即作用在目前的遊戲。"""
+        self.game.cfg["game"]["nsfw"] = True
+        self.game.cfg["game"].setdefault("memory", {})["recent_turns"] = 3
+        self.assertTrue(self.game.nsfw)
+        self.assertEqual(self.game.mem_cfg["recent_turns"], 3)
+        self.game.cfg["game"]["nsfw"] = False
+        self.assertFalse(self.game.nsfw)
+
+    def test_save_version_check(self):
+        for v in (0, None, "1"):
+            with self.subTest(v=v), self.assertRaises(ValueError):
+                saves.check_version({"version": v})
+        with self.assertRaises(ValueError):
+            saves.check_version({"version": saves.SAVE_VERSION + 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

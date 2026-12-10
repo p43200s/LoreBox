@@ -1,0 +1,269 @@
+"""世界與劇本格式：ID 規則、必填欄位、時間刻度、對象類別、內建行動、環境物、模式、章節傳承、陣營、同行、時段天色。"""
+import json
+import unittest
+
+import _paths
+from game_chrono import Calendar
+from game_scenario import is_id, load_scenario, make_id
+
+SID = _paths.SID
+W = _paths.WORLD
+SCN = "scn_集結啟程.json"
+
+
+def edit(data, name: str, fn, world: str = W) -> None:
+    p = data / "worlds" / world / name
+    obj = json.loads(p.read_text(encoding="utf-8"))
+    obj = fn(obj) or obj
+    p.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+
+
+class IdTest(unittest.TestCase):
+    def test_make_id(self):
+        self.assertEqual(make_id("瑪麗・安"), "瑪麗安")
+        self.assertEqual(make_id("黑鐵鍛造坊（二樓）"), "黑鐵鍛造坊二樓")
+        self.assertEqual(make_id("3號房"), "_3號房")
+        self.assertEqual(make_id("ＡＢ劍"), "AB劍")          # 全形英文轉半形，運算式才對得上
+        self.assertEqual(make_id("《殘煙》"), "殘煙")
+        self.assertEqual(make_id("・・"), "")
+
+    def test_is_id(self):
+        self.assertTrue(is_id("莉莉絲"))
+        self.assertFalse(is_id("ＡＢ"))                      # 正規化後會變，不合法
+        self.assertFalse(is_id("a-b"))
+        self.assertFalse(is_id("3a"))
+
+
+class CalendarTest(unittest.TestCase):
+    def cal(self, ticks=8):
+        return Calendar.build({"time_slots": ["早", "午", "晚"], "ticks": ticks, "tick_unit": "刻"}, {"day": 1})
+
+    def test_linear_time(self):
+        c = self.cal()
+        self.assertEqual(c.per_day, 24)
+        t = c.to_ticks(2, 2, 7)
+        self.assertEqual(c.from_ticks(t), (2, 2, 7))
+        self.assertEqual(c.from_ticks(t + 1), (3, 0, 0))        # 最後一刻再過一刻就是隔天第一個時段
+
+    def test_duration(self):
+        c = self.cal()
+        self.assertEqual(c.duration(slots=1), 8)
+        self.assertEqual(c.duration(ticks=3, mult=0.5), 2)      # 1.5 無條件進位
+        self.assertEqual(c.duration(ticks=1, mult=0.1), 1)      # 原本不是 0 就至少 1 刻
+        self.assertEqual(c.duration(), 0)
+        self.assertEqual(self.cal(0).duration(slots=2), 2)      # 不分刻度時，一個時段就是 1
+
+    def test_text(self):
+        c = self.cal()
+        self.assertEqual(c.text(1, "午", 3), "第 1 天・午三刻")
+        self.assertEqual(c.text(1, "午", 0), "第 1 天・午")
+        self.assertEqual(self.cal(0).text(1, "午", 0), "第 1 天・午")
+
+
+class FormatTest(unittest.TestCase):
+    def setUp(self):
+        self.data = _paths.copy_data(self)
+
+    def load(self, sid=SID):
+        return load_scenario(self.data, sid)
+
+    def errors(self, sid=SID) -> str:
+        with self.assertRaises(ValueError) as cm:
+            load_scenario(self.data, sid)
+        return str(cm.exception)
+
+    def test_sample_worlds_load(self):
+        s = self.load()
+        self.assertIn("莉莉絲", s.characters)
+        self.assertEqual(s.calendar.per_slot, 4)
+        self.assertEqual(s.objects["補給箱"][0], "橡木酒館")
+        self.assertEqual(s.builtin("go")["id"], "前往")
+        self.assertEqual(s.action("喝酒請客")["ticks"], 2)
+        self.assertEqual(s.builtin("invite")["requires"], "npc.stance != '敵對' and npc.信任 >= 20")   # 世界覆寫加條件
+        self.assertEqual(s.builtin("invite")["target"], "npc")
+        self.assertEqual(s.builtin("dismiss")["id"], "分道揚鑣")
+        self.assertEqual(list(s.factions), ["王國", "精靈", "矮人", "龍"])
+        edit(self.data, "items.json", lambda xs: xs + [{"id": "sword", "name": "青鋼劍"}])
+        self.assertIn("sword", [it["id"] for it in self.load().items])   # 自己寫的英文 ID 照樣可以用
+
+    def test_name_required_and_id_from_name(self):
+        edit(self.data, "items.json", lambda xs: xs + [{"desc": "沒有名字"}])
+        self.assertIn("缺少 name", self.errors())
+
+    def test_duplicate_generated_id(self):
+        edit(self.data, "items.json", lambda xs: xs + [{"name": "治療藥水！"}])   # 去掉符號後和「治療藥水」相同
+        self.assertIn("ID「治療藥水」重複", self.errors())
+
+    def test_unknown_keys(self):
+        def old_ending(sc):
+            sc["endings"][0]["title"] = "舊欄位"
+        edit(self.data, SCN, old_ending)
+        self.assertIn("不認得的欄位「title」", self.errors())
+
+    def test_required_opening_and_world(self):
+        edit(self.data, SCN, lambda sc: sc.pop("opening") and None)
+        edit(self.data, "world.json", lambda w: w.pop("world") and None)
+        err = self.errors()
+        self.assertIn("「world」（世界觀，必填）", err)
+
+    def test_opening_required(self):
+        edit(self.data, SCN, lambda sc: sc.pop("opening") and None)
+        self.assertIn("「opening」（開場白，必填）", self.errors())
+
+    def test_calendar_validation(self):
+        edit(self.data, "world.json", lambda w: w["calendar"].update(ticks=1000))
+        self.assertIn("calendar.ticks", self.errors())
+
+    def test_start_tick(self):
+        edit(self.data, SCN, lambda sc: sc["start"].update(tick=4))
+        self.assertIn("start.tick", self.errors())
+
+    def test_builtin_override_and_disable(self):
+        edit(self.data, "actions.json", lambda xs: xs + [{"name": "等待", "time": 2}, {"name": "丟棄", "disabled": True}])
+        s = self.load()
+        wait = s.builtin("wait")
+        self.assertEqual((wait["time"], wait["target"]), (2, "here"))   # 只覆蓋有寫的欄位
+        self.assertIsNone(s.builtin("drop"))
+        self.assertIsNone(s.action("丟棄"))
+
+    def test_other_cannot_be_disabled(self):
+        edit(self.data, "actions.json", lambda xs: xs + [{"name": "其他", "disabled": True}])
+        self.assertIn("不能拿掉", self.errors())
+
+    def test_builtin_target_fixed(self):
+        edit(self.data, "actions.json", lambda xs: xs + [{"name": "前往", "target": "npc"}])
+        self.assertIn("target 必須是 exit", self.errors())
+
+    def test_target_kinds(self):
+        edit(self.data, "actions.json", lambda xs: xs + [
+            {"name": "賞景", "target": "here", "ticks": 2},
+            {"name": "翻書案", "target": "object", "objects": ["書案"]},
+            {"name": "推拉", "target": ["object", "npc"]},
+            {"name": "亂寫", "target": "none"}])
+        self.assertIn("target 必須是", self.errors())
+
+    def test_item_and_object_filters(self):
+        edit(self.data, "actions.json", lambda xs: xs + [
+            {"name": "翻書案", "target": "object", "objects": ["沒有這個"]},
+            {"name": "吃東西", "target": "npc", "items": ["治療藥水"]}])
+        err = self.errors()
+        self.assertIn("沒有環境物「沒有這個」", err)
+        self.assertIn("items（限定物品）只用於", err)
+
+    def test_objects(self):
+        edit(self.data, "loc_黑鐵鍛造坊.json", lambda loc: loc["objects"].append({"name": "巨龍懸賞令", "item": "沒有"}))
+        err = self.errors()
+        self.assertIn("和地點「橡木酒館」的環境物重複", err)
+        self.assertIn("item「沒有」不是物品", err)
+
+    def test_modes(self):
+        edit(self.data, "world.json", lambda w: w["modes"].append(
+            {"name": "爭執", "exit": {"name": "拂袖而去", "cost": {"player.status.生命": -5}}, "ticks": 1,
+             "exit_when": "not npc"}))
+        edit(self.data, "actions.json", lambda xs: xs + [
+            {"name": "頂嘴", "target": "npc", "modes": ["爭執"], "effects": {"npc.信任": -2, "mode": "exit"}},
+            {"name": "起爭執", "target": "npc", "effects": {"mode": {"enter": "爭執", "with": "npc"}}}])
+        s = self.load()
+        self.assertEqual(s.modes["爭執"]["exit"]["name"], "拂袖而去")
+        edit(self.data, "world.json", lambda w: w["modes"].append({"name": "對峙"}))
+        self.assertIn("exit 必填", self.errors())
+
+    def test_mode_effect_validation(self):
+        edit(self.data, "actions.json", lambda xs: xs + [
+            {"name": "開打", "target": "npc", "effects": {"mode": {"enter": "戰鬥"}}}])
+        self.assertIn("可用的模式：龍巢決戰", self.errors())
+
+    def test_tag_time_multiplier_and_slot_events(self):
+        def add(w):
+            w["sheet"]["status"].append({"name": "心境", "type": "tag", "options": [
+                {"name": "平常"}, {"name": "頓悟", "time": 0.5}, {"name": "錯亂", "time": 0}]})
+        edit(self.data, "world.json", add)
+        edit(self.data, "events.json", lambda xs: xs + [
+            {"name": "黃昏鐘聲", "check_on": "slot", "when": "'黃昏' in time.crossed", "once": False,
+             "fact": "遠處傳來暮鼓"}])
+        self.assertIn("耗時倍率", self.errors())
+
+    def test_continues_and_inherit(self):
+        src = self.data / "worlds" / W / SCN
+        sc = json.loads(src.read_text(encoding="utf-8"))
+        sc.update(name="第二章", continues=["集結啟程"],
+                  inherit={"skills": True, "items": ["治療藥水"], "rel": ["莉莉絲"], "flags": ["巨龍"]})
+        (src.parent / "scn_第二章.json").write_text(json.dumps(sc, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(load_scenario(self.data, f"{W}.第二章").meta["continues"], ["集結啟程"])
+        sc.update(continues=["沒有"], inherit={"rel": ["路人"], "money": True})
+        (src.parent / "scn_第二章.json").write_text(json.dumps(sc, ensure_ascii=False), encoding="utf-8")
+        err = self.errors(f"{W}.第二章")
+        self.assertIn("沒有劇本「沒有」", err)
+        self.assertIn("沒有出場人物「路人」", err)
+        self.assertIn("不認得的欄位「money」", err)
+
+    def test_factions(self):
+        def bad(w):
+            w["factions"][0]["stances"] = {"王國": "盟友", "海盜": "敵對", "龍": "仇人"}
+            w["factions"].append({"name": "海民", "motto": "x"})
+        edit(self.data, "chr_巴林.json", lambda c: c.update(factions=["矮人", "山賊"]))
+        edit(self.data, "actions.json", lambda xs: xs + [
+            {"name": "招降", "target": "npc", "effects": {"npc.factions": "+獸人"}},
+            {"name": "叛變", "target": "self", "effects": {"player.factions": "王國"}}])
+        err = self.errors()
+        for word in ("沒有陣營「山賊」", "沒有陣營「獸人」", "「player.factions」的值必須是"):
+            self.assertIn(word, err)
+        edit(self.data, "world.json", bad)     # world.json 有錯時先只報 world.json
+        err = self.errors()
+        for word in ("stances 不能寫自己", "stances 中沒有陣營「海盜」", "對「龍」的立場必須是", "不認得的欄位「motto」"):
+            self.assertIn(word, err)
+
+    def test_party_and_day_start(self):
+        edit(self.data, SCN, lambda sc: sc["start"].update(party=["莉莉絲", "路人"]))
+        edit(self.data, "world.json", lambda w: w["calendar"].update(day_start=24))
+        err = self.errors()
+        self.assertIn("start.party（開局即同行的人物）：沒有出場人物「路人」", err)
+        self.assertIn("calendar.day_start", err)
+        edit(self.data, SCN, lambda sc: sc["start"].update(party=["莉莉絲"]))
+        edit(self.data, "world.json", lambda w: w["calendar"].update(day_start=22))
+        hours = self.load().calendar.slot_hours()
+        self.assertEqual([h["text"] for h in hours], ["22:00–04:00", "04:00–10:00", "10:00–16:00", "16:00–22:00"])
+        edit(self.data, "world.json", lambda w: w["calendar"].pop("day_start") and None)
+        self.assertIsNone(self.load().calendar.slot_hours())
+
+
+class GuideAndSchemaTest(unittest.TestCase):
+    def test_schema_matches_loader(self):
+        """CREATOR_SCHEMA.json 的欄位要和載入器認得的欄位一致（改格式時兩邊一起改）。"""
+        import game_scenario as gs
+        defs = json.loads((_paths.ROOT / "CREATOR_SCHEMA.json").read_text(encoding="utf-8"))["$defs"]
+        pairs = {"world": gs.WORLD_KEYS, "calendar": gs.CALENDAR_KEYS, "scenario": gs.SCENARIO_KEYS,
+                 "start": gs.START_KEYS, "playable": gs.PLAYABLE_KEYS, "character": gs.CARD_KEYS,
+                 "location": gs.LOCATION_KEYS, "exit": gs.EXIT_KEYS, "object": gs.OBJECT_KEYS,
+                 "action": gs.ACTION_KEYS, "outcome": gs.OUTCOME_KEYS, "event": gs.EVENT_KEYS, "item": gs.ITEM_KEYS,
+                 "keyword": gs.KEYWORD_KEYS, "ending": gs.ENDING_KEYS, "mode": gs.MODE_KEYS, "stat": gs.STAT_KEYS,
+                 "tag_option": gs.TAG_OPTION_KEYS, "text_field": gs.TEXT_FIELD_KEYS, "relation": gs.RELATION_KEYS,
+                 "faction": gs.FACTION_KEYS}
+        for name, keys in pairs.items():
+            self.assertEqual(set(defs[name]["properties"]), set(keys), name)
+        self.assertEqual(set(defs["scenario"]["properties"]["inherit"]["properties"]), set(gs.INHERIT_KEYS))
+        self.assertEqual(set(defs["target"]["enum"]), set(gs.TARGET_KINDS))
+        self.assertEqual(set(defs["action"]["properties"]["builtin"]["enum"]), set(gs.BUILTINS))
+
+    def test_minimal_world_from_guide(self):
+        """說明書「最小可運作的世界」的範例真的能載入。"""
+        data = _paths.temp_dir(self)
+        w = data / "worlds" / "小鎮"
+        w.mkdir(parents=True)
+        files = {
+            "world.json": {"name": "小鎮", "world": "安靜的山間小鎮，鎮上只有一間茶館。",
+                           "calendar": {"time_slots": ["早上", "下午", "晚上"]}},
+            "loc_茶館.json": {"name": "茶館", "desc": "木造的小茶館，窗外是山。"},
+            "chr_阿青.json": {"name": "阿青", "gender": "女", "age": 20, "brief": "茶館的老闆娘",
+                             "schedule": {"default": "茶館"}},
+            "scn_初遇.json": {"name": "初遇", "opening": "你推開茶館的門，風鈴響了一聲。", "start": {"location": "茶館"}},
+        }
+        for n, obj in files.items():
+            (w / n).write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+        s = load_scenario(data, "小鎮.初遇")
+        self.assertEqual(s.default_protagonist, "阿青")
+        self.assertTrue(s.builtin("other"))
+
+
+if __name__ == "__main__":
+    unittest.main()

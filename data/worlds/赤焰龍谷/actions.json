@@ -1,0 +1,230 @@
+[
+    {
+        "name": "邀請同行",
+        "hint": "邀請在場、對自己有一定信任的夥伴同行（敵對陣營的人不會答應）",
+        "requires": "npc.stance != '敵對' and npc.信任 >= 20"
+    },
+    {
+        "name": "喝酒請客",
+        "hint": "在酒館請對方喝麥酒、拉近距離與打聽消息（同一天請太多次，對方就不太領情了）",
+        "target": "npc",
+        "where": ["橡木酒館"],
+        "ticks": 2,
+        "requires": "inv.金幣 >= 5",
+        "cost": {"inv.金幣": -5, "flags.今日請客": 1},
+        "check": {"dice": "2d6", "bonus": "player.魅力 // 20", "dc": 7},
+        "success": {
+            "effects": {"npc.信任": "rand(12, 18) if flags.今日請客 <= 2 else 2"},
+            "fact": "{player.name}豪爽地請{npc.name}喝了一大杯橡木麥酒，兩人相談甚歡"
+        },
+        "failure": {
+            "effects": {"npc.信任": "4 if flags.今日請客 <= 2 else 0"},
+            "fact": "{player.name}請{npc.name}喝酒，對方雖然收下了，但態度仍有些保留"
+        }
+    },
+    {
+        "name": "酒館歇息",
+        "hint": "在酒館開房間休息，恢復生命、魔力並治療灼傷",
+        "target": "here",
+        "where": ["橡木酒館"],
+        "time": 1,
+        "requires": "inv.金幣 >= 10",
+        "cost": {"inv.金幣": -10},
+        "effects": {"player.status.生命": 50, "player.status.魔力": 50, "player.status.異常狀態": "正常"},
+        "fact": "{player.name}在橡木酒館好好睡了一覺，傷勢與魔力大幅恢復"
+    },
+    {
+        "name": "委託鍛造聖劍",
+        "hint": "請矮人鐵匠巴林用龍鱗礦石打造屠龍聖劍",
+        "target": "npc",
+        "where": ["黑鐵鍛造坊"],
+        "time": 1,
+        "requires": "npc.id == '巴林' and inv.龍鱗礦石 >= 1 and npc.信任 >= 25 and inv.屠龍聖劍 == 0",
+        "cost": {"inv.龍鱗礦石": -1},
+        "effects": {"inv.屠龍聖劍": 1, "flags.擁有屠龍聖劍": true},
+        "chronicle": true,
+        "fact": "巴林揮動戰鎚在藍火熔爐旁敲打數個時辰，終於為{player.name}鍛造出閃耀寒光的「屠龍聖劍」！"
+    },
+    {
+        "name": "請教劍術",
+        "hint": "向劍術比自己高明的夥伴請教劍法與戰鬥技巧",
+        "target": "npc",
+        "ticks": 3,
+        "skill": {"id": "劍術", "teach": true, "grow": 3},
+        "cost": {"player.status.生命": -5},
+        "fact": "{player.name}虛心向{npc.name}請教劍術，反覆演練後頗有心得"
+    },
+    {
+        "name": "請教元素魔法",
+        "hint": "向精通元素魔法的夥伴請教咒文與魔力運用",
+        "target": "npc",
+        "ticks": 3,
+        "skill": {"id": "元素魔法", "teach": true, "grow": 3},
+        "cost": {"player.status.魔力": -5},
+        "fact": "{player.name}向{npc.name}請教元素魔法的奧秘，對魔力的掌控更進一步"
+    },
+    {
+        "name": "自主修練",
+        "hint": "消耗魔力或體力專心磨練自己已經學會的技能",
+        "target": "skill",
+        "ticks": 3,
+        "skill": {"grow": 2},
+        "cost": {"player.status.魔力": -10},
+        "fact": "{player.name}全神貫注地練習{skill.name}，技藝更加純熟"
+    },
+    {
+        "name": "飲用治療藥水",
+        "hint": "喝下背包裡的治療藥水恢復生命",
+        "target": "item",
+        "items": ["治療藥水"],
+        "ticks": 1,
+        "cost": {"inv.治療藥水": -1},
+        "effects": {"player.status.生命": 45},
+        "fact": "{player.name}飲下一瓶治療藥水，傷口以肉眼可見的速度癒合"
+    },
+    {
+        "name": "研讀寒冰卷軸",
+        "hint": "打開並領悟精靈遺跡取得的寒冰卷軸",
+        "target": "item",
+        "items": ["寒冰卷軸"],
+        "ticks": 2,
+        "cost": {"inv.寒冰卷軸": -1},
+        "effects": {"player.skills.元素魔法": 25, "flags.領悟寒冰奧義": true},
+        "chronicle": true,
+        "fact": "{player.name}解開了寒冰卷軸上的精靈封印，刺骨的冰霜魔力湧入體內，對元素魔法的領悟大幅提升！"
+    },
+    {
+        "name": "購買聖水",
+        "hint": "在神殿捐獻金幣換取一瓶聖水",
+        "target": "here",
+        "where": ["神殿"],
+        "ticks": 1,
+        "requires": "inv.金幣 >= 15",
+        "cost": {"inv.金幣": -15},
+        "effects": {"inv.聖水": 1},
+        "fact": "{player.name}向神殿捐獻了十五枚金幣，換得一瓶祝聖過的聖水"
+    },
+    {
+        "name": "祈求祝福",
+        "hint": "請祭司為自己祈禱，治癒傷勢並得到一段時間的神聖祝福",
+        "target": "npc",
+        "where": ["神殿"],
+        "ticks": 2,
+        "requires": "npc.id == '瑟琳娜' and inv.金幣 >= 10",
+        "cost": {"inv.金幣": -10},
+        "effects": {"player.status.生命": 20, "player.status.異常狀態": "神聖祝福"},
+        "fact": "{npc.name}為{player.name}低聲祈禱，溫暖的聖光籠罩全身，傷痛隨之消退"
+    },
+    {
+        "name": "營火歇息",
+        "hint": "在營地的營火旁休息，恢復一部分體力與魔力（不能治療灼傷）",
+        "target": "here",
+        "where": ["山腳營地"],
+        "time": 1,
+        "effects": {"player.status.生命": 25, "player.status.魔力": 25},
+        "fact": "{player.name}裹著斗篷在營火旁小睡了一陣，精神恢復了不少"
+    },
+    {
+        "name": "向行商買藥水",
+        "hint": "向營地的行商購買治療藥水",
+        "target": "npc",
+        "ticks": 1,
+        "requires": "npc.id == '馬可' and inv.金幣 >= 12",
+        "cost": {"inv.金幣": -12},
+        "effects": {"inv.治療藥水": 1},
+        "fact": "{npc.name}收下金幣，從貨架上取出一瓶治療藥水遞給{player.name}"
+    },
+    {
+        "name": "躲避風暴",
+        "hint": "灰燼風暴來襲時，找岩縫躲起來等風暴過去",
+        "target": "here",
+        "where": ["灰燼荒原"],
+        "ticks": 2,
+        "requires": "weather == '灰燼風暴'",
+        "fact": "{player.name}躲進一處岩縫，用斗篷掩住口鼻，等待漫天灰燼平息"
+    },
+    {
+        "name": "挑戰遠古紅龍",
+        "hint": "拔出武器或舉起法杖，正式向紅龍伊格尼斯發起決戰",
+        "target": "npc",
+        "where": ["燼滅龍巢"],
+        "ticks": 1,
+        "requires": "npc.id == '伊格尼斯'",
+        "effects": {"mode": {"enter": "龍巢決戰", "with": "npc"}},
+        "chronicle": true,
+        "fact": "{player.name}直面如山嶽般的遠古紅龍伊格尼斯，生死決戰正式展開！"
+    },
+    {
+        "name": "破甲斬擊",
+        "hint": "在龍巢決戰中揮劍猛攻紅龍的弱點",
+        "target": "npc",
+        "modes": ["龍巢決戰"],
+        "ticks": 1,
+        "skill": {"id": "劍術", "min": 15},
+        "check": {
+            "dice": "2d6",
+            "bonus": "player.武勇 // 20 + (3 if inv.屠龍聖劍 > 0 else 0) + (2 if flags.revealed_紅龍逆鱗之秘 else 0)",
+            "dc": 10
+        },
+        "crit": {
+            "effects": {"npc.status.生命": -55},
+            "fact": "{player.name}精準鎖定紅龍胸口舊傷，傾盡全力一劍貫穿龍鱗，伊格尼斯發出震天哀嚎！"
+        },
+        "success": {
+            "effects": {"npc.status.生命": -35},
+            "fact": "{player.name}看準紅龍揮爪的空隙欺身而上，利刃在赤紅龍鱗上斬出一道深可見骨的血痕！"
+        },
+        "failure": {
+            "effects": {"player.status.生命": -25, "player.status.異常狀態": "龍炎灼傷"},
+            "fact": "{player.name}的斬擊被堅硬的龍鱗彈開，反遭伊格尼斯噴出的炙熱龍息掃中！"
+        }
+    },
+    {
+        "name": "極寒冰暴",
+        "hint": "在龍巢決戰中釋放冰霜元素魔法壓制紅龍烈焰",
+        "target": "npc",
+        "modes": ["龍巢決戰"],
+        "ticks": 1,
+        "requires": "player.status.魔力 >= 15",
+        "cost": {"player.status.魔力": -15},
+        "skill": {"id": "元素魔法", "min": 15},
+        "check": {
+            "dice": "2d6",
+            "bonus": "player.魔導 // 20 + (2 if flags.領悟寒冰奧義 else 0) + (2 if flags.revealed_紅龍逆鱗之秘 else 0)",
+            "dc": 10
+        },
+        "crit": {
+            "effects": {"npc.status.生命": -60},
+            "fact": "{player.name}吟唱上古精靈禁咒，無數冰晶長矛瞬間凍結了紅龍的烈焰吐息並刺入其軀體！"
+        },
+        "success": {"effects": {"npc.status.生命": -38}, "fact": "{player.name}釋放刺骨的寒冰風暴，極端溫差讓伊格尼斯的龍鱗龜裂受創！"},
+        "failure": {
+            "effects": {"player.status.生命": -25, "player.status.異常狀態": "龍炎灼傷"},
+            "fact": "{player.name}的魔法陣被紅龍的咆哮震散，狂暴的火浪迎面吞沒了{player.name}！"
+        }
+    },
+    {
+        "name": "謹慎防禦",
+        "hint": "在龍巢決戰中尋找掩體防禦龍息並喘息",
+        "target": "self",
+        "modes": ["龍巢決戰"],
+        "ticks": 1,
+        "check": {"dice": "2d6", "bonus": "player.武勇 // 25", "dc": 6},
+        "success": {
+            "effects": {"player.status.魔力": 15},
+            "fact": "{player.name}靈巧地躲在巨岩後方避開了紅龍的龍息掃射，趁機調勻呼吸恢復了魔力"
+        },
+        "failure": {"effects": {"player.status.生命": -15}, "fact": "掩體在龍息的高溫下瞬間融化，{player.name}被飛濺的碎石與熱浪震傷"}
+    },
+    {
+        "name": "潑灑聖水",
+        "hint": "在龍巢決戰中把聖水潑向紅龍",
+        "target": "npc",
+        "modes": ["龍巢決戰"],
+        "ticks": 1,
+        "with_item": {"聖水": 1},
+        "requires": "npc.id == '伊格尼斯'",
+        "effects": {"npc.status.生命": -20},
+        "fact": "{player.name}將聖水潑向伊格尼斯，銀光在龍鱗上炸開，紅龍痛得怒吼連連！"
+    }
+]

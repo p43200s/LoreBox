@@ -1,0 +1,248 @@
+"use strict";
+// 單一頁面的共用部分：API 呼叫、心跳、介面設定、畫面切換、共用元件（折疊標題、ⓘ 說明、延遲存檔）。
+// 三個畫面（主選單 Menu、遊戲 Game、工坊 Workshop）各自在 web_menu.js、web_game.js、web_workshop.js，
+// 每個都包在自己的作用域裡，只操作自己的容器（#scr-menu、#scr-game、#scr-workshop）；
+// 環境設定是三個畫面共用的視窗（web_settings.js，#dlg-env）。
+
+const LB = (() => {
+  // keepalive：關閉視窗時送出的最後一次存檔（瀏覽器在頁面卸載後仍會送完）
+  async function api(path, body, { keepalive = false } = {}) {
+    const opt = body === undefined ? {} : {
+      method: "POST", keepalive,
+      headers: { "Content-Type": "application/json", "X-LoreBox": "1" },
+      body: JSON.stringify(body),
+    };
+    const r = await fetch(path, opt);
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    return data;
+  }
+
+  // 視窗 id 存在 sessionStorage，重新整理時沿用，伺服器才不會誤以為視窗關了
+  function clientId() {
+    const key = "lorebox-client";
+    let id = sessionStorage.getItem(key);
+    if (!id) {
+      id = "app-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      sessionStorage.setItem(key, id);
+    }
+    return id;
+  }
+
+  // 介面設定（主題、字型、大小）：{theme, vars}，見 sys_config.py 的 ui_style。心跳回應附帶目前的設定。
+  // 主選單在介面設定分頁預覽時把 LB.uiPreview 設為 true，暫停套用伺服器的設定。
+  let uiKey = "";
+  function applyUi(ui, force = false) {
+    if (!ui || (LB.uiPreview && !force)) return;
+    const key = JSON.stringify(ui);
+    if (key === uiKey && !force) return;
+    uiKey = key;
+    const r = document.documentElement;
+    r.dataset.theme = ui.theme;
+    for (const [k, v] of Object.entries(ui.vars)) r.style.setProperty(k, v);
+  }
+
+  // 心跳：伺服器在視窗關閉後才結束。每個畫面都可以註冊 onBeat(回應)、onFail(錯誤)
+  const beatListeners = [];
+  function onBeat(ok, fail) { beatListeners.push({ ok, fail }); }
+  function lifecycle() {
+    const client = clientId();
+    const beat = () => api("/api/heartbeat", { client, page: "app" })
+      .then((r) => { applyUi(r.ui); for (const l of beatListeners) l.ok && l.ok(r); })
+      .catch((e) => { for (const l of beatListeners) l.fail && l.fail(e); });
+    beat();
+    setInterval(beat, 3000);
+    window.addEventListener("pagehide", () => {
+      fetch("/api/bye", {
+        method: "POST", keepalive: true,
+        headers: { "Content-Type": "application/json", "X-LoreBox": "1" },
+        body: JSON.stringify({ client }),
+      });
+    });
+  }
+
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+
+  // 彈出選單貼著被點的東西出現，並且整個留在視窗內（太高時捲動）。所有彈出選單都用這個。
+  // 介面縮放是 body { zoom }：getBoundingClientRect 與 innerWidth 是畫面上的像素，
+  // style.left／top 與 max-height 卻會再乘上 zoom，所以設定前要除以 zoom。
+  function place(pop, anchor, gap = 4) {
+    const z = parseFloat(getComputedStyle(document.body).zoom) || 1;
+    const margin = 6;
+    pop.style.maxHeight = (innerHeight - margin * 2) / z + "px";
+    pop.style.overflowY = "auto";
+    pop.style.left = "0px";
+    pop.style.top = "0px";
+    const p = pop.getBoundingClientRect();   // 畫面像素（已含 zoom）
+    const r = anchor.getBoundingClientRect();
+    const left = Math.max(margin, Math.min(r.left, innerWidth - p.width - margin));
+    const below = r.bottom + gap;
+    const top = below + p.height <= innerHeight - margin ? below
+      : r.top - gap - p.height >= margin ? r.top - gap - p.height
+      : Math.max(margin, innerHeight - margin - p.height);
+    pop.style.left = left / z + "px";
+    pop.style.top = top / z + "px";
+  }
+
+  // === 共用元件 ===
+
+  // 畫面之間的通知：emit("config", env)＝環境設定寫入了（遊戲畫面據此立即更新）；emit("layout-reset")
+  const listeners = {};
+  function on(name, fn) { (listeners[name] ||= []).push(fn); }
+  function emit(name, data) { for (const fn of listeners[name] || []) fn(data); }
+
+  // 延遲自動存檔：later(key, fn) 在停止輸入 delay 毫秒後執行 fn；換了 key（例如切換到別的檔案）時，
+  // 先立即執行上一個 key 待存的 fn，不會把 A 檔的修改寫進 B 檔，也不遺失最後一秒的輸入。
+  // flush() 立即執行待存的 fn（切換檔案、回主選單、關閉視窗前呼叫）；關閉視窗時 fn 會收到 {keepalive: true}。
+  const savers = [];
+  function saver(delay = 1000) {
+    let pending = null;   // {key, fn, timer}
+    function flush(opts = {}) {
+      if (!pending) return Promise.resolve();
+      const p = pending;
+      pending = null;
+      clearTimeout(p.timer);
+      return Promise.resolve().then(() => p.fn(opts));
+    }
+    function later(key, fn, wait = delay) {
+      if (pending && pending.key !== key) flush();
+      if (pending) clearTimeout(pending.timer);
+      pending = { key, fn, timer: setTimeout(flush, wait) };
+    }
+    const s = { later, flush, busy: () => !!pending, key: () => pending?.key };
+    savers.push(s);
+    return s;
+  }
+  window.addEventListener("pagehide", () => { for (const s of savers) s.flush({ keepalive: true }); });
+
+  // 只採用最後一次請求的結果（同一件事連續送出時，較早的回應晚到也不會蓋掉新的）
+  function latest() {
+    let n = 0;
+    return async (promise) => {
+      const mine = ++n;
+      const r = await promise;
+      if (mine !== n) throw Object.assign(new Error("stale"), { stale: true });
+      return r;
+    };
+  }
+
+  // 折疊標題：點標題右側的按鈕收合整個區塊（section、fieldset），狀態記在瀏覽器（key 相同的區塊共用狀態）。
+  // head 是標題元素（h3、legend…），box 是要收合的容器（預設為 head 的父元素）。
+  function foldable(head, key, box = head.parentElement) {
+    if (head.querySelector(":scope > .fold")) return;
+    const b = el("button", "fold", "");
+    b.type = "button";
+    b.title = "收合／展開";
+    const folds = store.get("folds", {});
+    const set = (closed) => {
+      box.classList.toggle("folded", closed);
+      b.textContent = closed ? "▸" : "▾";
+    };
+    set(!!folds[key]);
+    b.onclick = (e) => {
+      e.preventDefault();
+      const closed = !box.classList.contains("folded");
+      set(closed);
+      store.set("folds", { ...store.get("folds", {}), [key]: closed });
+    };
+    head.append(b);
+  }
+
+  // 「ⓘ」說明：滑鼠移上去（或鍵盤聚焦）才顯示，不攔截滑鼠。提示框放在最上層的對話框裡（否則會被對話框蓋住）。
+  let tip = null;
+  function info(text) {
+    const s = el("span", "info", "ⓘ");
+    s.tabIndex = 0;
+    s.setAttribute("aria-label", text);
+    const show = () => {
+      tip ||= el("div", "lb-tip");
+      (s.closest("dialog[open]") || document.body).append(tip);
+      tip.textContent = text;
+      tip.hidden = false;
+      place(tip, s);
+    };
+    const hide = () => { if (tip) tip.hidden = true; };
+    s.addEventListener("mouseenter", show);
+    s.addEventListener("focus", show);
+    s.addEventListener("mouseleave", hide);
+    s.addEventListener("blur", hide);
+    return s;
+  }
+
+  // 把容器裡寫在 data-info 的說明換成標題旁的 ⓘ；有 data-fold 的標題加上折疊按鈕（key＝data-fold 的值）
+  function decorate(rootEl) {
+    for (const h of rootEl.querySelectorAll("[data-info]")) {
+      h.append(" ", info(h.dataset.info));
+      h.removeAttribute("data-info");
+    }
+    for (const h of rootEl.querySelectorAll("[data-fold]")) foldable(h, h.dataset.fold);
+  }
+
+  // 提示框放在 anchor 的左側或右側（side＝"left"／"right"），放不下時換到另一側；上下對齊 anchor 並留在視窗內。
+  // 用於側欄人物卡的人際關係提示框（不遮住卡片本身）。zoom 換算同 place。
+  function placeSide(pop, anchor, side, gap = 8) {
+    const z = parseFloat(getComputedStyle(document.body).zoom) || 1;
+    const margin = 6;
+    pop.style.left = "0px";
+    pop.style.top = "0px";
+    const p = pop.getBoundingClientRect();
+    const r = anchor.getBoundingClientRect();
+    const leftPos = r.left - gap - p.width;
+    const rightPos = r.right + gap;
+    const fitsLeft = leftPos >= margin;
+    const fitsRight = rightPos + p.width <= innerWidth - margin;
+    let left = side === "left" ? (fitsLeft || !fitsRight ? leftPos : rightPos) : (fitsRight || !fitsLeft ? rightPos : leftPos);
+    left = Math.max(margin, Math.min(left, innerWidth - p.width - margin));
+    const top = Math.max(margin, Math.min(r.top, innerHeight - margin - p.height));
+    pop.style.left = left / z + "px";
+    pop.style.top = top / z + "px";
+  }
+
+  // 版面記憶（欄寬、面板收合）：存在瀏覽器裡，遊戲用專屬的瀏覽器設定檔，關掉再開也會保留
+  const store = {
+    get(key, dflt) {
+      try { const v = JSON.parse(localStorage.getItem("lorebox." + key)); return v ?? dflt; } catch (e) { return dflt; }
+    },
+    set(key, v) { localStorage.setItem("lorebox." + key, JSON.stringify(v)); },
+  };
+
+  // === 畫面切換：網址的 #menu、#game、#workshop ===
+  const SCREENS = ["menu", "game", "workshop"];
+  let current = null;
+  function screens() { return { menu: Menu, game: Game, workshop: Workshop }; }
+
+  function show(name, opts = {}) {
+    if (!SCREENS.includes(name)) name = "menu";
+    const all = screens();
+    if (current && current !== name && !opts.force && !all[current].canLeave()) {
+      history.replaceState(null, "", "#" + current);
+      return false;
+    }
+    for (const s of SCREENS) document.getElementById("scr-" + s).hidden = s !== name;
+    const first = current !== name;
+    current = name;
+    if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
+    document.title = { menu: APP.title, game: APP.title, workshop: `${APP.name} 工坊` }[name];
+    all[name].show(opts, first);
+    return true;
+  }
+
+  const meta = (n) => document.querySelector(`meta[name="${n}"]`)?.content || "";
+  const APP = { name: meta("app-name"), version: meta("app-version"), title: document.title };
+
+  function start() {
+    window.addEventListener("hashchange", () => show(location.hash.slice(1)));
+    window.addEventListener("beforeunload", (e) => { if (current && !screens()[current].canLeave(true)) e.preventDefault(); });
+    lifecycle();
+    show(location.hash.slice(1) || "menu");
+  }
+
+  const LB = { api, el, APP, applyUi, uiPreview: false, onBeat, store, place, show, start, current: () => current,
+    placeSide, on, emit, saver, latest, foldable, info, decorate };
+  return LB;
+})();

@@ -1,0 +1,12 @@
+[
+    {
+        "name": "出發遠征",
+        "hint": "在北門集合，正式啟程前往北方荒野（本章結束）",
+        "target": "here",
+        "where": ["北門哨站"],
+        "requires": "not flags.已啟程",
+        "effects": {"flags.已啟程": true},
+        "chronicle": true,
+        "fact": "{player.name}在北門向守衛點頭致意，正式啟程前往北方荒野"
+    }
+]

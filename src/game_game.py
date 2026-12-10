@@ -1,0 +1,452 @@
+"""回合控制器：意圖解析 → 規則裁定 → 說書人敘事，並負責長期記憶、撤回、重寫敘事與存讀檔。
+
+不依賴任何 UI：終端機版與之後的網頁版都只呼叫這裡的方法。
+"""
+import copy
+import json
+import random
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+
+from eng_llm import LLMClient, LLMError
+import game_export
+import game_memory as mem
+import game_rules as rules
+import game_suggest as sug
+import sys_appinfo as appinfo
+import sys_saves as saves
+from game_prompts import (build_intent_request, build_narrator_messages, build_turn_message, guard_go, layered,
+                          normalize_intent, normalize_item, other_action_id, present_cards_text)
+from game_rules import InvalidAction, resolve
+from game_scenario import Scenario, effect_target, is_tag, load_scenario
+from game_state import build_ctx, new_state, time_text, update_ages
+
+
+class Game:
+    def __init__(self, scen: Scenario, llm: LLMClient | None, cfg: dict, state: dict | None = None,
+                 protagonist: str = "", player_name: str | None = None, legacy: dict | None = None):
+        """legacy：上一章的傳承包（game_export.read_legacy），開新局時依劇本的 inherit 帶入。"""
+        self.scen = scen
+        self.llm = llm
+        self.cfg = cfg
+        gcfg = cfg.get("game", {})
+        if player_name is None:
+            player_name = gcfg.get("player_name", "")
+        self.initial_state = state or new_state(scen, player_name, protagonist, legacy)
+        self.legacy_dir: Path = appinfo.LEGACY   # 結局時傳承包寫到這裡（測試可改）
+        self.state = copy.deepcopy(self.initial_state)
+        self.upgraded_from: int | None = None   # 讀檔時從哪個舊版本升級上來（UI 可提示）
+        # 第 0 筆是開場白；之後每筆是一回合的完整紀錄（含回合結束後的狀態快照）
+        self.turns: list[dict] = [{"turn": 0, "input": "", "at": self._at(self.initial_state),
+                                   "narration": scen.opening_for(self.initial_state["player"]["id"])}]
+        # 前情摘要的歷史：[{upto, text}]，turns[:upto] 已被摘要；保留歷史是為了撤回時能退回舊摘要
+        self.summaries: list[dict] = []
+        self.last_messages: list[dict] = []
+        self.memory_log: list[str] = []
+        self.suggestions: list[dict] = []
+        self.last_suggest_info: dict = {}
+        self._mem_lock = threading.Lock()
+        self._mem_thread: threading.Thread | None = None
+
+    def _at(self, state: dict) -> dict:
+        """回合開始當下的時間與地點（故事區的分隔線、匯出故事都用它）。day、loc_id 給分隔線判斷跨日與移動。"""
+        return {"time": time_text(self.scen, state), "loc": self.scen.locations[state["location"]]["name"],
+                "day": state["time"]["day"], "loc_id": state["location"]}
+
+    # === 回合 ===
+
+    def parse_intent(self, text: str) -> dict:
+        other = other_action_id(self.scen)
+        if self.llm is None:
+            return {"action": other, "target": "self", "source": "offline", "note": "離線模式請用 /do 指令"}
+        msgs, schema, options = build_intent_request(
+            self.scen, self.state, text, self.turns[-1]["narration"],
+            with_reason=bool(self.cfg.get("game", {}).get("intent_reason", False)))
+        try:
+            raw = self.llm.complete_json(msgs, schema, self.cfg["sampling"]["intent"])
+            action, target, note = normalize_intent(raw, options, self.state, other)
+            if not note:
+                action, target, note = guard_go(self.scen, self.state, action, target, text, options, other)
+            item = normalize_item(self.scen, self.state, action, raw.get("item"))   # 組合互動的物品（其他行動是 None）
+            return {"action": action, "target": target, "item": item, "source": "llm", "raw": raw, "note": note,
+                    "seconds": round(self.llm.last_stats.get("seconds", 0), 2)}
+        except LLMError as e:
+            return {"action": other, "target": "self", "source": "fallback", "note": str(e)}
+
+    def play(self, text: str, on_token: Callable[[str], None], forced: dict | None = None,
+             stop: threading.Event | None = None,
+             before_narrate: Callable[[dict], None] | None = None, defer_memory: bool = False) -> dict:
+        """執行一回合。forced={"action": 行動 id, "target": 對象 ref, "item": 物品 id（組合互動，選填）}
+        可跳過 LLM 意圖解析（指令模式、點選選單）。
+        before_narrate(record) 在裁定完成、敘事開始前呼叫（UI 可先顯示擲骰結果）。
+        defer_memory=True 時不自動開始背景摘要，呼叫端稍後自行呼叫 start_memory()
+        （網頁版先產生建議選項、再整理記憶，玩家等待較短）。
+        任何階段出錯都會還原狀態，回合不成立。"""
+        self.wait_memory()
+        if self.state.get("ending"):
+            raise InvalidAction(f"故事已經結束（{self.state['ending']['name']}），可以撤回上一回合或開新局")
+        self.suggestions = []
+        snapshot = copy.deepcopy(self.state)
+        try:
+            at = self._at(self.state)
+            # 先讓送客的人離開、安排出場的人到，意圖解析才認得目前在場的人
+            arrivals = rules.process_send_offs(self.scen, self.state) + rules.process_summons(self.scen, self.state)
+            intent = dict(forced, source="command") if forced else self.parse_intent(text)
+            intent["target"] = intent.get("target") or "self"
+            seed = random.randrange(2**31)
+            result = resolve(self.scen, self.state, intent["action"], intent["target"], random.Random(seed),
+                             player_input=text, arrivals=arrivals, item=intent.get("item"))
+            intent["item"] = result["item"]   # 只有一件可用時由規則自動選定；寫進紀錄，重播一致
+            record = {"turn": self.state["turn"], "input": text, "at": at, "intent": intent, "seed": seed,
+                      "result": result, "narration": ""}
+            if before_narrate:
+                before_narrate(record)
+            record["narration"] = self._narrate(record, on_token, stop)
+            record["state"] = copy.deepcopy(self.state)
+        except BaseException:
+            self.state = snapshot
+            raise
+        self.turns.append(record)
+        if result.get("ending"):
+            self.save_legacy(record)
+        if not defer_memory:
+            self.start_memory()
+        return record
+
+    def _narrate(self, record: dict, on_token, stop) -> str:
+        """record 尚未加入 self.turns，因此 self.turns 正好是「這回合之前」的歷史。"""
+        mc = self.mem_cfg
+        scan = mem.lore_scan_text(self.scen, self.state, self.turns, record["input"], mc["lore_scan_turns"])
+        lore = mem.select_lore(self.scen, self.state, scan, mc["lore_max_entries"],
+                               player_input=record["input"], force_ids=record["result"].get("revealed", []))
+        msgs = self._fit_budget(record, scan, lore)
+        self.last_messages = msgs
+        if self.llm is None:  # 離線模式：直接以裁定事實代替敘事，用於測試數值與 UI
+            text = "\n".join(record["result"]["facts"]) or "（無事發生）"
+            on_token(text)
+            return text
+        t0 = time.monotonic()
+        sampling = self.cfg["sampling"]["narrate"]
+        if record["result"].get("ending"):   # 結局回合寫得比較長
+            sampling = {**sampling, "max_tokens": max(sampling.get("max_tokens", 1024), 2048)}
+        text = self.llm.stream(msgs, sampling, on_token, stop)
+        st = self.llm.last_stats
+        record["narrate_stats"] = {
+            "seconds": round(time.monotonic() - t0, 2),
+            "prompt_tokens": st.get("prompt_n"), "cached_tokens": st.get("cache_n"),
+            "gen_tokens": st.get("predicted_n"),
+            "tok_per_s": round(st["predicted_per_second"], 1) if st.get("predicted_per_second") else None,
+        }
+        if not text:
+            raise LLMError("模型沒有產生任何文字")
+        return text
+
+    def prompt_budget(self) -> int:
+        """說書人 prompt 可用的估計 token 數：context 大小扣掉回應長度與安全餘量。"""
+        ctx = int(self.cfg.get("server", {}).get("ctx_size", 16384))
+        reply = int(self.cfg.get("sampling", {}).get("narrate", {}).get("max_tokens", 1024))
+        if self.state.get("ending"):
+            reply = max(reply, 2048)
+        return ctx - reply - 512
+
+    def _fit_budget(self, record: dict, scan: str, lore: list[dict]) -> list[dict]:
+        """組出說書人訊息；估計長度超過預算時，依序縮減：關鍵字 → 大事記 → 不在場人物 → 最舊的原文回合。
+        剛解鎖的秘密不會被裁掉。裁掉了什麼記在 record["trimmed"]，除錯面板看得到。"""
+        mc, scen, st = self.mem_cfg, self.scen, self.state
+        layer = layered(scen, st, mc["full_cards_max"])
+        cards = present_cards_text(scen, st, layer)
+        forced = set(record["result"].get("revealed", []))
+        lore = list(lore)
+        n_chron = mc["chronicle_entries"]
+        absent_only = None
+        window = self.turns[mem.window_start(self.summaries):]
+        budget, trimmed = self.prompt_budget(), []
+
+        def build():
+            turn_msg = build_turn_message(
+                scen, st, record["input"], record["result"],
+                chronicle=mem.format_chronicle(st, n_chron), lore=mem.format_lore(lore),
+                cards=cards, absent_only=absent_only)
+            return build_narrator_messages(scen, st, self.nsfw, window, self.summary, turn_msg, layer)
+
+        while True:
+            msgs = build()
+            if mem.estimate_tokens(msgs) <= budget:
+                break
+            cut = [e for e in lore if e.get("id") not in forced]
+            if cut:
+                lore.remove(cut[-1])
+                trimmed.append(f"關鍵字「{cut[-1].get('name') or cut[-1].get('id', '')}」")
+            elif n_chron > 3:
+                n_chron = max(3, n_chron // 2)
+                trimmed.append(f"大事記只留 {n_chron} 條")
+            elif absent_only is None:
+                absent_only = {c for c in st["npcs"] if st["npcs"][c]["name"] in scan}
+                trimmed.append("不在場人物只列最近提到的")
+            elif len(window) > 1:
+                window = window[1:]
+                trimmed.append("略去一回合舊原文")
+            else:
+                trimmed.append("已無可縮減的內容")
+                break
+        record["lore"] = [e.get("id", e["content"][:12]) for e in lore]
+        record["prompt_estimate"] = mem.estimate_tokens(msgs)
+        if trimmed:
+            record["trimmed"] = trimmed
+        return msgs
+
+    def reroll(self, on_token: Callable[[str], None], stop: threading.Event | None = None) -> dict:
+        """重寫上一回合的敘事；數值裁定（含擲骰）不變。"""
+        self.wait_memory()
+        if len(self.turns) < 2:
+            raise InvalidAction("還沒有可以重寫的回合")
+        last = self.turns.pop()
+        try:
+            new = dict(last)
+            new["narration"] = self._narrate(new, on_token, stop)
+        except BaseException:
+            self.turns.append(last)
+            raise
+        self.turns.append(new)
+        return new
+
+    def undo(self) -> dict | None:
+        """撤回上一回合，狀態（含大事記）回到該回合開始前；涵蓋被撤回回合的摘要一併退回。"""
+        self.wait_memory()
+        self.suggestions = []
+        if len(self.turns) < 2:
+            return None
+        removed = self.turns.pop()
+        overrides = self.state.get("overrides")   # 玩家改的人物卡文字屬於這一局的設定，不跟著撤回
+        self.state = copy.deepcopy(self._snapshot())
+        self.state["overrides"] = overrides
+        self._commit()
+        with self._mem_lock:
+            self.summaries = mem.trim_summaries_after_undo(self.summaries, len(self.turns))
+        return removed
+
+    # === 回合之間的修改（安排出場、送客、修改人物） ===
+
+    def _snapshot(self) -> dict:
+        """最新一筆狀態快照：存檔、撤回都從這裡還原（第 0 回合是 initial_state）。"""
+        return self.turns[-1]["state"] if len(self.turns) > 1 else self.initial_state
+
+    def _commit(self) -> None:
+        """回合之間改了 self.state 後，同步寫進最新快照，存檔再讀檔、撤回別的回合都不會遺失。
+        回合之間 self.state 與最新快照本來就相同，所以整份複製即可。"""
+        snap = self._snapshot()
+        snap.clear()
+        snap.update(copy.deepcopy(self.state))
+
+    def summon(self, npc: str, reason: str = "") -> list[dict]:
+        """安排不在場的人物出場：下一回合開始時來到主角所在地（送出前可以取消）。回傳目前的佇列。"""
+        rules.summon(self.state, npc, reason)
+        self._commit()
+        return self.state["summons"]
+
+    def cancel_summon(self, npc: str) -> list[dict]:
+        rules.cancel_summon(self.state, npc)
+        self._commit()
+        return self.state["summons"]
+
+    def send_off(self, npc: str, reason: str = "") -> list[dict]:
+        """送走臨時出場的人物：下一回合開始時離開（送出前可以取消）。回傳目前的佇列。"""
+        rules.send_off(self.state, npc, reason)
+        self._commit()
+        return self.state["send_offs"]
+
+    def cancel_send_off(self, npc: str) -> list[dict]:
+        rules.cancel_send_off(self.state, npc)
+        self._commit()
+        return self.state["send_offs"]
+
+    def edit_card(self, cid: str, values: dict) -> None:
+        """玩家修改人物的簡介、描述（名字不能改）：存在這一局的 overrides，不改 data/worlds 的人物卡，撤回時不還原。"""
+        if cid not in self.scen.characters:
+            raise InvalidAction(f"沒有「{cid}」這個人物")
+        ov = self.state.setdefault("overrides", {"cards": {}}).setdefault("cards", {}).setdefault(cid, {})
+        if "brief" in values:
+            ov["brief"] = str(values["brief"]).strip()
+        if "desc" in values:
+            keys = {f["id"] for f in self.scen.desc_defs}
+            ov["desc"] = {**ov.get("desc", {}), **{k: str(v) for k, v in dict(values["desc"]).items() if k in keys}}
+        self._commit()
+
+    EDITABLE_GROUPS = ("attrs", "skills", "status", "relation", "tags", "inv", "factions")
+
+    def edit_stats(self, changes: dict) -> list[dict]:
+        """玩家直接修改數值。changes 的鍵是效果路徑（player.<能力值>、npcs.<id>.skills.<技能>、
+        npcs.<id>.status.<狀態>、rel.<甲>.<乙>.<關係值>、rel.<甲>.<乙>.tags、inv.<物品>、player.factions、
+        npcs.<id>.factions），值是新的數值（標籤型狀態是選項、關係標籤與陣營是字串陣列，陣營寫 id）。沿用效果的範圍限制；全部檢查通過才套用。
+        改的是目前狀態（同步進最新快照），撤回那一回合時一併還原。回傳實際的變化。"""
+        if not isinstance(changes, dict) or not changes:
+            raise InvalidAction("沒有要修改的數值")
+        effects = {}
+        for path, value in changes.items():
+            tgt = effect_target(self.scen, str(path))
+            if tgt is None or tgt[0] not in self.EDITABLE_GROUPS or str(path).startswith("npc."):
+                raise InvalidAction(f"不能修改「{path}」")
+            group, key = tgt
+            if group in ("tags", "factions"):
+                if not isinstance(value, list):
+                    raise InvalidAction(f"「{path}」必須是{'標籤' if group == 'tags' else '陣營'}清單")
+                effects[path] = [str(x).strip() for x in value if str(x).strip()]
+            elif group == "status" and is_tag(self.scen.stat_def(group, key)):
+                effects[path] = str(value)
+            elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                effects[path] = f"={int(value)}"
+            else:
+                raise InvalidAction(f"「{path}」必須是數字")
+        trial = copy.deepcopy(self.state)
+        deltas: list[dict] = []
+        try:
+            rules.apply_effects(self.scen, trial, build_ctx(self.scen, trial), effects,
+                                random.Random(0), deltas, "修改數值")
+        except rules.RuleError as e:
+            raise InvalidAction(str(e)) from e
+        self.state = trial
+        self._commit()
+        return deltas
+
+    # === 章節傳承 ===
+
+    def save_legacy(self, record: dict | None = None) -> Path | None:
+        """結局回合後把傳承包存到 data/legacy，下一章開新局時可以選。寫檔失敗不影響遊戲（記在 record）。"""
+        try:
+            path = game_export.write_legacy(game_export.legacy_package(self.scen, self.state), self.legacy_dir)
+        except OSError as e:
+            if record is not None:
+                record["legacy_error"] = str(e)
+            return None
+        if record is not None:
+            record["legacy"] = path.name
+        return path
+
+    # === 匯出故事 ===
+
+    def export(self, fmt: str = "md", with_input: bool = True, with_rolls: bool = False,
+               folder: Path | None = None) -> Path:
+        """把故事寫成 txt／md，放在 data/exports（沙盒原則：不用瀏覽器下載）。"""
+        text = game_export.render(self.scen, self.state, self.turns, fmt, with_input, with_rolls)
+        folder = folder or appinfo.EXPORTS
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{game_export.safe_name(self.scen.name)}_{time.strftime('%Y%m%d-%H%M%S')}.{fmt}"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    # === 長期記憶 ===
+
+    @property
+    def summary(self) -> str:
+        return self.summaries[-1]["text"] if self.summaries else ""
+
+    # === 劇情建議 ===
+
+    def suggest(self, count: int = 3) -> list[dict]:
+        """產生下一步建議選項 [{text, action, target}]，同時存在 self.suggestions。"""
+        if self.llm is None:
+            raise LLMError("離線模式無法產生建議")
+        if self.state.get("ending"):
+            self.suggestions = []
+            return []
+        self.wait_memory()
+        hints = sug.pick_hints(self.scen, self.state)
+        msgs, schema, options = sug.build_suggest_request(
+            self.scen, self.state, self.turns[-1]["narration"], hints, count)
+        sampling = self.cfg["sampling"].get("suggest", {"temperature": 0.8, "max_tokens": 400})
+        raw = self.llm.complete_json(msgs, schema, sampling)
+        self.suggestions = sug.normalize_suggestions(raw, options, self.state, other_action_id(self.scen))
+        self.last_suggest_info = {"hints": hints, "seconds": round(self.llm.last_stats.get("seconds", 0), 2)}
+        return self.suggestions
+
+    def start_memory(self) -> None:
+        self._maybe_summarize()
+
+    def _maybe_summarize(self) -> None:
+        """視窗累積到門檻時，在背景執行緒把最舊的幾回合壓進摘要；玩家閱讀與輸入時同步進行。"""
+        if self.llm is None:
+            return
+        rng = mem.pending_chunk(len(self.turns), self.summaries, self.mem_cfg)
+        if not rng:
+            return
+        start, end = rng
+        chunk = copy.deepcopy(self.turns[start:end])
+        old = self.summary
+        msgs = mem.build_summary_request(self.scen, old, chunk, self.mem_cfg["summary_max_chars"])
+        sampling = self.cfg["sampling"].get("summary", {"temperature": 0.3, "max_tokens": 1500})
+
+        def work():
+            t0 = time.monotonic()
+            try:
+                text = self.llm.complete(msgs, sampling)
+                if not text:
+                    raise LLMError("摘要為空")
+                with self._mem_lock:
+                    self.summaries.append({"upto": end, "text": text})
+                self.memory_log.append(f"第 {start}～{end - 1} 回合已壓進摘要（{len(text)} 字，{time.monotonic() - t0:.1f}s）")
+            except Exception as e:  # 失敗時不前進，下回合自動重試
+                self.memory_log.append(f"摘要失敗（下回合重試）：{e}")
+
+        self._mem_thread = threading.Thread(target=work, daemon=True)
+        self._mem_thread.start()
+
+    def wait_memory(self) -> None:
+        t = self._mem_thread
+        while t is not None and t.is_alive():
+            t.join(0.2)  # 分段等待，讓 Ctrl+C 仍可中斷
+        self._mem_thread = None
+
+    def memory_status(self) -> dict:
+        start = mem.window_start(self.summaries)
+        return {
+            "window": (start, len(self.turns) - 1),
+            "summary": self.summary,
+            "summary_count": len(self.summaries),
+            "busy": self._mem_thread is not None and self._mem_thread.is_alive(),
+            "chronicle": self.state.get("chronicle", []),
+            "log": self.memory_log[-5:],
+        }
+
+    # 遊戲設定直接讀環境設定（config.json）：設定視窗寫入後立即作用在目前的遊戲，存檔不另外記
+    @property
+    def nsfw(self) -> bool:
+        return bool(self.cfg.get("game", {}).get("nsfw", False))
+
+    @property
+    def mem_cfg(self) -> dict:
+        return {**mem.DEFAULT_MEMORY_CFG, **self.cfg.get("game", {}).get("memory", {})}
+
+    # === 存讀檔 ===
+
+    def to_dict(self) -> dict:
+        with self._mem_lock:
+            summaries = list(self.summaries)
+        return {"version": saves.SAVE_VERSION, "app_version": appinfo.VERSION, "scenario": self.scen.id, "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "initial_state": self.initial_state, "turns": self.turns,
+                "summaries": summaries}
+
+    def save(self, path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(path)
+        return path
+
+    @classmethod
+    def load(cls, path: Path, data_dir: Path, llm: LLMClient | None, cfg: dict) -> "Game":
+        data = json.loads(path.read_text(encoding="utf-8"))
+        saves.check_version(data)
+        scen = load_scenario(data_dir, saves.scenario_id(data))
+        upgraded = saves.upgrade(scen, data, path)
+        # 年齡由曆法計算，每次讀檔都依目前劇本重算（劇本修改了開場年齡時也會跟著更新）
+        for st in saves.snapshots(data):
+            update_ages(scen, st)
+        g = cls(scen, llm, cfg, state=data["initial_state"])
+        g.turns = data["turns"]
+        g.summaries = data.get("summaries", [])
+        g.state = copy.deepcopy(g.turns[-1].get("state", g.initial_state))
+        g.upgraded_from = upgraded[0] if upgraded else None
+        return g
+

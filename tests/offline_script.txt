@@ -1,0 +1,20 @@
+# 離線命令列腳本：python -I -B src\main.py --offline --script tests\offline_script.txt
+# 不需要模型；用 /do 指令直接執行行動，檢查數值、時間、撤回與存檔指令能跑完。
+/help
+/s
+/a
+/do 喝酒請客 莉莉絲
+/do 邀請同行 莉莉絲
+/do 撿起 補給箱
+/do 前往
+/do 前往 黑鐵鍛造坊
+/num
+/do 等待
+/u
+/s
+/m
+/debug
+/do 分道揚鑣 莉莉絲
+/do 酒館歇息
+/do 安排出場 巴林
+/nosuch

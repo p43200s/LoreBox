@@ -1,0 +1,140 @@
+"""匯出：故事（回合紀錄 → 純文字 txt 或 Markdown md）與章節傳承包。故事的寫檔在 Game.export；傳承包的讀寫在本模組下方。
+
+格式：標題（劇本名稱）、主角、匯出時間，接著每回合一段：
+  分隔線＋回合開始時的時間與地點（turn["at"]）、玩家輸入（可略）、擲骰與數值變化（可選）、敘事。
+"""
+import json
+import re
+import time
+from pathlib import Path
+
+from game_scenario import Scenario
+
+FORMATS = ("txt", "md")
+_OUTCOME = {"crit": "大成功", "success": "成功", "failure": "失敗", "fumble": "大失敗"}
+
+
+def safe_name(name: str) -> str:
+    """檔名用：拿掉 Windows 檔名不能用的字元。"""
+    return re.sub(r'[\\/:*?"<>|\s]+', "_", name).strip("_") or "story"
+
+
+def _rolls(turn: dict) -> list[str]:
+    r = turn.get("result") or {}
+    out = []
+    if r.get("action") and r.get("builtin") != "other":
+        line = r.get("action_name", "") + (f" → {r['target_name']}" if r.get("target_name") else "")
+        c = r.get("check")
+        if c:
+            line += f"｜{c['dice']} {c['natural']}{c['bonus']:+d} = {c['total']}（目標 {c['dc']}）{_OUTCOME[c['outcome']]}"
+        out.append(line)
+    for d in r.get("deltas", []):
+        if isinstance(d["after"], bool) or isinstance(d["after"], list):
+            continue
+        if isinstance(d["after"], (int, float)) and isinstance(d["before"], (int, float)):
+            out.append(f"{d['who']}{('對' + d['whom']) if d.get('whom') else ''} {d['label']} {d['after'] - d['before']:+d}")
+        else:
+            out.append(f"{d['who']} {d['label']}：{d['after']}")
+    return out
+
+
+def render(scen: Scenario, state: dict, turns: list[dict], fmt: str = "md",
+           with_input: bool = True, with_rolls: bool = False) -> str:
+    if fmt not in FORMATS:
+        raise ValueError(f"匯出格式只能是 {'、'.join(FORMATS)}")
+    md = fmt == "md"
+    head = [f"# {scen.name}" if md else scen.name,
+            "",
+            f"{'- ' if md else ''}世界：{scen.world_name}",
+            f"{'- ' if md else ''}主角：{state['player']['name']}",
+            f"{'- ' if md else ''}匯出時間：{time.strftime('%Y-%m-%d %H:%M')}",
+            ""]
+    out = head
+    for t in turns:
+        at = t.get("at") or {}
+        mark = "｜".join(x for x in (at.get("time"), at.get("loc")) if x)
+        out.append(f"---\n\n### {mark}" if md and mark else ("---" if md else f"── {mark} ──" if mark else "──"))
+        out.append("")
+        if with_input and t.get("input"):
+            out.append(f"> 你：{t['input']}" if md else f"你：{t['input']}")
+            out.append("")
+        if with_rolls:
+            lines = _rolls(t)
+            if lines:
+                out += [f"*{x}*" if md else f"〔{x}〕" for x in lines]
+                out.append("")
+        out.append(t.get("narration", "").strip())
+        out.append("")
+    ending = state.get("ending")
+    if ending:
+        out.append(f"{'## ' if md else ''}結局：{ending['name']}")
+    return "\n".join(out).rstrip() + "\n"
+
+
+# === 章節傳承包 ===
+
+LEGACY_VERSION = 1
+
+
+def legacy_package(scen: Scenario, state: dict) -> dict:
+    """結局後產生的傳承包：下一章（劇本的 continues 寫了這個劇本）開新局時，依 inherit 白名單帶入。
+    內容全部帶上，篩選在讀取端（game_state.apply_legacy），這樣下一章改 inherit 不必重玩上一章。"""
+    p = state["player"]
+    chron = state.get("chronicle", [])
+    return {
+        "version": LEGACY_VERSION,
+        "world": scen.world_id,
+        "scenario": scen.id.split(".", 1)[1],
+        "scenario_name": scen.name,
+        "protagonist": p["id"],
+        "player": {k: v for k, v in p.items() if k not in ("home",)},
+        "inv": dict(state.get("inv", {})),
+        "rel": state.get("rel", {}),
+        "party": list(state.get("party", [])),
+        "flags": dict(state.get("flags", {})),
+        "ending": dict(state.get("ending") or {}),
+        "summary": "；".join(c["text"] for c in chron[-12:]),
+        "time": time.strftime("%Y-%m-%d %H:%M"),
+    }
+
+
+def write_legacy(pkg: dict, folder: Path) -> Path:
+    """傳承包存成 data/legacy/<世界>.<劇本>__<主角>__<時間>.json（同一章可以有很多份：不同主角、不同結局）。"""
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    path = folder / (safe_name(f"{pkg['world']}.{pkg['scenario']}__{pkg['protagonist']}__{stamp}") + ".json")
+    path.write_text(json.dumps(pkg, ensure_ascii=False, indent=1), encoding="utf-8")
+    return path
+
+
+def find_legacy(folder: Path, scen: Scenario) -> list[dict]:
+    """這個劇本（continues）可以接續的傳承包，新的在前：[{path, scenario_name, protagonist, ending, time}]。"""
+    cont = set(scen.meta.get("continues") or [])
+    out = []
+    if not cont or not folder.is_dir():
+        return out
+    for p in folder.glob("*.json"):
+        try:
+            pkg = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if pkg.get("version") == LEGACY_VERSION and pkg.get("world") == scen.world_id and pkg.get("scenario") in cont:
+            out.append({"path": p, "scenario_name": pkg.get("scenario_name", ""), "protagonist": pkg.get("protagonist", ""),
+                        "ending": (pkg.get("ending") or {}).get("name", ""), "time": pkg.get("time", "")})
+    out.sort(key=lambda x: x["time"], reverse=True)
+    return out
+
+
+def read_legacy(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def export_legacy(path: Path, folder: Path) -> Path:
+    """把傳承包複製到匯出資料夾（data/exports），方便分享給別人接續遊玩；放進對方的 data/legacy 即可選用。"""
+    pkg = read_legacy(path)
+    if pkg.get("version") != LEGACY_VERSION:
+        raise ValueError("傳承包的版本不符")
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / f"傳承_{path.name}"
+    dest.write_bytes(path.read_bytes())
+    return dest

@@ -1,0 +1,520 @@
+"""瀏覽器實測（離線模式，不需要模型）：用無頭 Chrome／Edge 實際點擊主選單、環境設定的模型管理、遊戲、工坊
+（同一個頁面的三個畫面，用 LB.show 切換），
+檢查畫面元素與頁面上沒有 JS 錯誤，截圖存到 _logs\\tests\\ui_shots\\。
+
+    bin\\python\\python.exe -I -B tests\\web_ui.py
+
+用暫存的 bin、設定檔、自訂模型清單；遊戲的自動存檔會寫到 data\\saves。
+"""
+import json
+import os
+import shutil
+import sys
+import time
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 用 -I 執行時也找得到 _paths
+import _paths  # noqa: E402
+import sys_appinfo as appinfo  # noqa: E402
+from _cdp import Browser  # noqa: E402
+from _server import AppServer  # noqa: E402
+
+SHOTS = _paths.OUT / "ui_shots"
+
+
+def find_browser():
+    import app   # src/app.py 的瀏覽器搜尋（Edge、Chrome、Brave）
+    return app.find_app_browser()
+
+
+class WebUITests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        exe = find_browser()
+        if not exe:
+            raise unittest.SkipTest("找不到 Chromium 系瀏覽器")
+        cls.tmp = _paths.temp_dir(None, "lbui_")
+        cls.bin = cls.tmp / "bin"
+        (cls.bin / "models").mkdir(parents=True)
+        cls.cfg = cls.tmp / "config.json"
+        cfg = appinfo.default_config()
+        cfg["game"]["scenario"] = _paths.SID
+        appinfo.write_json(cls.cfg, cfg)
+        cls.user = cls.tmp / "models_user.json"
+        cls.model = cls.tmp / "elsewhere" / "外部模型.gguf"
+        cls.model.parent.mkdir()
+        cls.model.write_bytes(b"GGUF" * 100)
+        shutil.rmtree(SHOTS, ignore_errors=True)
+        SHOTS.mkdir(parents=True)
+        env = {"LOREBOX_BIN": str(cls.bin), "LOREBOX_USER_MODELS": str(cls.user),
+               "LOREBOX_HW": json.dumps({"gpus": [{"name": "Test GPU", "vram_gb": 4.0, "vendor": "nvidia",
+                                                    "driver": "560.0"}], "ram_gb": 16, "cpu": "Test", "threads": 8})}
+        cls.srv = AppServer("--offline", "--port", "8792", "--config", str(cls.cfg), env=env,
+                            log=_paths.OUT / "web_ui_server.log")
+        try:   # 瀏覽器沒啟動成功時也要停掉伺服器（否則留在背景佔住連接埠，下次測試連到舊的伺服器）
+            cls.browser = Browser(exe, _paths.TEMP / "lbui_browser")
+            cls.launcher = cls.browser.page()
+            cls.launcher.goto(cls.srv.url, "document.readyState === 'complete' && !document.querySelector('#scr-menu').hidden")
+        except Exception:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        for name in ("launcher",):
+            p = getattr(cls, name, None)
+            if p:
+                p.close()
+        if getattr(cls, "browser", None):
+            cls.browser.close()
+        if getattr(cls, "srv", None):
+            cls.srv.stop()
+        if getattr(cls, "tmp", None):
+            shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def no_errors(self, page):
+        errs, page.errors = page.errors, []
+        self.assertEqual(errs, [], "頁面上有 JS 錯誤")
+
+    def rows(self):
+        return self.launcher.js("[...document.querySelectorAll('#model-list .model')].map(r => r.dataset.file)")
+
+    def go(self, screen):
+        p = self.launcher
+        p.js("window.confirm = () => true")
+        p.js(f"LB.show('{screen}')")
+        p.wait(f"!document.querySelector('#scr-{screen}').hidden")
+        return p
+
+    def test_1_home(self):
+        p = self.go("menu")
+        self.assertIn("V", p.js("document.title"))
+        p.screenshot(SHOTS / "01_home.png")
+        self.no_errors(p)
+
+    def open_settings(self, tab):
+        """主選單的「環境設定」打開共用視窗，切到 tab。"""
+        p = self.go("menu")
+        p.click("#scr-menu #btn-env")
+        p.wait("document.querySelector('#dlg-env').open")
+        p.click(f'#dlg-env .tabs [data-tab="{tab}"]')
+        p.wait(f"!document.querySelector('#dlg-env [data-tabpane=\"{tab}\"]').hidden")
+        return p
+
+    def close_settings(self, p):
+        p.click("#dlg-env #btn-env-close")
+        p.wait("!document.querySelector('#dlg-env').open")
+
+    def test_2_models_filter_sort(self):
+        p = self.open_settings("models")
+        p.wait("document.querySelectorAll('#model-list .model').length > 0")
+        everything = self.rows()
+        self.assertGreater(len(everything), 3)
+        groups = p.js("[...document.querySelectorAll('#model-list .model-group > summary')].map(s => s.firstChild.textContent)")
+        self.assertIn("Gemma 4", groups)
+        p.screenshot(SHOTS / "02_models.png")
+
+        p.set_value("#model-show", "fit", "change")
+        fit = self.rows()
+        self.assertTrue(0 < len(fit) < len(everything), fit)      # 假的 4 GB 顯示卡：只有小模型
+        p.set_value("#model-show", "uncensored", "change")
+        unc = self.rows()
+        self.assertTrue(unc and len(unc) < len(everything))
+        p.set_value("#model-show", "all", "change")
+        p.set_value("#model-search", "Qwen4")
+        self.assertTrue(self.rows() and all("Qwen4" in f for f in self.rows()))
+        p.set_value("#model-search", "沒有這種模型")
+        self.assertEqual(self.rows(), [])
+        self.assertTrue(p.js("!!document.querySelector('#model-list .model-empty')"))
+        p.set_value("#model-search", "")
+        p.set_value("#model-sort", "size", "change")
+        sizes = self.rows()
+        self.assertEqual(len(sizes), len(everything))
+        # 預設清單的模型沒有「編輯」「移出清單」
+        self.assertEqual(p.js("document.querySelectorAll('#model-list button[data-act=\"edit\"], "
+                              "#model-list button[data-act=\"remove\"]').length"), 0)
+        # 收合群組
+        p.click("#model-list .model-group > summary")
+        self.assertFalse(p.js("document.querySelector('#model-list .model-group').open"))
+        p.click("#model-list .model-group > summary")
+        p.set_value("#model-sort", "rec", "change")
+        self.no_errors(p)
+
+    def test_3_import_edit_remove(self):
+        p = self.open_settings("models")
+        p.click("#dlg-env #btn-open-import")                           # 加入模型改為小視窗
+        p.wait("document.querySelector('#dlg-model-import').open")
+        p.screenshot(SHOTS / "07_settings_import.png")
+        p.set_value("#imp-path", str(self.model))
+        p.set_value("#imp-name", "外部測試模型")
+        p.js("document.querySelector('#imp-path').scrollIntoView({block: 'center'})")
+        p.screenshot(SHOTS / "03_import_form.png")
+        p.click("#btn-imp-model")
+        sel = '#model-list .model[data-file="外部模型.gguf"]'
+        p.wait(f"document.querySelector('{sel}')")
+        self.assertIn("外部檔案", p.js(f"document.querySelector('{sel}').textContent"))
+        self.assertFalse(p.js("document.querySelector('#dlg-model-import').open"))   # 加入成功後小視窗自動關閉
+        self.assertIn("已加入", p.js("document.querySelector('#dlg-env #model-msg').textContent"))
+        p.screenshot(SHOTS / "03_imported.png")
+        # 編輯
+        p.click(f'{sel} button[data-act="edit"]')
+        p.wait(f"document.querySelector('{sel} .edit input[name=\"name\"]')")
+        self.assertFalse(p.js(f"!!document.querySelector('{sel} .edit input[name=\"url\"]')"), "本機檔案沒有網址欄")
+        p.set_value(f'{sel} .edit input[name="name"]', "改過的名稱")
+        p.set_value(f'{sel} .edit input[name="family"]', "測試系列")
+        p.screenshot(SHOTS / "04_edit.png")
+        p.click(f"{sel} .edit button.primary")
+        p.wait(f"document.querySelector('{sel} .title') && "
+               f"document.querySelector('{sel} .title').textContent.includes('改過的名稱')")
+        groups = p.js("[...document.querySelectorAll('#model-list .model-group > summary')].map(s => s.firstChild.textContent)")
+        self.assertIn("測試系列", groups)
+        # 外部檔案沒有「刪除」按鈕；移出清單（確認框自動按確定）
+        self.assertFalse(p.js(f"!!document.querySelector('{sel} button[data-act=\"delete\"]')"))
+        p.js("window.confirm = () => true")
+        p.click(f'{sel} button[data-act="remove"]')
+        p.wait(f"!document.querySelector('{sel}')")
+        self.assertTrue(self.model.exists(), "移出清單不能刪除電腦上的檔案")
+        self.close_settings(p)
+        self.no_errors(p)
+
+    def test_3b_settings_instant_save(self):
+        """環境設定即時寫入 config.json；遊戲設定立即作用在遊戲畫面；ⓘ 說明與折疊標題。"""
+        disk = lambda: json.loads(self.cfg.read_text(encoding="utf-8"))  # noqa: E731
+        p = self.open_settings("params")
+        self.assertGreater(p.js("document.querySelectorAll('#dlg-env .info').length"), 3)   # 說明改為 ⓘ
+        p.screenshot(SHOTS / "07_settings_params.png")
+        # 數字欄：停止輸入約 1 秒後寫入
+        p.set_value('#dlg-env #env-form input[name="game.memory.summary_chunk"]', "7")
+        p.wait("document.querySelector('#dlg-env #env-saved').textContent.includes('已儲存')", 5)
+        self.assertEqual(disk()["game"]["memory"]["summary_chunk"], 7)
+        self.assertTrue(disk()["setup"]["params_done"])                 # 改過參數＝完成首次參數設定
+        # 不合法的值：欄位標紅、不寫入
+        p.set_value('#dlg-env #env-form input[name="game.memory.summary_chunk"]', "999", "change")
+        self.assertTrue(p.js("document.querySelector('#dlg-env .field[data-key=\"game.memory.summary_chunk\"]').classList.contains('bad')"))
+        self.assertEqual(disk()["game"]["memory"]["summary_chunk"], 7)
+        p.set_value('#dlg-env #env-form input[name="game.memory.summary_chunk"]', "4", "change")
+        # 下次啟動才生效的欄位：提示
+        p.click('#dlg-env #env-form input[name="web.open_browser"]')
+        p.wait("!document.querySelector('#dlg-env #env-next').hidden", 5)
+        p.click('#dlg-env #env-form input[name="web.open_browser"]')
+        # 折疊：收合狀態記在瀏覽器
+        p.click("#dlg-env #env-form fieldset legend .fold")
+        self.assertTrue(p.js("document.querySelector('#dlg-env #env-form fieldset').classList.contains('folded')"))
+        p.click("#dlg-env #env-form fieldset legend .fold")
+        # 介面設定：拉霸與數字欄同步
+        p.click('#dlg-env .tabs [data-tab="ui"]')
+        p.set_value('#dlg-env #ui-form .field[data-key="ui.story_font_size"] input[type=range]', "20")
+        self.assertEqual(p.js("document.querySelector('#dlg-env #ui-form input[name=\"ui.story_font_size\"]').value"), "20")
+        zoom = int(p.js("document.querySelector('#dlg-env #ui-form input[name=\"ui.font_size\"]').value")) / 14
+        self.assertEqual(p.js("document.documentElement.style.getPropertyValue('--story-size')"), f"{20 / zoom:.2f}px")   # 立即預覽
+        p.set_value('#dlg-env #ui-form .field[data-key="ui.story_font_size"] input[type=range]', "16", "change")
+        self.close_settings(p)
+        # 遊戲畫面的「設定」打開同一個視窗的「遊戲」分頁；關掉成功率立即作用（不必重開局）
+        p = self.go("game")
+        p.wait("document.querySelector('#scr-game #story').children.length > 0", 20)
+        p.click("#scr-game #btn-settings")
+        p.wait("document.querySelector('#dlg-env').open && !document.querySelector('#dlg-env [data-tabpane=\"game\"]').hidden")
+        p.js("document.querySelector('#dlg-env #env-saved').textContent = ''")
+        p.click('#dlg-env #game-form input[name="game.show_chance"]')
+        p.wait("document.querySelector('#dlg-env #env-saved').textContent.includes('已儲存')", 5)
+        self.assertFalse(disk()["game"]["show_chance"])
+        self.assertFalse(p.js("LB.api('/api/state').then(v => v.settings.show_chance)"))
+        p.js("document.querySelector('#dlg-env #env-saved').textContent = ''")
+        p.click('#dlg-env #game-form input[name="game.show_chance"]')
+        p.wait("document.querySelector('#dlg-env #env-saved').textContent.includes('已儲存')", 5)
+        p.screenshot(SHOTS / "07_settings_game.png")
+        self.close_settings(p)
+        self.assertTrue(disk()["game"]["show_chance"])
+        self.no_errors(p)
+
+    def test_4_game(self):
+        p = self.go("game")
+        g = "document.querySelector('#scr-game')"
+        p.wait(f"{g}.querySelector('#player-name').textContent && {g}.querySelectorAll('#here-things [data-ref], #npcs [data-ref]').length > 0", 20)
+        # 點地點：跳出行動選單，選第一個行動（例如檢視）
+        n = p.js(f"{g}.querySelector('#story').children.length")
+        p.click("#scr-game #here-name")                     # 左欄的地點名稱（原狀態列的 📍 按鈕）
+        p.wait(f"!{g}.querySelector('#menu-pop').hidden && {g}.querySelectorAll('#menu-pop .pop-item:not(:disabled)').length > 0")
+        self.assertIn("其他", p.js(f"{g}.querySelector('#menu-pop').textContent"))
+        p.screenshot(SHOTS / "05_game_menu.png")
+        p.click("#scr-game #menu-pop .pop-item:not(:disabled)")
+        p.wait(f"{g}.querySelector('#story').children.length > {n} && !{g}.querySelector('#btn-undo').disabled", 15)
+        # 點人物也有選單
+        p.click("#scr-game #npcs [data-ref]")
+        p.wait(f"!{g}.querySelector('#menu-pop').hidden")
+        p.screenshot(SHOTS / "05_game.png")
+        p.js(f"{g}.querySelector('#menu-pop').hidden = true")
+        # 三欄式：左欄主角與地點、右欄在場人物；人物卡只有狀態，滑鼠移上去顯示雙向關係
+        self.assertTrue(p.js(f"!!{g}.querySelector('#col-left #player-card .stat') && !!{g}.querySelector('#col-right #npcs .ccard')"))
+        self.assertFalse(p.js(f"!!{g}.querySelector('#loc-btn')"))
+        p.js(f"{g}.querySelector('#npcs .ccard').dispatchEvent(new MouseEvent('mouseenter'))")
+        p.wait(f"!{g}.querySelector('#rel-tip').hidden")
+        self.assertIn("→", p.js(f"{g}.querySelector('#rel-tip').textContent"))
+        self.assertEqual(p.js(f"getComputedStyle({g}.querySelector('#rel-tip')).pointerEvents"), "none")
+        p.screenshot(SHOTS / "05_game_reltip.png")
+        p.js(f"{g}.querySelector('#npcs .ccard').dispatchEvent(new MouseEvent('mouseleave'))")
+        # 時段格子依天色上色（赤焰龍谷有 day_start），滑鼠提示有約略時刻
+        self.assertTrue(p.js(f"{g}.querySelector('#clock .slots i').className.includes('sky-')"))
+        self.assertIn("約 05:00", p.js(f"{g}.querySelector('#clock .slots i').title"))
+        # 右欄收合再展開（記在瀏覽器）；面板標題可折疊
+        p.click('#scr-game .col[data-col="right"] .col-toggle')
+        self.assertTrue(p.js(f"{g}.querySelector('#col-right').classList.contains('closed')"))
+        p.click('#scr-game .col[data-col="right"] .col-toggle')
+        self.assertFalse(p.js(f"{g}.querySelector('#col-right').classList.contains('closed')"))
+        # 視窗太窄（換算縮放後不到 1000px）時左欄自動收合，恢復後展開
+        p.js("document.body.style.zoom = '1.4'; dispatchEvent(new Event('resize'))")
+        self.assertTrue(p.js(f"{g}.querySelector('#col-left').classList.contains('closed')"))
+        p.js("document.body.style.zoom = ''; dispatchEvent(new Event('resize'))")
+        self.assertFalse(p.js(f"{g}.querySelector('#col-left').classList.contains('closed')"))
+        p.click('#scr-game [data-panel="memory"] > h3 .fold')
+        self.assertTrue(p.js(f"{g}.querySelector('[data-panel=\"memory\"]').classList.contains('folded')"))
+        p.click('#scr-game [data-panel="memory"] > h3 .fold')
+        p.js("document.body.click()")
+        p.click("#scr-game #btn-undo")
+        p.wait(f"{g}.querySelector('#story').children.length === {n}", 10)
+        self.no_errors(p)
+
+    def test_4b_game_features(self):
+        """回合分隔線、彈出選單貼邊不超出視窗（含縮放）、人物池與安排出場、人物資料對話框、匯出分頁。"""
+        p = self.go("game")
+        g = "document.querySelector('#scr-game')"
+        p.wait(f"{g}.querySelector('#player-name').textContent && {g}.querySelector('#story .turn .sep')", 20)
+        self.assertIn("──", p.js(f"{g}.querySelector('#story .turn .sep').textContent"))
+        # 彈出選單：放在四個角落的假對象，各種縮放倍率都要整個留在視窗內
+        inside = ("(() => { const r = document.querySelector('#scr-game #menu-pop').getBoundingClientRect();"
+                  " return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()")
+        for zoom in ("0.8", "1.5"):
+            p.js(f"document.documentElement.style.setProperty('--ui-zoom', '{zoom}')")
+            for pos in ("right:0;bottom:0", "left:0;top:0", "right:0;top:0", "left:0;bottom:0"):
+                with self.subTest(zoom=zoom, pos=pos):
+                    p.js(f"(() => {{ const b = document.createElement('button'); b.id = 'edge'; b.dataset.ref = 'self';"
+                         f" b.textContent = '邊'; b.style.cssText = 'position:fixed;{pos};z-index:5';"
+                         f" document.querySelector('#scr-game').append(b); }})()")
+                    p.js("document.querySelector('#edge').click()")
+                    p.wait(f"!{g}.querySelector('#menu-pop').hidden")
+                    self.assertTrue(p.js(inside), p.js("JSON.stringify(document.querySelector('#scr-game #menu-pop').getBoundingClientRect())"))
+                    if zoom == "1.5" and pos.startswith("right:0;bottom"):
+                        p.screenshot(SHOTS / "07_menu_edge_zoom.png")
+                    p.js("document.querySelector('#edge').remove(); document.body.click()")
+        p.js("document.documentElement.style.removeProperty('--ui-zoom')")
+        # 人物池：安排出場（排隊顯示在輸入區上方，可以取消）
+        p.wait(f"{g}.querySelector('#pool .pool-row button')")
+        p.click("#scr-game #pool .pool-row button")
+        p.wait(f"{g}.querySelector('#dlg-summon').open")
+        p.click("#scr-game #summon-quick button")
+        p.click("#scr-game #summon-ok")
+        p.wait(f"!{g}.querySelector('#summons').hidden && {g}.querySelector('#pool .pool-row.queued')")
+        self.assertIn("巧遇", p.js(f"{g}.querySelector('#summons').textContent"))
+        p.screenshot(SHOTS / "08_summon.png")
+        p.click("#scr-game #summons button")
+        p.wait(f"{g}.querySelector('#summons').hidden")
+        # 詳細資訊：預設唯讀；「修改」才有輸入欄，改簡介後儲存回到唯讀，內容是新的
+        open_card = (f"[...{g}.querySelectorAll('#menu-pop .pop-item.extra')]"
+                     ".find(b => b.textContent.startsWith('詳細資訊')).click()")
+        p.click("#scr-game #pool [data-ref]")
+        p.wait(f"!{g}.querySelector('#menu-pop').hidden && {g}.querySelector('#menu-pop .pop-item.extra')")
+        p.js(open_card)
+        p.wait(f"{g}.querySelector('#dlg-card').open && {g}.querySelectorAll('#card-body .kv').length > 0")
+        self.assertEqual(p.js(f"{g}.querySelectorAll('#card-body input, #card-body textarea').length"), 0)   # 唯讀
+        self.assertIn("立場", p.js(f"{g}.querySelector('#card-body').textContent"))
+        p.screenshot(SHOTS / "09_card.png")
+        p.click("#scr-game #card-edit")
+        p.wait(f"{g}.querySelectorAll('#card-body input[type=number]').length > 0")
+        self.assertTrue(p.js(f"!!{g}.querySelector('#card-body [data-factions]')"))   # 陣營勾選
+        p.screenshot(SHOTS / "09_card_edit.png")
+        p.set_value('#scr-game #card-body [data-field="brief"]', "測試用簡介")
+        p.set_value("#scr-game #card-body input[type=number]", "")
+        p.click("#scr-game #card-save")
+        p.wait(f"!{g}.querySelector('#card-error').hidden")            # 數值空白：不送出
+        p.set_value("#scr-game #card-body input[type=number]", p.js(f"{g}.querySelector('#card-body input[type=number]').dataset.orig"))
+        p.click("#scr-game #card-save")
+        p.wait(f"{g}.querySelector('#card-save').hidden && {g}.querySelector('#card-body').textContent.includes('測試用簡介')")
+        p.js(f"{g}.querySelector('#dlg-card').close()")
+        p.click("#scr-game #pool [data-ref]")
+        p.wait(f"{g}.querySelector('#menu-pop .pop-item.extra')")
+        p.js(open_card)
+        p.wait(f"{g}.querySelector('#dlg-card').open && {g}.querySelector('#card-body').textContent.includes('測試用簡介')")
+        p.js(f"{g}.querySelector('#dlg-card').close()")
+        # 存檔對話框的「匯出故事」分頁
+        p.click('#scr-game [data-open="dlg-saves"]')
+        p.click('#scr-game #dlg-saves .tabs [data-tab="export"]')
+        p.wait(f"!{g}.querySelector('#dlg-saves .tab[data-tab=\"export\"]').hidden")
+        p.click("#scr-game #btn-export")
+        p.wait(f"{g}.querySelector('#export-result').textContent.includes('已匯出')")
+        name = p.js(f"{g}.querySelector('#export-result span').textContent").split("\\")[-1].strip()
+        p.screenshot(SHOTS / "10_export.png")
+        (_paths.DATA / "exports" / name).unlink()
+        p.js(f"{g}.querySelector('#dlg-saves').close()")
+        self.api_new()
+        self.no_errors(p)
+
+    def test_4d_weather_combo_send_off(self):
+        """0.6.0：狀態列的天氣（滑鼠提示季節）、目送離去與離開佇列、組合互動（從人物或背包的物品點）。"""
+        api = self.srv.api
+        g = "document.querySelector('#scr-game')"
+        ready = f"{g}.querySelector('#player-name').textContent"
+        # 目送離去：安排出場的巴林來到酒館後，卡片選單有「目送離去」，排進離開佇列、可以取消
+        api("/api/new", {})
+        api("/api/summon", {"npc": "巴林"})
+        api("/api/turn", {"action": "等待", "target": "here"})
+        self.go("menu")
+        p = self.go("game")
+        p.wait(f"{ready} && {g}.querySelector('#npcs [data-ref=\"npc:巴林\"]')", 20)
+        w = p.js(f"{g}.querySelector('#clock .weather').textContent")
+        self.assertIn(w, {"晴", "多雲", "霧", "細雨"})
+        self.assertIn("秋", p.js(f"{g}.querySelector('#clock .weather').title"))
+        p.click('#scr-game #npcs [data-ref="npc:巴林"]')
+        p.wait(f"!{g}.querySelector('#menu-pop').hidden")
+        p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item.extra')].find(b => b.textContent === '目送離去').click()")
+        p.wait(f"!{g}.querySelector('#summons').hidden && {g}.querySelector('#summons').textContent.includes('下一回合離開')")
+        self.assertIn("巴林", p.js(f"{g}.querySelector('#summons').textContent"))
+        p.screenshot(SHOTS / "13_send_off.png")
+        p.click('#scr-game #npcs [data-ref="npc:巴林"]')
+        p.wait(f"!{g}.querySelector('#menu-pop').hidden")
+        p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item.extra')].find(b => b.textContent === '取消目送離去').click()")
+        p.wait(f"{g}.querySelector('#summons').hidden")
+        # 組合互動：第二章龍巢決戰，有聖水時點紅龍或點背包的聖水都能「潑灑聖水」
+        api("/api/new", {"scenario": f"{_paths.WORLD}.屠龍遠征"})
+        for to in ("斷崖山道", "燼滅龍巢"):
+            api("/api/turn", {"action": "前往", "target": "exit:" + to})
+        api("/api/turn", {"action": "挑戰遠古紅龍", "target": "npc:伊格尼斯"})
+        api("/api/card", {"id": "亞瑟", "stats": {"inv.聖水": 2}})
+        self.go("menu")
+        p = self.go("game")
+        p.wait(f"{ready} && {g}.querySelector('[data-ref=\"item:聖水\"]')", 20)
+        self.assertEqual(p.js(f"{g}.querySelector('#clock .weather').textContent"), "灼熱")
+        p.click('#scr-game [data-ref="item:聖水"]')
+        p.wait(f"!{g}.querySelector('#menu-pop').hidden")
+        self.assertIn("潑灑聖水…", p.js(f"{g}.querySelector('#menu-pop').textContent"))
+        p.js("document.body.click()")
+        n = p.js(f"{g}.querySelector('#story').children.length")
+        p.click('#scr-game #npcs [data-ref="npc:伊格尼斯"]')
+        p.wait(f"!{g}.querySelector('#menu-pop').hidden")
+        p.screenshot(SHOTS / "14_combo.png")
+        p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item')].find(b => b.textContent.startsWith('潑灑聖水')).click()")
+        p.wait(f"{g}.querySelector('#story').children.length > {n} && {g}.querySelector('#story').textContent.includes('（聖水）')", 15)
+        self.assertEqual(next(t["count"] for t in api("/api/state")["player"]["items"] if t["name"] == "聖水"), 1)
+        self.api_new()
+        self.no_errors(p)
+
+    def api_new(self):
+        """把測試改過的局面換掉（人物簡介、排隊）：開新局。"""
+        self.srv.api("/api/new", {})
+
+    def test_4c_new_game_preview(self):
+        p = self.go("menu")
+        p.click('#scr-menu [data-panel="new"]')
+        p.wait("!document.querySelector('#new-preview').hidden", 10)
+        self.assertIn("起始地點", p.js("document.querySelector('#new-preview').textContent"))
+        p.screenshot(SHOTS / "11_new_preview.png")
+        self.no_errors(p)
+
+    def test_5_workshop(self):
+        p = self.go("workshop")
+        p.wait("document.querySelector('#scr-workshop').innerText.includes('赤焰龍谷')", 20)
+        # 逐一打開左邊樹狀的每個節點（世界設定、人物、地點、行動、事件、劇本設定……），表單都要畫得出來、沒有錯誤
+        p.wait("document.querySelectorAll('#scr-workshop button.node').length > 10", 10)
+        # 驗證結果（{ok, errors:[{file, path, field_path, msg}]}）：範例世界通過，檔案樹沒有紅點
+        p.wait("document.querySelector('#scr-workshop #val-summary').textContent === '驗證通過'", 10)
+        self.assertEqual(p.js("document.querySelectorAll('#scr-workshop #tree .node.invalid').length"), 0)
+        keys = p.js("[...document.querySelectorAll('#scr-workshop button.node')].map(b => b.dataset.key)")
+        self.assertGreater(len(keys), 10)
+        for k in keys:
+            with self.subTest(node=k):
+                p.click(f'#scr-workshop button.node[data-key="{k}"]')
+                p.wait(f"document.querySelector('#scr-workshop button.node[data-key=\"{k}\"]').classList.contains('active')", 10)
+                if p.js("!!document.querySelector('#scr-workshop .litem')"):   # 清單：打開第一筆的表單
+                    p.click("#scr-workshop .litem")
+                    if "actions" in k:
+                        p.screenshot(SHOTS / "06_workshop_action.png")
+                if "#world" in k:
+                    p.screenshot(SHOTS / "06_workshop_world.png")
+                self.no_errors(p)
+        p.screenshot(SHOTS / "06_workshop.png")
+        self.go("menu")
+        self.no_errors(p)
+
+    def test_6_workshop_autosave(self):
+        """工坊：自動存檔、撤銷／重做、還原到開啟時、陣營立場表、驗證錯誤標紅欄位、劇本的新元件。
+        在複製出來的測試世界裡修改，結束時刪掉。"""
+        wid = "UI測試世界"
+        wdir = _paths.DATA / "worlds" / wid
+        shutil.rmtree(wdir, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, wdir, True)
+        w = "document.querySelector('#scr-workshop')"
+        p = self.go("workshop")
+        p.wait(f"{w}.querySelectorAll('button.node').length > 10", 20)
+        p.click("#scr-workshop #btn-new-world")
+        p.wait(f"{w}.querySelector('#dlg-new').open")
+        p.set_value("#scr-workshop #new-name", wid)
+        p.set_value("#scr-workshop #new-from", "赤焰龍谷", "change")
+        p.click("#scr-workshop #new-ok")
+        p.wait(f"{w}.querySelector('#world').value === '{wid}' && {w}.querySelector('#doc-path').textContent.endsWith('world.json')", 15)
+        p.js("window.confirm = () => true")
+
+        def world_json():
+            return json.loads((wdir / "world.json").read_text(encoding="utf-8"))
+
+        def stance(a, b):
+            fs = {f["name"]: f.get("stances", {}) for f in world_json()["factions"]}
+            return fs[a].get(b) or fs[b].get(a) or "中立"
+
+        def wait_file(cond, what):
+            end = time.monotonic() + 8
+            while not cond():
+                if time.monotonic() > end:
+                    self.fail("等待自動存檔逾時：" + what)
+                time.sleep(0.1)
+
+        # 陣營立場表：4 個陣營 → 6 格；改精靈—矮人為敵對，約 1 秒後自動存檔
+        self.assertEqual(p.js(f"{w}.querySelectorAll('.stances select').length"), 6)
+        p.set_value('#scr-workshop .stances select[data-pair="精靈|矮人"]', "敵對", "change")
+        self.assertFalse(p.js(f"{w}.querySelector('#dirty').hidden"))       # 存檔中…
+        wait_file(lambda: stance("精靈", "矮人") == "敵對", "立場")
+        p.wait(f"{w}.querySelector('#dirty').hidden && !{w}.querySelector('#btn-undo').disabled")
+        p.js(f"{w}.querySelector('.stances').scrollIntoView({{block: 'center'}})")
+        p.screenshot(SHOTS / "06_workshop_stances.png")
+        p.click("#scr-workshop #btn-undo")                                    # 撤銷 → 檔案回到原樣
+        wait_file(lambda: stance("精靈", "矮人") == "中立", "撤銷")
+        p.wait(f"!{w}.querySelector('#btn-redo').disabled")
+        p.js("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'y', ctrlKey: true}))")   # Ctrl+Y 重做
+        wait_file(lambda: stance("精靈", "矮人") == "敵對", "重做")
+        p.wait(f"!{w}.querySelector('#btn-revert').disabled")
+        p.click("#scr-workshop #btn-revert")                                  # 還原到開啟時
+        wait_file(lambda: stance("精靈", "矮人") == "中立", "還原到開啟時")
+        p.wait(f"{w}.querySelector('#btn-revert').disabled")
+        # 驗證錯誤標紅：人物的陣營寫了不存在的陣營 → 檔案樹紅點、編輯區列出問題、表單的「陣營」欄位標紅
+        p.click('#scr-workshop button.node[data-path="chr_莉莉絲.json"]')
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('chr_莉莉絲.json')")
+        self.assertIn("（主要）", p.js(f"getComputedStyle({w}.querySelector('.multi label.primary'), '::after').content"))
+        p.click('#scr-workshop #mode [data-mode="json"]')
+        data = json.loads(p.js(f"{w}.querySelector('textarea.json').value"))
+        data["factions"] = ["不存在的陣營"]
+        p.set_value("#scr-workshop textarea.json", json.dumps(data, ensure_ascii=False))
+        p.wait(f"{w}.querySelector('#val-summary').classList.contains('bad')", 10)
+        p.click('#scr-workshop #mode [data-mode="form"]')
+        p.wait(f"{w}.querySelector('.field.invalid[data-fp=\"factions\"]') && !{w}.querySelector('#doc-issues').hidden")
+        self.assertTrue(p.js(f"{w}.querySelector('button.node[data-path=\"chr_莉莉絲.json\"]').classList.contains('invalid')"))
+        p.screenshot(SHOTS / "06_workshop_invalid.png")
+        p.click("#scr-workshop #btn-undo")
+        p.wait(f"{w}.querySelector('#val-summary').textContent === '驗證通過' && !{w}.querySelector('.field.invalid')", 10)
+        # 劇本：物品數量元件、開局即同行；赤焰龍谷有月份 → 開局日期是「月（下拉，月份物件的名稱）／日」
+        p.click('#scr-workshop button.node[data-key="scn_集結啟程.json#scenario"]')
+        p.wait(f"{w}.querySelector('[data-fp=\"start.items\"] .counts select')")
+        self.assertEqual(p.js(f"{w}.querySelector('[data-fp=\"start.items\"] .counts select').value"), "治療藥水")
+        self.assertTrue(p.js(f"!!{w}.querySelector('[data-fp=\"start.party\"] .multi') && !!{w}.querySelector('[data-fp=\"start.date\"]')"))
+        self.assertEqual(p.js(f"{w}.querySelector('[data-fp=\"start.month\"] select').selectedOptions[0].textContent"), "紅葉月")
+        self.assertFalse(p.js(f"!!{w}.querySelector('[data-fp=\"start.day_of_year\"]')"))
+        p.set_value('#scr-workshop [data-fp="start.items"] .counts input[type=number]', "3")
+        wait_file(lambda: json.loads((wdir / "scn_集結啟程.json").read_text(encoding="utf-8"))["start"]["items"] == {"治療藥水": 3, "金幣": 30}, "起始物品")
+        p.js(f"{w}.querySelector('[data-fp=\"start.month\"]').scrollIntoView({{block: 'center'}})")
+        p.screenshot(SHOTS / "06_workshop_scenario.png")
+        # 檔案樹分成主要人物、配角；換回赤焰龍谷
+        self.assertTrue(p.js(f"[...{w}.querySelectorAll('#tree .ghead')].some(h => h.textContent.startsWith('配角'))"))
+        p.set_value("#scr-workshop #world", "赤焰龍谷", "change")
+        p.wait(f"{w}.querySelector('#val-summary').textContent === '驗證通過'", 10)
+        self.go("menu")
+        self.no_errors(p)
+
+if __name__ == "__main__":
+    unittest.main()

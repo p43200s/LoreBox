@@ -1,0 +1,406 @@
+"""曆法與時間：把遊戲內的「第幾天、第幾個時段、第幾刻」換算成年月日，計算經過的時間與人物年齡。
+
+world.json：
+"calendar": {
+    "time_slots": ["清晨", ...],        必填：一天的時段
+    "day_start": 5,                      選填：第一個時段從幾點開始（0～23）；時段平均分配一天 24 小時，
+                                         畫面依此替時段格子上天色、顯示約略時刻（沒寫時不顯示）
+    "ticks": 8,                          選填：每個時段的小刻度數（0～999，預設 0＝不分刻度）
+    "tick_unit": "刻",                   選填：小刻度的單位名稱（預設「刻」）
+    "time_mult": "1 - player.skills.x / 200",   選填：所有行動耗時的倍率（運算式）
+    "era": "永寧",                       選填：紀元名稱
+    "days_per_year": 360,                選填：沒寫 months 時的一年天數（預設 360）
+    "months": [{"name": "正月", "days": 30, "season": "春", "weather": {...}}, ...]
+                                         選填：月份；有寫時一年天數＝各月相加。season（季節名稱）、
+                                         weather（天氣權重，覆寫季節的權重）選填
+    "seasons": {"春": {"desc": "乍暖還寒", "weather": {"晴": 6, "雨": 3, "雷雨": 1}}, ...}
+                                         選填：季節的說明與天氣權重（相對比例）；季節依附月份，需要 months
+    "weather": {"晴": 6, "雨": 3},       選填：全年通用的天氣權重（沒有月份的世界也能用）
+    "format": "{era}{year_cn}年{month}{day_cn}・{slot}{tick_text}"   選填：時間顯示格式
+}
+劇本（scn_<劇本>.json）的 start：{"year": 12, "month": 3, "date": 5, "day": 1, "slot": 3, "tick": 0}
+    year／month／date 是開場日期（month、date 從 1 起算；沒有 months 時用 "day_of_year"）；
+    day 是故事的第幾天（state 內的計數器），slot 是時段，tick 是時段內的第幾刻（都從 0 起算）。
+
+時間是一條直線：每個時段的刻度數都一樣，總刻度＝（天 × 時段數＋時段）× 每時段刻度＋刻度。
+ticks 為 0 時內部當作每個時段 1 刻（per_slot＝1），畫面不顯示刻度，行動只能以時段為單位前進。
+
+天氣權重的優先順序：月份的 weather → 季節的 weather → calendar.weather；都沒有＝這一天沒有天氣。
+天氣名稱就是權重裡出現過的名字（不另設天氣定義表）。地點固定天氣與骰天氣的時機由 game_state 處理。
+
+人物卡的 age 是開場年齡；birthday 選填，可寫 [月, 日] 或一年中的第幾天。沒寫生日的人在每年第一天長一歲。
+
+格式可用的欄位：{era} {year} {year_cn} {month}（月名）{month_no} {date} {day_cn}（初五）{day_of_year} {n}（故事第幾天）
+{season}（季節名稱，沒有季節時是空字串）{slot} {tick} {tick_cn} {tick_unit} {tick_text}（「三刻」；不分刻度或第 0 刻時是空字串）
+"""
+from dataclasses import dataclass, field
+
+CN_DIGITS = "〇一二三四五六七八九"
+FIELDS = ("era", "year", "year_cn", "month", "month_no", "date", "day_cn", "day_of_year", "n", "season", "slot",
+          "tick", "tick_cn", "tick_unit", "tick_text")
+MAX_TICKS = 999
+MONTH_KEYS = ("name", "days", "season", "weather")
+SEASON_KEYS = ("desc", "weather")
+
+
+def cn_number(n: int) -> str:
+    """0～9999 轉中文數字：12 → 十二、105 → 一百〇五。"""
+    if n < 0:
+        return "負" + cn_number(-n)
+    if n < 10:
+        return CN_DIGITS[n]
+    if n < 20:
+        return "十" + (CN_DIGITS[n % 10] if n % 10 else "")
+    if n >= 10000:
+        return str(n)
+    out, zero = "", False
+    for value, unit in ((1000, "千"), (100, "百"), (10, "十"), (1, "")):
+        d = n // value % 10
+        if d:
+            if zero:
+                out += "〇"
+            out += CN_DIGITS[d] + unit
+            zero = False
+        elif out:
+            zero = True
+    return out
+
+
+def cn_day(d: int) -> str:
+    """月中日期：5 → 初五、15 → 十五、23 → 廿三、30 → 三十。"""
+    if d <= 10:
+        return "初" + ("十" if d == 10 else CN_DIGITS[d])
+    if d < 20:
+        return "十" + CN_DIGITS[d - 10]
+    if d == 20:
+        return "二十"
+    if d < 30:
+        return "廿" + CN_DIGITS[d - 20]
+    return cn_number(d)
+
+
+def _hhmm(hours: float) -> str:
+    m = int(round(hours * 60)) % (24 * 60)
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def _is_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _weights(w) -> dict[str, float] | None:
+    """天氣權重 → {名稱: 權重}（只留合法的項目）；不是物件或沒有正權重時回傳 None。"""
+    if not isinstance(w, dict):
+        return None
+    out = {k: float(v) for k, v in w.items()
+           if isinstance(k, str) and k.strip() and isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0}
+    return out if any(out.values()) else None
+
+
+def check_weights(w, where: str, errors: list[str]) -> None:
+    """驗證一組天氣權重：{天氣名稱: 權重}，權重是 0 以上的數字，至少一個大於 0。"""
+    if not isinstance(w, dict):
+        errors.append(f"{where}：天氣權重必須是物件，例如 {{\"晴\": 6, \"雨\": 3}}")
+        return
+    if not w:
+        errors.append(f"{where}：至少要寫一種天氣（不需要天氣時刪掉這個欄位）")
+        return
+    for k, v in w.items():
+        if not k.strip():
+            errors.append(f"{where}：天氣名稱不能是空白")
+        elif not (isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0):
+            errors.append(f"{where} 的 {k}：權重必須是 0 以上的數字")
+    if not _weights(w):
+        errors.append(f"{where}：至少要有一種天氣的權重大於 0")
+
+
+def pick_weather(weights: dict[str, float] | None, rng) -> str | None:
+    """依權重骰一種天氣（rng 是 random.Random，撤回／重播結果一致）；沒有權重時回傳 None。"""
+    if not weights:
+        return None
+    return rng.choices(list(weights), weights=list(weights.values()))[0]
+
+
+@dataclass
+class Month:
+    name: str
+    days: int
+    season: str = ""                            # 季節名稱（""＝不屬於任何季節）
+    weather: dict[str, float] | None = None     # 覆寫季節的天氣權重
+
+
+@dataclass
+class Calendar:
+    months: list[Month]             # 空串列＝不分月
+    days_per_year: int
+    era: str
+    fmt: str
+    dated: bool                     # 劇本有指定開場年份時才顯示日期
+    start_ordinal: int              # 開場那天的序號（年 × 一年天數 ＋ 一年中第幾天 − 1）
+    start_day: int                  # 開場那天的故事天數（start.day）
+    slots: int = 1                  # 一天幾個時段
+    ticks: int = 0                  # 每個時段的小刻度數（0＝不分刻度）
+    tick_unit: str = "刻"
+    day_start: int | None = None    # 第一個時段的起始時刻（0～23）；None＝不對應真實時刻
+    seasons: dict[str, dict] = field(default_factory=dict)   # 季節名稱 -> {"desc", "weather"}（依 world.json 的順序）
+    weather: dict[str, float] | None = None                  # 全年通用的天氣權重
+
+    @property
+    def per_slot(self) -> int:
+        """每個時段實際的刻度數（不分刻度時是 1）。"""
+        return max(self.ticks, 1)
+
+    @property
+    def per_day(self) -> int:
+        return self.slots * self.per_slot
+
+    @classmethod
+    def build(cls, cal: dict, start: dict) -> "Calendar":
+        cal = cal or {}
+        ticks = cal.get("ticks", 0)
+        ticks = ticks if isinstance(ticks, int) and not isinstance(ticks, bool) and 0 <= ticks <= MAX_TICKS else 0
+        months = [Month(str(m.get("name", "")), m["days"] if _is_int(m.get("days")) else 0,
+                        m["season"] if isinstance(m.get("season"), str) else "", _weights(m.get("weather")))
+                  for m in (cal.get("months") or []) if isinstance(m, dict)] if isinstance(cal.get("months"), list) else []
+        dpy = sum(m.days for m in months) if months else int(cal.get("days_per_year", 360))
+        seasons = cal.get("seasons") if isinstance(cal.get("seasons"), dict) else {}
+        seasons = {str(k): {"desc": str(v.get("desc", "")), "weather": _weights(v.get("weather"))}
+                   for k, v in seasons.items() if isinstance(v, dict)}
+        dated = "year" in start
+        year = int(start.get("year", 0))
+        if months and "month" in start:
+            doy = sum(m.days for m in months[: int(start["month"]) - 1]) + int(start.get("date", 1))
+        else:
+            doy = int(start.get("day_of_year", 1))
+        default_fmt = ("{era}{year}年{month}{date}日・{slot}{tick_text}" if months
+                       else "{era}{year}年第{day_of_year}日・{slot}{tick_text}") if dated else "第 {n} 天・{slot}{tick_text}"
+        return cls(months, dpy, str(cal.get("era", "")), cal.get("format") or default_fmt, dated,
+                   year * dpy + doy - 1, int(start.get("day", 1)),
+                   slots=len(cal.get("time_slots") or []) or 1, ticks=ticks, tick_unit=str(cal.get("tick_unit", "刻")),
+                   day_start=ds if isinstance(ds := cal.get("day_start"), int) and not isinstance(ds, bool)
+                   and 0 <= ds <= 23 else None, seasons=seasons, weather=_weights(cal.get("weather")))
+
+    # --- 時間的直線換算 ---
+
+    def to_ticks(self, day: int, slot: int, tick: int = 0) -> int:
+        """（天, 時段, 刻）→ 從第 0 天開始的總刻度。"""
+        return (day * self.slots + slot) * self.per_slot + tick
+
+    def from_ticks(self, total: int) -> tuple[int, int, int]:
+        """總刻度 → （天, 時段, 刻）。"""
+        slots_total, tick = divmod(total, self.per_slot)
+        day, slot = divmod(slots_total, self.slots)
+        return day, slot, tick
+
+    def duration(self, slots: int | float = 0, ticks: int | float = 0, mult: float = 1.0) -> int:
+        """耗時（時段數＋刻度數，乘上倍率）→ 刻度數。結果無條件進位；原本不是 0 的話至少 1 刻。"""
+        raw = slots * self.per_slot + ticks
+        if raw <= 0:
+            return 0
+        scaled = raw * max(mult, 0)
+        whole = int(scaled)
+        return max(1, whole + (1 if scaled > whole else 0))
+
+    def tick_text(self, tick: int) -> str:
+        if not self.ticks or not tick:
+            return ""
+        return cn_number(tick) + self.tick_unit
+
+    def slot_hours(self) -> list[dict] | None:
+        """每個時段的約略起訖時刻（day_start 有寫時）：[{"start": 5.0, "end": 7.0, "text": "05:00–07:00"}]，
+        時刻以小時計（可有小數，跨午夜時 end 也在 0～24 之內）。沒寫 day_start 時回傳 None。"""
+        if self.day_start is None:
+            return None
+        span = 24 / self.slots
+        out = []
+        for i in range(self.slots):
+            a = (self.day_start + i * span) % 24
+            b = (a + span) % 24
+            out.append({"start": round(a, 4), "end": round(b, 4), "text": f"{_hhmm(a)}–{_hhmm(b)}"})
+        return out
+
+    # --- 換算 ---
+
+    def ordinal(self, day: int) -> int:
+        return self.start_ordinal + day - self.start_day
+
+    def date(self, day: int) -> dict:
+        o = self.ordinal(day)
+        year, doy = divmod(o, self.days_per_year)
+        doy += 1
+        month_no, month, date = 0, "", doy
+        rest = doy
+        for i, m in enumerate(self.months):
+            if rest <= m.days:
+                month_no, month, date = i + 1, m.name, rest
+                break
+            rest -= m.days
+        return {"year": year, "day_of_year": doy, "month_no": month_no, "month": month, "date": date}
+
+    # --- 季節與天氣 ---
+
+    def _month(self, day: int) -> Month | None:
+        no = self.date(day)["month_no"]
+        return self.months[no - 1] if no else None
+
+    def season(self, day: int) -> str:
+        """這一天的季節名稱（沒有季節時是 ""）。"""
+        m = self._month(day)
+        return m.season if m and m.season in self.seasons else ""
+
+    def season_desc(self, name: str) -> str:
+        return (self.seasons.get(name) or {}).get("desc", "")
+
+    def weather_weights(self, day: int) -> dict[str, float] | None:
+        """這一天的天氣權重：月份 → 季節 → calendar.weather；都沒有時回傳 None（沒有天氣）。
+        地點固定天氣不在這裡處理（game_state 在呼叫這裡之前先看地點）。"""
+        m = self._month(day)
+        if m and m.weather:
+            return m.weather
+        s = self.seasons.get(m.season) if m else None
+        if s and s["weather"]:
+            return s["weather"]
+        return self.weather
+
+    def weather_names(self) -> list[str]:
+        """所有權重裡出現過的天氣名稱（依出現順序）：天氣覆寫與地點固定天氣只能用這些名字。"""
+        out: dict[str, None] = {}
+        for w in [self.weather] + [s["weather"] for s in self.seasons.values()] + [m.weather for m in self.months]:
+            out.update(dict.fromkeys(w or {}))
+        return list(out)
+
+    @property
+    def has_weather(self) -> bool:
+        return bool(self.weather_names())
+
+    def text(self, day: int, slot: str, tick: int = 0) -> str:
+        d = self.date(day)
+        values = {**d, "era": self.era, "year_cn": cn_number(d["year"]), "day_cn": cn_day(d["date"]),
+                  "n": day, "season": self.season(day), "slot": slot, "tick": tick, "tick_cn": cn_number(tick), "tick_unit": self.tick_unit,
+                  "tick_text": self.tick_text(tick)}
+        return self.fmt.format(**values)
+
+    # --- 年齡 ---
+
+    def birthday_doy(self, birthday) -> int:
+        """[月, 日] 或一年中第幾天 → 一年中第幾天；沒寫時為 1（新年）。"""
+        if birthday is None:
+            return 1
+        if isinstance(birthday, list):
+            m, d = int(birthday[0]), int(birthday[1])
+            return sum(x.days for x in self.months[: m - 1]) + d
+        return int(birthday)
+
+    def age(self, card: dict, day: int) -> int | None:
+        """開場年齡＋開場之後（不含開場當天）到今天為止過了幾次生日。"""
+        if card.get("age") is None:
+            return None
+        bd = self.birthday_doy(card.get("birthday")) - 1
+        start, now = self.start_ordinal, self.ordinal(day)
+        count = 0
+        for y in range(start // self.days_per_year, now // self.days_per_year + 1):
+            b = y * self.days_per_year + bd
+            if start < b <= now:
+                count += 1
+        return card["age"] + count
+
+    def validate(self, cal: dict, start: dict, errors: list[str]) -> None:
+        cal = cal or {}
+        if "day_start" in cal and self.day_start is None:
+            errors.append("world.json calendar.day_start：第一個時段的起始時刻必須是 0～23 的整數")
+        t = cal.get("ticks", 0)
+        if not (isinstance(t, int) and not isinstance(t, bool) and 0 <= t <= MAX_TICKS):
+            errors.append(f"world.json calendar.ticks：每個時段的小刻度數必須是 0～{MAX_TICKS} 的整數")
+        if "tick_unit" in cal and not (isinstance(cal["tick_unit"], str) and cal["tick_unit"].strip()):
+            errors.append("world.json calendar.tick_unit：小刻度的單位名稱必須是文字，例如「刻」「分」")
+        st = start.get("tick", 0)
+        if not (isinstance(st, int) and 0 <= st < self.per_slot):
+            errors.append(f"劇本的 start.tick 必須是 0～{self.per_slot - 1} 的整數"
+                          + ("（世界沒有設定 calendar.ticks，只能是 0）" if not self.ticks else ""))
+        self._validate_months(cal, errors)
+        self._validate_seasons(cal, errors)
+        if "weather" in cal:
+            check_weights(cal["weather"], "world.json calendar.weather", errors)
+        if self.days_per_year <= 0:
+            errors.append("world.json calendar：一年天數必須大於 0")
+        if self.months and "month" in start:
+            mi = int(start["month"])
+            if not 1 <= mi <= len(self.months):
+                errors.append(f"劇本的 start.month 超出範圍（1～{len(self.months)}）")
+            elif not 1 <= int(start.get("date", 1)) <= self.months[mi - 1].days:
+                errors.append("劇本的 start.date 超出該月天數")
+        try:
+            self.fmt.format(**{k: 0 for k in FIELDS})
+        except (KeyError, IndexError, ValueError) as e:
+            errors.append(f"world.json calendar.format 格式錯誤：{e}（可用欄位：{'、'.join(FIELDS)}）")
+
+    def _validate_months(self, cal: dict, errors: list[str]) -> None:
+        months = cal.get("months")
+        if months is None:
+            return
+        if not isinstance(months, list):
+            errors.append("world.json calendar.months：月份必須是清單")
+            return
+        names = set()
+        for i, m in enumerate(months):
+            where = f"world.json calendar.months[{i}]"
+            if not isinstance(m, dict):
+                errors.append(f"{where}：月份必須是物件，例如 {{\"name\": \"正月\", \"days\": 30, \"season\": \"春\"}}")
+                continue
+            for k in m:
+                if k not in MONTH_KEYS:
+                    errors.append(f"{where} 的 {k}：不認得的欄位（可用：{'、'.join(MONTH_KEYS)}）")
+            name = m.get("name")
+            if not (isinstance(name, str) and name.strip()):
+                errors.append(f"{where} 的 name：月份名稱必須是文字")
+            elif name in names:
+                errors.append(f"{where} 的 name：月份名稱「{name}」重複")
+            else:
+                names.add(name)
+            if not (_is_int(m.get("days")) and m["days"] > 0):
+                errors.append(f"{where} 的 days：天數必須是大於 0 的整數")
+            if "season" in m and m["season"] not in self.seasons:
+                errors.append(f"{where} 的 season：「{m['season']}」不是 calendar.seasons 裡的季節")
+            if "weather" in m:
+                check_weights(m["weather"], f"{where} 的 weather", errors)
+
+    def _validate_seasons(self, cal: dict, errors: list[str]) -> None:
+        seasons = cal.get("seasons")
+        if seasons is None:
+            return
+        if not isinstance(seasons, dict):
+            errors.append("world.json calendar.seasons：季節必須是物件，例如 {\"春\": {\"desc\": \"乍暖還寒\"}}")
+            return
+        if not isinstance(cal.get("months"), list) or not cal["months"]:
+            errors.append("world.json calendar.seasons：季節依附月份，必須先設定 calendar.months"
+                          "（沒有月份的世界可用 calendar.weather 寫全年通用的天氣權重）")
+        for name, s in seasons.items():
+            where = f"world.json calendar.seasons 的 {name}"
+            if not name.strip():
+                errors.append("world.json calendar.seasons：季節名稱不能是空白")
+                continue
+            if not isinstance(s, dict):
+                errors.append(f"{where}：季節必須是物件（desc、weather）")
+                continue
+            for k in s:
+                if k not in SEASON_KEYS:
+                    errors.append(f"{where} 的 {k}：不認得的欄位（可用：{'、'.join(SEASON_KEYS)}）")
+            if "desc" in s and not isinstance(s["desc"], str):
+                errors.append(f"{where} 的 desc：季節說明必須是文字")
+            if "weather" in s:
+                check_weights(s["weather"], f"{where} 的 weather", errors)
+        used = {m.get("season") for m in cal.get("months") or [] if isinstance(m, dict)}
+        for name in seasons:
+            if name.strip() and name not in used:
+                errors.append(f"world.json calendar.seasons 的 {name}：沒有任何月份屬於這個季節")
+
+    def validate_birthday(self, birthday, who: str, errors: list[str]) -> None:
+        if birthday is None:
+            return
+        if isinstance(birthday, list):
+            ok = (len(birthday) == 2 and self.months and 1 <= int(birthday[0]) <= len(self.months)
+                  and 1 <= int(birthday[1]) <= self.months[int(birthday[0]) - 1].days)
+        else:
+            ok = isinstance(birthday, int) and 1 <= birthday <= self.days_per_year
+        if not ok:
+            errors.append(f"{who}：birthday 必須是 [月, 日]（需要 calendar.months）或一年中的第幾天")
