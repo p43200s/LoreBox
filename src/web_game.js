@@ -350,9 +350,36 @@ function linkLast() {
 }
 
 function renderStory() {
-  $("#story").replaceChildren(...view.turns.map((t, i) => turnNode(t, i ? view.turns[i - 1].at : null)));
+  const nodes = view.turns.map((t, i) => turnNode(t, i ? view.turns[i - 1].at : null));
+  $("#story").replaceChildren(...(view.turns_from > 0 ? [olderButton(view.turns_from)] : []), ...nodes);
   linkLast();
   scrollBottom(true);
+}
+
+// 故事很長時畫面資料只帶最後幾十回合；最上面的按鈕往前載入更早的回合（保持目前的捲動位置）
+function olderButton(before) {
+  const b = el("button", "older-turns", `顯示更早的回合（還有 ${before} 回合）`);
+  b.type = "button";
+  b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const r = await api(`/api/turns?before=${before}`);
+      const story = $("#story");
+      const keep = story.scrollHeight - story.scrollTop;
+      const first = story.querySelector(".turn");
+      const nodes = r.turns.map((t, i) => turnNode(t, i ? r.turns[i - 1].at : null));
+      if (first && r.turns.length) {   // 原本最上面那回合的分隔線改成和前一回合比較
+        first._prevAt = r.turns[r.turns.length - 1].at;
+        renderSep(first._parts.sep, first._turn.at, first._prevAt);
+      }
+      b.replaceWith(...(r.from > 0 ? [olderButton(r.from)] : []), ...nodes);
+      story.scrollTop = story.scrollHeight - keep;
+    } catch (e) {
+      b.disabled = false;
+      notice(e.message);
+    }
+  };
+  return b;
 }
 
 function scrollBottom(force) {
@@ -615,7 +642,7 @@ function renderSuggestions(opts, loading) {
 function updateButtons() {
   const ready = view && ["ready", "offline"].includes(view.engine.state);
   const llm = view && view.engine.state === "ready";
-  const hasTurns = view && view.turns.length > 1;
+  const hasTurns = view && view.turns_total > 1;
   const ended = !!view?.ending;
   showEnding();
   $("#btn-send").disabled = busy || !llm || ended;
@@ -1230,7 +1257,11 @@ function bind() {
     }
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
-  $("#story").addEventListener("scroll", closeMenu);
+  // 玩家自己捲動故事區時關閉選單（滾輪、觸控拖曳、按住捲軸）；版面改變（縮放、側欄重畫）造成的捲動不算，
+  // 否則故事很長時，選單一打開就被那次捲動關掉
+  const story = $("#story");
+  for (const ev of ["wheel", "touchmove"]) story.addEventListener(ev, closeMenu, { passive: true });
+  story.addEventListener("pointerdown", (e) => { if (e.target === story) closeMenu(); });
   for (const b of root.querySelectorAll("[data-open]")) b.onclick = () => openDialog(b.dataset.open);
   for (const d of root.querySelectorAll("dialog")) {
     for (const b of d.querySelectorAll('button[value="close"]')) b.onclick = () => d.close();

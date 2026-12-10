@@ -10,7 +10,9 @@
 web_settings.js 環境設定（共用視窗）、web_menu.js 主選單、web_game.js 遊戲、web_workshop.js 工坊。伺服器只送出 src 裡 web_ 開頭的檔案
 
 API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
-  GET  /api/state                     畫面所需的完整狀態（含可點選的對象 things 與行動 actions，前端用它組左鍵選單）
+  GET  /api/state                     畫面所需的完整狀態（含可點選的對象 things 與行動 actions，前端用它組左鍵選單）；
+                                      回合只含最後 STORY_PAGE 回合（turns_from 是第一筆的索引，turns_total 是總數）
+  GET  /api/turns?before=N            索引 N 之前的 STORY_PAGE 回合 {turns, from}（故事區往前載入）
   POST /api/turn     {text} 或 {action, target, item, text}   NDJSON 串流：verdict → token… → done → suggestions → state
                      item：組合互動（行動有 with_item）時選的物品 id，只有一件可用時可省略
                      target 是對象 ref：self、here、npc:<id>、absent:<id>、item:<id>、object:<id>、exit:<id>、skill:<id>
@@ -216,6 +218,9 @@ def location_desc(scen, state: dict) -> str:
     """目前地點此刻的描述：這個時段有 slot_desc 時用它，否則用 desc。"""
     loc = scen.locations[state["location"]]
     return (loc.get("slot_desc") or {}).get(slot_name(scen, state)) or loc.get("desc", "")
+
+
+STORY_PAGE = 40   # 畫面資料一次帶的回合數；更早的回合由 /api/turns 往前載入
 
 
 def turn_view(rec: dict) -> dict:
@@ -736,7 +741,8 @@ class App:
             "legacy": leg if leg.get("ending") or leg.get("summary") else None,   # 這一局帶入的上一章傳承
             "upgraded_from": g.upgraded_from,
             "load_notes": g.load_notes,   # 讀檔時因世界改過而做的調整（玩一回合後清空）
-            "turns": [turn_view(t) for t in g.turns],
+            "turns": [turn_view(t) for t in g.turns[-STORY_PAGE:]],
+            "turns_from": max(0, len(g.turns) - STORY_PAGE), "turns_total": len(g.turns),
             "memory": {"window": ms["window"], "summary": ms["summary"], "summary_count": ms["summary_count"],
                        "busy": ms["busy"], "chronicle": ms["chronicle"], "log": ms["log"], "error": ms["error"]},
             "suggestions": g.suggestions,
@@ -940,6 +946,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({**app.current(), "engine": app.engine})
             if path == "/api/debug/prompt":
                 return self.send_json(app.game.last_messages)
+            if path == "/api/turns":
+                g = app.game
+                turns = list(g.turns)   # 已經發生的回合不會再變（重寫只換最後一回合），不必等回合結束
+                try:
+                    before = max(0, min(int(self.query().get("before", len(turns))), len(turns)))
+                except ValueError:
+                    raise InvalidAction("before 必須是整數") from None
+                start = max(0, before - STORY_PAGE)
+                return self.send_json({"turns": [turn_view(t) for t in turns[start:before]], "from": start})
             if path == "/api/card":
                 cid = self.query().get("id", "")
                 fz = app.frozen

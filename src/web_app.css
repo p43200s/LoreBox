@@ -241,6 +241,7 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-game #game-main { flex: 1; display: flex; min-height: 0; }
 #scr-game #story-col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 #scr-game #story { flex: 1; overflow-y: auto; padding: 18px 28px 30px; font-family: var(--story-font, inherit); }
+#scr-game #story .older-turns { display: block; margin: 0 auto 12px; }
 
 /* 可以點的東西：主角名、人物名、敘事裡的名稱、側欄的物品與環境 */
 #scr-game .ref { cursor: pointer; }

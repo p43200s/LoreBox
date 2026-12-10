@@ -405,6 +405,23 @@ class WebUITests(unittest.TestCase):
         """把測試改過的局面換掉（人物簡介、排隊）：開新局。"""
         self.srv.api("/api/new", {})
 
+    def test_4e_older_turns(self):
+        """故事很長時只顯示最後幾十回合；最上面的按鈕往前載入更早的回合，載完按鈕消失。"""
+        import app
+        self.srv.api("/api/new", {})
+        for _ in range(app.STORY_PAGE + 3):
+            self.srv.api("/api/turn", {"action": "等待", "target": "here"})
+        self.go("menu")
+        p = self.go("game")
+        g = "document.querySelector('#scr-game')"
+        p.wait(f"{g}.querySelector('#story .older-turns')", 20)
+        self.assertEqual(p.js(f"{g}.querySelectorAll('#story .turn').length"), app.STORY_PAGE)
+        p.click("#scr-game #story .older-turns")
+        p.wait(f"{g}.querySelectorAll('#story .turn').length === {app.STORY_PAGE + 4}", 10)
+        self.assertFalse(p.js(f"!!{g}.querySelector('#story .older-turns')"))
+        self.api_new()
+        self.no_errors(p)
+
     def test_4c_new_game_preview(self):
         p = self.go("menu")
         p.click('#scr-menu [data-panel="new"]')

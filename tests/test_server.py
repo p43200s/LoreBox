@@ -59,6 +59,20 @@ class ServerTests(unittest.TestCase):
         cls.srv = AppServer("--offline", "--port", "8790", "--config", str(cls.cfg), env=env,
                             log=_paths.OUT / "test_server.log")
 
+    def test_story_pages(self):
+        """故事很長時 /api/state 只帶最後 STORY_PAGE 回合，更早的用 /api/turns 往前載入。"""
+        import app
+        self.srv.api("/api/new", {"scenario": _paths.SID})
+        for _ in range(app.STORY_PAGE + 5):
+            self.srv.api("/api/turn", {"action": "等待", "target": "here"})
+        st = self.srv.api("/api/state")
+        total = app.STORY_PAGE + 6
+        self.assertEqual((st["turns_total"], st["turns_from"], len(st["turns"])), (total, 6, app.STORY_PAGE))
+        r = self.srv.api(f"/api/turns?before={st['turns_from']}")
+        self.assertEqual((r["from"], len(r["turns"])), (0, 6))
+        self.assertEqual(r["turns"][0]["turn"], 0)
+        self.assertEqual(st["turns"][0]["turn"], 6)
+
     def test_single_instance(self):
         """同一份設定再啟動一次：不另開伺服器，回報（並開啟）執行中那一個的網址後結束。"""
         second = AppServer("--offline", "--port", "8796", "--config", str(self.cfg))
