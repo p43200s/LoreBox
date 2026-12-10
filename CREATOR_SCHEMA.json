@@ -1,0 +1,476 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "lorebox-world-format",
+    "title": "LoreBox 世界與劇本格式",
+    "description": "每種檔案的格式在 $defs：world.json → world、chr_<id>.json → character、loc_<id>.json → location、actions.json → actions、events.json 與 scn_<劇本>__events.json → events、items.json → items、keywords.json → keywords、scn_<劇本>.json → scenario、scn_<劇本>__relations.json → relations。說明見 CREATOR_GUIDE.md。運算式（expr）是字串或數字，語法見說明書的「運算式」。清單項目 name 必填、id 選填（從 name 產生）。",
+    "$defs": {
+        "id": {"type": "string", "pattern": "^[^\\W\\d]\\w*$", "description": "識別字：中英文、數字、底線，不以數字開頭"},
+        "ids": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "name": {"type": "string", "minLength": 1},
+        "expr": {"type": ["string", "number", "boolean"], "description": "運算式"},
+        "duration": {"type": ["string", "number"], "description": "非負數字或運算式"},
+        "text": {"type": "string", "description": "文字，可用 {運算式} 插入數值"},
+        "summon": {"type": "object", "additionalProperties": false, "description": "安排出場（玩家把不在場的人物叫來）：沒寫時不限制", "properties": {"enabled": {"type": "boolean", "description": "false＝這個故事不能安排出場"}, "when": {"$ref": "#/$defs/expr", "description": "條件（npc 是要安排的人物），例如 npc.信任 >= 25"}, "deny_text": {"$ref": "#/$defs/text", "description": "條件不成立時給玩家看的說明"}}},
+        "weather_weights": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "number", "minimum": 0},
+                            "description": "天氣權重 {天氣名稱: 相對比例}；天氣名稱就是這裡出現過的名字（權重 0＝不會骰到，但可用於地點固定天氣與天氣覆寫）"},
+        "effects": {
+            "type": "object",
+            "description": "效果：鍵是效果路徑（player.<能力值>、player.skills.<技能>、player.status.<狀態>、npc.…、npcs.<人物>.…、rel.<甲>.<乙>.<關係值或 tags>、inv.<物品>、flags.<名稱>、mode、weather）。weather 的值是 {\"set\": 天氣, \"until\": {\"day\", \"slot\"}} 或 null。狀態本身的效果（per_slot、on_expire、on_min、on_max）另可用 self.<能力值>、self.skills.<技能>、self.status.<狀態>、self.factions，但不能用 npc.",
+            "additionalProperties": {
+                "anyOf": [
+                    {"type": ["number", "string", "boolean", "null"]},
+                    {"type": "array", "items": {"type": "string"}},
+                    {"type": "object"}
+                ]
+            }
+        },
+        "outcome": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "effects": {"$ref": "#/$defs/effects"},
+                "fact": {"$ref": "#/$defs/text"},
+                "chronicle": {"type": "boolean"}
+            }
+        },
+        "dice_rules": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "default": {"type": "string", "pattern": "^\\s*\\d+\\s*[dD]\\s*\\d+\\s*$"},
+                "crit": {"type": ["string", "integer"]},
+                "fumble": {"type": ["string", "integer"]},
+                "show_chance": {"type": "boolean"}
+            }
+        },
+        "stat": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "name": {"$ref": "#/$defs/name"},
+                "type": {"enum": ["int", "tag"], "description": "tag：標籤型狀態（只用於 status）"},
+                "min": {"type": "integer"},
+                "max": {"type": ["integer", "string"], "description": "狀態的 max 可以是運算式"},
+                "init": {"type": ["integer", "string"]},
+                "hidden": {"type": "boolean"},
+                "chronicle": {"type": "boolean", "description": "分級變化要不要寫進大事記；預設狀態不寫、其他要寫"},
+                "tiers": {"type": "array", "items": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "string"}]}},
+                "grow": {"$ref": "#/$defs/expr", "description": "只用於技能"},
+                "options": {"type": "array", "items": {"$ref": "#/$defs/tag_option"}, "description": "標籤型狀態的選項"},
+                "on_min": {"$ref": "#/$defs/effects", "description": "只用於數值狀態：降到下限時的效果（可用 self.）"},
+                "on_max": {"$ref": "#/$defs/effects", "description": "只用於數值狀態：升到上限時的效果（可用 self.）"}
+            }
+        },
+        "tag_option": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+                "name": {"$ref": "#/$defs/name"},
+                "check": {"type": "integer"},
+                "disables": {"$ref": "#/$defs/ids"},
+                "time": {"type": "number", "exclusiveMinimum": 0, "description": "耗時倍率"},
+                "lasts": {
+                    "type": "object", "additionalProperties": false, "minProperties": 1,
+                    "properties": {"time": {"$ref": "#/$defs/duration"}, "ticks": {"$ref": "#/$defs/duration"}},
+                    "description": "持續時間（時段數＋刻度數）；時間到先回到第一個選項，再套用 on_expire"
+                },
+                "per_slot": {"$ref": "#/$defs/effects", "description": "每跨一個時段套用一次的效果（可用 self.）"},
+                "on_expire": {"$ref": "#/$defs/effects", "description": "持續時間到的效果（需要 lasts，可用 self.）"}
+            }
+        },
+        "text_field": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "name": {"$ref": "#/$defs/name"},
+                "multiline": {"type": "boolean"},
+                "ai": {"type": "boolean"}
+            }
+        },
+        "calendar": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["time_slots"],
+            "properties": {
+                "time_slots": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+                "day_start": {"type": "integer", "minimum": 0, "maximum": 23, "description": "第一個時段從幾點開始；時段平均分配 24 小時，畫面依此上天色"},
+                "ticks": {"type": "integer", "minimum": 0, "maximum": 999},
+                "tick_unit": {"type": "string", "minLength": 1},
+                "time_mult": {"$ref": "#/$defs/expr"},
+                "era": {"type": "string"},
+                "days_per_year": {"type": "integer", "minimum": 1},
+                "months": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": false, "required": ["name", "days"],
+                    "properties": {
+                        "name": {"$ref": "#/$defs/name"},
+                        "days": {"type": "integer", "minimum": 1},
+                        "season": {"type": "string", "description": "季節名稱（calendar.seasons 的鍵）"},
+                        "weather": {"$ref": "#/$defs/weather_weights", "description": "覆寫季節的天氣權重"}
+                    }
+                }},
+                "seasons": {"type": "object", "description": "季節（依附月份，需要 months）",
+                            "additionalProperties": {
+                                "type": "object", "additionalProperties": false,
+                                "properties": {"desc": {"type": "string"}, "weather": {"$ref": "#/$defs/weather_weights"}}
+                            }},
+                "weather": {"$ref": "#/$defs/weather_weights", "description": "全年通用的天氣權重（月份與季節都沒寫權重時使用）"},
+                "format": {"type": "string"}
+            }
+        },
+        "mode": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "exit"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "name": {"$ref": "#/$defs/name"},
+                "exit": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["name"],
+                    "properties": {
+                        "name": {"$ref": "#/$defs/name"},
+                        "cost": {"$ref": "#/$defs/effects"},
+                        "effects": {"$ref": "#/$defs/effects"},
+                        "fact": {"$ref": "#/$defs/text"}
+                    }
+                },
+                "exit_when": {"$ref": "#/$defs/expr"},
+                "time": {"$ref": "#/$defs/duration"},
+                "ticks": {"$ref": "#/$defs/duration"}
+            }
+        },
+        "faction": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "name": {"$ref": "#/$defs/name"},
+                "desc": {"type": "string", "description": "陣營說明（給說書人與玩家看）"},
+                "stances": {"type": "object", "additionalProperties": {"enum": ["盟友", "敵對", "中立"]},
+                            "description": "對其他陣營（id）的立場；沒寫的看對方對自己寫的，都沒寫是中立；同陣營一律是盟友"}
+            }
+        },
+        "world": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "world", "calendar"],
+            "properties": {
+                "name": {"$ref": "#/$defs/name"},
+                "description": {"type": "string"},
+                "world": {"type": "string", "minLength": 1, "description": "世界觀"},
+                "narrator_style": {"type": "string"},
+                "narrator_person": {"enum": ["third", "second"], "description": "敘事人稱：third 第三人稱（預設）、second 第二人稱（用「你」稱呼主角）"},
+                "narrate_length": {"type": "object", "additionalProperties": false, "properties": {"min": {"type": "integer", "minimum": 10, "maximum": 5000}, "max": {"type": "integer", "minimum": 10, "maximum": 5000}}, "description": "每回合字數，預設 150～350；劇本只寫 min 或 max 時，另一個沿用世界的"},
+                "narrator_rules": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "接在內建寫作規則後面的額外規則"},
+                "away_text": {"type": "string", "minLength": 1, "description": "人物不在場、也不在任何地點時告訴說書人的說法，預設「不在附近」"},
+                "summon": {"$ref": "#/$defs/summon"},
+                "calendar": {"$ref": "#/$defs/calendar"},
+                "dice": {"$ref": "#/$defs/dice_rules"},
+                "default_action_time": {"type": "integer", "minimum": 0},
+                "default_action_ticks": {"type": "integer", "minimum": 0},
+                "sheet": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "desc": {"type": "array", "items": {"$ref": "#/$defs/text_field"}},
+                        "status": {"type": "array", "items": {"$ref": "#/$defs/stat"}},
+                        "attrs": {"type": "array", "items": {"$ref": "#/$defs/stat"}},
+                        "skills": {"type": "array", "items": {"$ref": "#/$defs/stat"}},
+                        "relation": {"type": "array", "items": {"$ref": "#/$defs/stat"}}
+                    }
+                },
+                "fields": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "location": {"type": "array", "items": {"$ref": "#/$defs/text_field"}},
+                        "item": {"type": "array", "items": {"$ref": "#/$defs/text_field"}}
+                    }
+                },
+                "modes": {"type": "array", "items": {"$ref": "#/$defs/mode"}},
+                "factions": {"type": "array", "items": {"$ref": "#/$defs/faction"}}
+            }
+        },
+        "character": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id", "description": "可省略；等於檔名 chr_<id>.json"},
+                "name": {"$ref": "#/$defs/name"},
+                "gender": {"type": "string"},
+                "age": {"type": "integer", "minimum": 0},
+                "birthday": {"type": ["array", "integer"]},
+                "brief": {"type": "string"},
+                "minor": {"type": "boolean"},
+                "factions": {"$ref": "#/$defs/ids", "description": "所屬陣營的 id，第一個是主要陣營"},
+                "desc": {"type": "object", "additionalProperties": {"type": "string"}},
+                "status": {"type": "object", "additionalProperties": {"type": ["integer", "string"]}},
+                "attrs": {"type": "object", "additionalProperties": {"type": "integer"}},
+                "skills": {"type": "object", "additionalProperties": {"type": "integer"}},
+                "schedule": {"type": "object", "additionalProperties": {"type": "string"}}
+            }
+        },
+        "exit": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["to"],
+            "properties": {
+                "to": {"$ref": "#/$defs/id"},
+                "time": {"$ref": "#/$defs/duration"},
+                "ticks": {"$ref": "#/$defs/duration"},
+                "desc": {"type": "string"},
+                "when": {"$ref": "#/$defs/expr"},
+                "oneway": {"type": "boolean"}
+            }
+        },
+        "object": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "name": {"$ref": "#/$defs/name"},
+                "desc": {"type": "string"},
+                "when": {"$ref": "#/$defs/expr"},
+                "item": {"$ref": "#/$defs/id", "description": "撿起後變成的物品"}
+            }
+        },
+        "location": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id", "description": "可省略；等於檔名 loc_<id>.json"},
+                "name": {"$ref": "#/$defs/name"},
+                "aliases": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "別名：玩家用這些說法也算提到這個地點（判斷要不要移動）"},
+                "area": {"type": "string"},
+                "indoor": {"type": "boolean"},
+                "desc": {"type": "string"},
+                "slot_desc": {"type": "object", "additionalProperties": {"type": "string"}, "description": "依時段切換的描述 {時段: 描述}，沒寫的時段用 desc"},
+                "weather": {"type": "string", "description": "固定天氣（火山、地底、結界），名稱必須在天氣權重裡出現過"},
+                "fields": {"type": "object", "additionalProperties": {"type": "string"}},
+                "exits": {"type": "array", "items": {"$ref": "#/$defs/exit"}},
+                "objects": {"type": "array", "items": {"$ref": "#/$defs/object"}}
+            }
+        },
+        "target": {"enum": ["self", "skill", "here", "npc", "absent", "item", "object", "exit", "any"]},
+        "action": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "name": {"$ref": "#/$defs/name"},
+                "hint": {"type": "string"},
+                "target": {"anyOf": [{"$ref": "#/$defs/target"}, {"type": "array", "items": {"$ref": "#/$defs/target"}}]},
+                "builtin": {"enum": ["look", "go", "take", "drop", "wait", "invite", "dismiss", "other"], "description": "只有內建行動用"},
+                "disabled": {"type": "boolean", "description": "拿掉同名的內建行動"},
+                "where": {"$ref": "#/$defs/ids"},
+                "for": {"$ref": "#/$defs/ids"},
+                "modes": {"$ref": "#/$defs/ids"},
+                "items": {"$ref": "#/$defs/ids"},
+                "objects": {"$ref": "#/$defs/ids"},
+                "with_item": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "integer", "minimum": 0},
+                              "description": "組合互動：{物品: 消耗數量}（0＝不消耗）；持有其中任一件且對象符合時可用。和 items（限定「物品類對象」）不同"},
+                "time": {"$ref": "#/$defs/duration"},
+                "ticks": {"$ref": "#/$defs/duration"},
+                "requires": {"$ref": "#/$defs/expr"},
+                "cost": {"$ref": "#/$defs/effects"},
+                "skill": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "id": {"$ref": "#/$defs/id"},
+                        "min": {"type": "integer"},
+                        "bonus": {"$ref": "#/$defs/expr"},
+                        "grow": {"$ref": "#/$defs/expr"},
+                        "teach": {"type": "boolean"}
+                    }
+                },
+                "check": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "dice": {"type": "string"},
+                        "bonus": {"$ref": "#/$defs/expr"},
+                        "dc": {"$ref": "#/$defs/expr"},
+                        "crit": {"type": ["string", "integer"]},
+                        "fumble": {"type": ["string", "integer"]}
+                    }
+                },
+                "crit": {"$ref": "#/$defs/outcome"},
+                "success": {"$ref": "#/$defs/outcome"},
+                "failure": {"$ref": "#/$defs/outcome"},
+                "fumble": {"$ref": "#/$defs/outcome"},
+                "effects": {"$ref": "#/$defs/effects"},
+                "fact": {"$ref": "#/$defs/text"},
+                "chronicle": {"type": "boolean"}
+            }
+        },
+        "actions": {"type": "array", "items": {"$ref": "#/$defs/action"}},
+        "event": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "when"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "name": {"$ref": "#/$defs/name"},
+                "when": {"$ref": "#/$defs/expr"},
+                "once": {"type": "boolean"},
+                "npc": {"$ref": "#/$defs/id"},
+                "check_on": {"enum": ["turn", "day", "enter", "slot"]},
+                "at": {"$ref": "#/$defs/ids"},
+                "chance": {"$ref": "#/$defs/expr"},
+                "kind": {"enum": ["forced", "random"]},
+                "cooldown": {"type": "integer", "minimum": 0},
+                "chronicle": {"type": "boolean"},
+                "hint": {"type": "string"},
+                "effects": {"$ref": "#/$defs/effects"},
+                "fact": {"$ref": "#/$defs/text"}
+            }
+        },
+        "events": {"type": "array", "items": {"$ref": "#/$defs/event"}},
+        "item": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "name": {"$ref": "#/$defs/name"},
+                "desc": {"type": "string"},
+                "fields": {"type": "object", "additionalProperties": {"type": "string"}},
+                "hidden": {"type": "boolean"}
+            }
+        },
+        "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+        "keyword": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "content"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "name": {"$ref": "#/$defs/name"},
+                "type": {"enum": ["keyword", "secret"]},
+                "keys": {"type": "array", "items": {"type": "string"}},
+                "exclude": {"type": "array", "items": {"type": "string"}},
+                "scan": {"enum": ["all", "input"]},
+                "when": {"$ref": "#/$defs/expr"},
+                "always": {"type": "boolean"},
+                "content": {"type": "string", "minLength": 1},
+                "about": {"$ref": "#/$defs/id"},
+                "reveal": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "keys": {"type": "array", "items": {"type": "string"}},
+                        "when": {"$ref": "#/$defs/expr"},
+                        "exclude": {"type": "array", "items": {"type": "string"}}
+                    }
+                },
+                "reveal_text": {"$ref": "#/$defs/text"}
+            }
+        },
+        "keywords": {"type": "array", "items": {"$ref": "#/$defs/keyword"}},
+        "ending": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "when"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "name": {"$ref": "#/$defs/name"},
+                "kind": {"enum": ["good", "bad", "normal"]},
+                "for": {"$ref": "#/$defs/ids"},
+                "when": {"$ref": "#/$defs/expr"},
+                "text": {"$ref": "#/$defs/text"}
+            }
+        },
+        "start": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["location"],
+            "properties": {
+                "location": {"$ref": "#/$defs/id"},
+                "year": {"type": "integer"},
+                "month": {"type": "integer", "minimum": 1},
+                "date": {"type": "integer", "minimum": 1},
+                "day_of_year": {"type": "integer", "minimum": 1},
+                "day": {"type": "integer"},
+                "slot": {"type": "integer", "minimum": 0},
+                "tick": {"type": "integer", "minimum": 0},
+                "items": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+                "flags": {"type": "object"},
+                "party": {"$ref": "#/$defs/ids", "description": "開局即同行的人物（主角本人會被略過）"}
+            }
+        },
+        "playable": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "location": {"$ref": "#/$defs/id"},
+                "home": {"$ref": "#/$defs/id"},
+                "items": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+                "opening": {"type": "string"}
+            }
+        },
+        "id_list_or_all": {"anyOf": [{"const": true}, {"$ref": "#/$defs/ids"}]},
+        "scenario": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "opening", "start"],
+            "properties": {
+                "name": {"$ref": "#/$defs/name"},
+                "description": {"type": "string"},
+                "opening": {"type": "string", "minLength": 1, "description": "開場白（必填）"},
+                "cast": {"type": "array", "items": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "object", "required": ["id"]}]}},
+                "playable": {"type": "array", "items": {"anyOf": [{"$ref": "#/$defs/id"}, {"$ref": "#/$defs/playable"}]}},
+                "start": {"$ref": "#/$defs/start"},
+                "endings": {"type": "array", "items": {"$ref": "#/$defs/ending"}},
+                "dice": {"$ref": "#/$defs/dice_rules"},
+                "narrator_style": {"type": "string"},
+                "narrator_person": {"enum": ["third", "second"], "description": "敘事人稱：third 第三人稱（預設）、second 第二人稱（用「你」稱呼主角）"},
+                "narrate_length": {"type": "object", "additionalProperties": false, "properties": {"min": {"type": "integer", "minimum": 10, "maximum": 5000}, "max": {"type": "integer", "minimum": 10, "maximum": 5000}}, "description": "每回合字數，預設 150～350；劇本只寫 min 或 max 時，另一個沿用世界的"},
+                "narrator_rules": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "接在內建寫作規則後面的額外規則"},
+                "away_text": {"type": "string", "minLength": 1, "description": "人物不在場、也不在任何地點時告訴說書人的說法，預設「不在附近」"},
+                "summon": {"$ref": "#/$defs/summon"},
+                "default_action_time": {"type": "integer", "minimum": 0},
+                "default_action_ticks": {"type": "integer", "minimum": 0},
+                "continues": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+                "inherit": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "attrs": {"$ref": "#/$defs/id_list_or_all"},
+                        "skills": {"$ref": "#/$defs/id_list_or_all"},
+                        "status": {"$ref": "#/$defs/id_list_or_all"},
+                        "items": {"$ref": "#/$defs/id_list_or_all"},
+                        "rel": {"$ref": "#/$defs/id_list_or_all"},
+                        "party": {"$ref": "#/$defs/id_list_or_all", "description": "上一章結束時的同行者（主角相同時），取代這一章的 start.party"},
+                        "flags": {"type": "array", "items": {"type": "string", "minLength": 1}}
+                    }
+                }
+            }
+        },
+        "relation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to"],
+            "properties": {
+                "from": {"type": "string"},
+                "to": {"type": "string"},
+                "stats": {"type": "object", "additionalProperties": {"type": "integer"}},
+                "tags": {"type": "array", "items": {"type": "string"}}
+            }
+        },
+        "relations": {"type": "array", "items": {"$ref": "#/$defs/relation"}}
+    }
+}
