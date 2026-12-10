@@ -265,8 +265,8 @@ $owner.Opacity = 0
 $owner.Show()
 $owner.Activate()
 $d = New-Object System.Windows.Forms.OpenFileDialog
-$d.Title = '選擇模型檔（.gguf）'
-$d.Filter = 'GGUF 模型 (*.gguf)|*.gguf|所有檔案 (*.*)|*.*'
+$d.Title = '{title}'
+$d.Filter = '{filter}'
 $ok = $d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK
 $owner.Close()
 if ($ok) {
@@ -276,9 +276,11 @@ if ($ok) {
 """
 
 
-def pick_file(timeout: float = 900) -> str:
+def pick_file(title: str = "選擇模型檔（.gguf）", filter: str = "GGUF 模型 (*.gguf)|*.gguf|所有檔案 (*.*)|*.*",
+              timeout: float = 900) -> str:
     """跳出 Windows 的開啟檔案對話框，回傳選擇的路徑（取消時回傳空字串）。"""
-    cmd = base64.b64encode(_PICK.encode("utf-16-le")).decode("ascii")
+    script = _PICK.replace("{title}", title.replace("'", "''")).replace("{filter}", filter.replace("'", "''"))
+    cmd = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-EncodedCommand", cmd],
                              capture_output=True, timeout=timeout,

@@ -186,6 +186,77 @@ class WorkshopTests(unittest.TestCase):
                 workshop.create_scenario(self.data, "龍谷副本", "x", sid=bad)
         self.assertEqual(workshop.create_world(self.data, "Dragon Quest!", wid="dragon"), "dragon")
 
+    def test_world_management(self):
+        """工坊首頁：清單、重新命名（ID 不變）、刪除到回收桶、還原（ID 被占用時自動改）、永久刪除。"""
+        ws = {w["id"]: w for w in workshop.world_list(self.data)}
+        self.assertEqual(ws[W]["name"], "赤焰龍谷")
+        self.assertEqual(len(ws[W]["scenarios"]), 2)
+        self.assertGreater(ws[W]["characters"], 3)
+        workshop.rename_world(self.data, W, "新名字")
+        self.assertEqual(workshop.world_list(self.data)[0]["name"], "新名字")
+        self.assertTrue((self.data / "worlds" / W).is_dir())
+        with self.assertRaises(workshop.WorkshopError):
+            workshop.rename_world(self.data, W, "  ")
+        entry = workshop.delete_world(self.data, W)
+        self.assertEqual(workshop.world_list(self.data), [])
+        self.assertEqual([t["entry"] for t in workshop.trash_list(self.data)], [entry])
+        self.assertEqual(workshop.trash_list(self.data)[0]["name"], "新名字")
+        workshop.create_world(self.data, "佔位", wid=W)                 # 原本的 ID 被新的世界用掉了
+        self.assertEqual(workshop.restore_world(self.data, entry), f"{W}_2")
+        self.assertTrue(workshop.validate(self.data, f"{W}_2")["ok"])
+        self.assertEqual(workshop.trash_list(self.data), [])
+        entry = workshop.delete_world(self.data, f"{W}_2")
+        for bad in ("", "..", "../worlds", "不存在"):
+            with self.subTest(bad=bad), self.assertRaises(workshop.WorkshopError):
+                workshop.restore_world(self.data, bad)
+        workshop.purge_trash(self.data, entry)
+        self.assertEqual(workshop.trash_list(self.data), [])
+
+    def test_backup_export_import(self):
+        """備份只留最新 10 份；匯出的 zip 匯入回來時 ID 與名稱自動改，不認得的檔案略過；壞掉的 zip 有清楚的錯誤。"""
+        import zipfile
+        for _ in range(workshop.BACKUP_KEEP + 2):
+            last = workshop.backup_world(self.data, W)
+        backups = sorted(workshop.backups_dir(self.data, W).glob("*.zip"))
+        self.assertEqual(len(backups), workshop.BACKUP_KEEP)
+        self.assertEqual(backups[-1], last)
+        with zipfile.ZipFile(last) as z:
+            self.assertIn(f"{W}/world.json", z.namelist())
+        out_dir = self.data / "exports"
+        z1 = workshop.export_world(self.data, W, out_dir)
+        self.assertEqual(z1.name, "赤焰龍谷.zip")
+        self.assertEqual(workshop.export_world(self.data, W, out_dir).name, "赤焰龍谷（2）.zip")
+        with zipfile.ZipFile(z1, "a") as z:
+            z.writestr(f"{W}/notes.txt", "不是世界的檔案")
+            z.writestr(f"{W}/sub/world.json", "{}")
+        r = workshop.import_world(self.data, z1)
+        self.assertEqual((r["world"], r["name"]), (f"{W}_2", "赤焰龍谷（2）"))
+        self.assertEqual(sorted(r["skipped"]), ["notes.txt", "sub/world.json"])
+        self.assertTrue(workshop.validate(self.data, r["world"])["ok"])
+        self.assertEqual(workshop.world_list(self.data)[1]["name"], "赤焰龍谷（2）")
+        # 直接把檔案壓成 zip（沒有資料夾）也可以；Windows 檔案總管壓的 zip 中文檔名是 Big5、沒有 UTF-8 標記
+        flat = self.data / "flat.zip"
+        with zipfile.ZipFile(flat, "w") as z:
+            z.writestr("world.json", '{"name": "平放"}')
+            class Big5Name(zipfile.ZipInfo):
+                def _encodeFilenameFlags(self):
+                    return self.filename.encode("cp950"), self.flag_bits
+            z.writestr(Big5Name("loc_小屋.json"), '{"name": "小屋"}')
+        r = workshop.import_world(self.data, flat)
+        self.assertEqual((r["world"], r["skipped"]), ("平放", []))
+        self.assertTrue((self.data / "worlds" / "平放" / "loc_小屋.json").is_file())
+        bad = self.data / "bad.zip"
+        bad.write_bytes(b"not a zip")
+        for path, msg in ((bad, "不是 zip"), (self.data / "none.zip", "找不到檔案")):
+            with self.subTest(msg=msg), self.assertRaisesRegex(workshop.WorkshopError, msg):
+                workshop.import_world(self.data, path)
+        empty = self.data / "empty.zip"
+        with zipfile.ZipFile(empty, "w") as z:
+            z.writestr("readme.txt", "x")
+        with self.assertRaisesRegex(workshop.WorkshopError, "world.json"):
+            workshop.import_world(self.data, empty)
+        self.assertFalse(list(self.data.glob(".import_*")))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -378,8 +378,26 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-workshop #frame { flex: 1; display: flex; min-height: 0; }
 #scr-workshop #side { width: 240px; display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); }
 #scr-workshop #side .top { padding: 14px 14px 8px; }
-#scr-workshop #side h1 { margin: 0 0 8px; font-size: 20px; color: var(--accent); }
-#scr-workshop #world { width: 100%; padding: 3px; }
+#scr-workshop #side h1 { margin: 4px 0 4px; font-size: 18px; color: var(--accent); overflow-wrap: anywhere; }
+#scr-workshop button.link { border: none; background: none; color: var(--accent); padding: 0; font-size: 13px; }
+#scr-workshop button.link:hover { text-decoration: underline; }
+/* 工坊首頁：世界管理 */
+#scr-workshop #home { flex: 1; overflow-y: auto; padding: 22px 30px 40px; }
+#scr-workshop #home header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+#scr-workshop #home h1 { margin: 0; font-size: 22px; color: var(--accent); }
+#scr-workshop #home .spacer { flex: 1; }
+#scr-workshop #home > p { max-width: 760px; }
+#scr-workshop #home .notice { background: var(--soft-warn); color: var(--accent); border-radius: 4px; padding: 6px 10px; font-size: 13px; margin: 0 0 12px; overflow-wrap: anywhere; }
+#scr-workshop .wcard { display: flex; align-items: center; gap: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+  padding: 10px 14px; margin-bottom: 10px; }
+#scr-workshop .wcard .info { flex: 1; min-width: 0; }
+#scr-workshop .wcard .title { font-weight: bold; font-size: 15px; color: var(--accent); }
+#scr-workshop .wcard .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#scr-workshop .wcard .wbtns { display: flex; gap: 6px; flex: none; }
+#scr-workshop #home-trash { margin-top: 18px; }
+#scr-workshop #home-trash summary { cursor: pointer; color: var(--muted); }
+#scr-workshop .trow { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+#scr-workshop .trow .info { flex: 1; min-width: 0; }
 #scr-workshop #tree { flex: 1; overflow-y: auto; padding: 4px 8px 12px; }
 #scr-workshop #tree .node { display: block; width: 100%; text-align: left; border-color: transparent; background: none; padding: 3px 10px;
   border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -440,8 +458,6 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-workshop .form .multi { display: flex; flex-wrap: wrap; gap: 2px 14px; padding-top: 3px; }
 #scr-workshop .form .multi label { font-size: 13px; white-space: nowrap; }
 #scr-workshop .form .multi input { margin: 0; vertical-align: -2px; }
-#scr-workshop .wrow { display: flex; gap: 4px; }
-#scr-workshop .wrow select { flex: 1; min-width: 0; }
 #scr-workshop dialog { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 16px 20px; width: 380px; }
 #scr-workshop dialog::backdrop { background: var(--backdrop); }
 #scr-workshop dialog h3 { margin: 0 0 10px; color: var(--accent); font-size: 16px; }

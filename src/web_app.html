@@ -234,11 +234,30 @@
 </section>
 
 <section id="scr-workshop" class="screen" hidden>
-  <div id="frame">
+  <!-- 工坊首頁：世界管理（新增、編輯、重新命名、複製、匯出、匯入、刪除到回收桶）。按「編輯」進入下面的編輯畫面 -->
+  <div id="home" hidden>
+    <header>
+      <h1>自訂工坊</h1>
+      <span class="spacer"></span>
+      <button type="button" id="btn-new-world" class="primary">＋ 新增世界</button>
+      <button type="button" id="btn-import-world">匯入世界…</button>
+      <button type="button" id="btn-home-menu">回主選單</button>
+    </header>
+    <p class="small">世界放「這個世界有什麼、規則是什麼」，劇本放「這次發生什麼故事」。進入編輯後第一次修改前，會自動備份一份到 data\backups（每個世界留最近 10 份）。</p>
+    <div id="home-msg" class="notice" hidden></div>
+    <div id="home-worlds"></div>
+    <details id="home-trash" hidden>
+      <summary>回收桶 <small id="trash-count"></small></summary>
+      <p class="small">刪除的世界先放在這裡（data\trash），可以還原；永久刪除後就救不回來了。</p>
+      <div id="trash-list"></div>
+    </details>
+  </div>
+
+  <div id="frame" hidden>
     <nav id="side">
       <div class="top">
-        <h1>自訂工坊</h1>
-        <div class="wrow"><select id="world" title="世界"></select><button type="button" id="btn-new-world" class="mini" title="新建世界">＋</button></div>
+        <button type="button" id="btn-home" class="link">← 世界清單</button>
+        <h1 id="world-title"></h1>
       </div>
       <div id="tree"></div>
       <div class="bottom">
@@ -248,10 +267,10 @@
 
     <main id="main">
       <div id="empty" class="pane">
-        <h2>自訂工坊</h2>
+        <h2>編輯世界</h2>
         <p>從左邊選擇要編輯的項目。世界放「這個世界有什麼、規則是什麼」，劇本放「這次發生什麼故事」。</p>
         <p class="small">修改後約 1 秒自動存檔（Ctrl+Z 撤銷、Ctrl+Y 重做），並用遊戲的載入器檢查所有劇本，有問題的欄位會標紅。修改不會影響正在進行的遊戲；開新局或讀檔時才會載入新的內容。</p>
-        <p class="small">新建世界按左上角的「＋」，新建劇本按「劇本」旁的「＋」；都可以從空白範本開始，或複製現有的世界／劇本。</p>
+        <p class="small">新建劇本按「劇本」旁的「＋」，可以從空白範本開始，或複製現有的劇本。新增、複製、匯出或刪除整個世界，請回到「世界清單」。</p>
       </div>
 
       <div id="editor" hidden>
@@ -285,7 +304,7 @@
     </form>
   </dialog>
 
-  <footer id="validation">
+  <footer id="validation" hidden>
     <button type="button" id="val-summary">驗證中…</button>
     <button type="button" id="btn-validate" class="mini">重新驗證</button>
     <ul id="val-list"></ul>

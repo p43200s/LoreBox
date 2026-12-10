@@ -268,6 +268,33 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(next(e for e in events if e["type"] == "verdict")["turn"]["item_name"], "聖水")
         self.api("/api/new", {"scenario": _paths.SID})
 
+    def test_a5_workshop_home(self):
+        """工坊首頁：進入編輯後第一次修改前備份一次（再進入一次才會再備份）；刪除到回收桶再永久刪除。"""
+        wid = "備份測試"
+        wdir = _paths.DATA / "worlds" / wid
+        shutil.rmtree(wdir, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, wdir, True)
+        self.api("/api/workshop/new_world", {"name": wid, "copy_from": _paths.WORLD})
+        self.assertIn(wid, [w["id"] for w in self.api("/api/workshop/home")["worlds"]])
+        backups = _paths.DATA / "backups" / wid
+        world = self.api(f"/api/workshop/file?world={urllib.parse.quote(wid)}&path=world.json")["data"]
+        self.api("/api/workshop/open_world", {"world": wid})
+        for _ in range(2):
+            self.api("/api/workshop/file", {"world": wid, "path": "world.json", "data": world})
+        self.assertEqual(len(list(backups.glob("*.zip"))), 1)
+        self.api("/api/workshop/open_world", {"world": wid})
+        self.api("/api/workshop/file", {"world": wid, "path": "world.json", "data": world})
+        self.assertEqual(len(list(backups.glob("*.zip"))), 2)
+        self.api("/api/workshop/rename_world", {"world": wid, "name": "改過的名字"})
+        entry = self.api("/api/workshop/delete_world", {"world": wid})["entry"]
+        home = self.api("/api/workshop/home")
+        self.assertNotIn(wid, [w["id"] for w in home["worlds"]])
+        self.assertEqual([(t["entry"], t["name"]) for t in home["trash"]], [(entry, "改過的名字")])
+        with self.assertRaises(ApiError):
+            self.api("/api/workshop/file", {"world": wid, "path": "world.json", "data": world})
+        self.api("/api/workshop/purge_trash", {"entry": entry})
+        self.assertEqual(self.api("/api/workshop/home")["trash"], [])
+
     def test_b_post_needs_header(self):
         import urllib.error
         import urllib.request

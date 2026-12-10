@@ -971,14 +971,7 @@ const saver = LB.saver(1000);
 
 async function loadWorlds(selectWorld) {
   S.worlds = await api("/api/workshop/worlds");
-  const sel = $("#world");
-  const want = selectWorld || S.world || S.worlds[0]?.id;
-  sel.replaceChildren(...S.worlds.map((w) => {
-    const o = el("option", null, w.name);
-    o.value = w.id;
-    o.selected = w.id === want;
-    return o;
-  }));
+  const want = selectWorld || S.world;
   if (want !== S.world) {
     S.world = want;
     S.worldData = want ? (await api(`/api/workshop/file?world=${enc(want)}&path=world.json`)).data : null;
@@ -1019,6 +1012,7 @@ function group(title, onAdd, addKey) {
 function renderTree() {
   const w = curWorld();
   const box = $("#tree");
+  $("#world-title").textContent = w ? w.name : "";
   if (!w) {
     box.replaceChildren(el("p", "small", "（沒有世界）"));
     return;
@@ -1425,17 +1419,23 @@ function renderList(d, body) {
 
 // === 新建世界與劇本 ===
 
-function askNew(kind) {
+function askNew(kind, copyFrom = "") {
   const w = curWorld();
   const dlg = $("#dlg-new");
   const isWorld = kind === "world";
   S.newKind = kind;
-  $("#new-title").textContent = isWorld ? "新建世界" : `在「${w.name}」新建劇本`;
+  $("#new-title").textContent = isWorld ? (copyFrom ? "複製世界" : "新建世界") : `在「${w.name}」新建劇本`;
   $("#new-id").value = "";
   $("#new-name").value = "";
   const src = isWorld ? S.worlds : w.scenarios;
   $("#new-from").replaceChildren(...[["", isWorld ? "空白世界（最小範本）" : "空白劇本（最小範本）"],
-    ...src.map((x) => [x.id, `複製「${x.name}」`])].map(([v, t]) => { const o = el("option", null, t); o.value = v; return o; }));
+    ...src.map((x) => [x.id, `複製「${x.name}」`])].map(([v, t]) => {
+    const o = el("option", null, t);
+    o.value = v;
+    o.selected = v === copyFrom;
+    return o;
+  }));
+  if (copyFrom) $("#new-name").value = `${src.find((x) => x.id === copyFrom)?.name || copyFrom}的副本`;
   $("#new-error").hidden = true;
   return new Promise((resolve) => {
     dlg.onclose = () => resolve(dlg.returnValue === "ok"
@@ -1446,20 +1446,146 @@ function askNew(kind) {
   });
 }
 
-async function newWorld() {
+async function newWorld(copyFrom = "") {
   await saver.flush();
-  const v = await askNew("world");
+  const v = await askNew("world", copyFrom);
   if (!v) return;
   try {
     const r = await api("/api/workshop/new_world", v);
-    S.doc = null;
-    await loadWorlds(r.world);
-    render();
-    showValidation(r.validation);
+    await editWorld(r.world);
     await openDoc({ path: "world.json", kind: "world", title: "世界設定" });
   } catch (e) {
     alert(e.message);
   }
+}
+
+// === 工坊首頁：世界管理 ===
+
+function homeMsg(text, ...extra) {
+  const m = $("#home-msg");
+  m.hidden = !text;
+  m.replaceChildren(text, ...extra);
+}
+
+function homeButton(label, cls, onclick, title = "") {
+  const b = el("button", cls, label);
+  b.type = "button";
+  b.onclick = onclick;
+  if (title) b.title = title;
+  return b;
+}
+
+async function showHome() {
+  await saver.flush();
+  S.view = "home";
+  S.doc = null;
+  $("#home").hidden = false;
+  $("#frame").hidden = true;
+  $("#validation").hidden = true;
+  await fillHome();
+}
+
+async function fillHome() {
+  const h = await api("/api/workshop/home");
+  S.worlds = await api("/api/workshop/worlds");   // 複製世界的對話框要用
+  $("#home-worlds").replaceChildren(...(h.worlds.length ? h.worlds.map(worldRow)
+    : [el("p", "small", "（還沒有世界：按「＋ 新增世界」從空白範本開始，或匯入別人分享的世界）")]));
+  $("#home-trash").hidden = !h.trash.length;
+  $("#trash-count").textContent = `（${h.trash.length}）`;
+  $("#trash-list").replaceChildren(...h.trash.map((t) => {
+    const row = el("div", "trow");
+    const info = el("div", "info");
+    info.append(el("b", null, t.name), el("span", "small", `　刪除於 ${t.deleted}`));
+    row.dataset.entry = t.entry;
+    row.append(info,
+      homeButton("還原", null, () => homeAct("restore_world", { entry: t.entry }, `已還原「${t.name}」。`)),
+      homeButton("永久刪除", "del", () => {
+        if (confirm(`永久刪除「${t.name}」？刪除後就救不回來了。`)) homeAct("purge_trash", { entry: t.entry }, "");
+      }));
+    return row;
+  }));
+}
+
+function worldRow(w) {
+  const row = el("div", "wcard");
+  row.dataset.id = w.id;
+  const info = el("div", "info");
+  info.append(el("div", "title", w.name));
+  if (w.description) info.append(el("div", "small clamp", w.description));
+  info.append(el("div", "small meta",
+    `劇本 ${w.scenarios.length}${w.scenarios.length ? `（${w.scenarios.join("、")}）` : ""}・人物 ${w.characters}・地點 ${w.locations}・最後修改 ${w.modified}`));
+  const btns = el("div", "wbtns");
+  btns.append(
+    homeButton("編輯", "primary", () => editWorld(w.id).catch((e) => alert(e.message))),
+    homeButton("重新命名", null, () => renameWorld(w)),
+    homeButton("複製", null, () => newWorld(w.id)),
+    homeButton("匯出", null, () => exportWorld(w), "打包成 zip 放到 data\\exports，可以分享給別人匯入"),
+    homeButton("備份", null, () => api("/api/workshop/open_backups", { world: w.id }).catch((e) => alert(e.message)),
+      "開啟這個世界的自動備份資料夾（data\\backups）"),
+    homeButton("刪除", "del", () => deleteWorld(w)));
+  row.append(info, btns);
+  return row;
+}
+
+async function homeAct(name, body, msg) {
+  try {
+    const r = await api(`/api/workshop/${name}`, body);
+    await fillHome();
+    homeMsg(msg);
+    return r;
+  } catch (e) {
+    alert(e.message);
+    return null;
+  }
+}
+
+function renameWorld(w) {
+  const name = (prompt(`「${w.name}」的新名稱（只改顯示的名稱，存檔不受影響）：`, w.name) || "").trim();
+  if (name && name !== w.name) homeAct("rename_world", { world: w.id, name }, `已改名為「${name}」。`);
+}
+
+async function exportWorld(w) {
+  const r = await homeAct("export_world", { world: w.id }, "");
+  if (r) {
+    homeMsg(`已匯出「${w.name}」：${r.path}　`,
+      homeButton("開啟資料夾", "link", () => api("/api/open_exports", {}).catch((e) => alert(e.message))));
+  }
+}
+
+function deleteWorld(w) {
+  if (!confirm(`把「${w.name}」移到回收桶？\n\n之後可以從回收桶還原。還原前，這個世界的存檔與傳承都無法讀取。`)) return;
+  homeAct("delete_world", { world: w.id }, `已把「${w.name}」移到回收桶。`);
+}
+
+async function importWorld() {
+  let path = "";
+  homeMsg("請在跳出的視窗選擇世界的 zip 檔（視窗可能在瀏覽器後面）…");
+  try {
+    path = (await api("/api/workshop/pick_zip", {})).path;
+  } catch (e) {   // 無法開啟選擇檔案的視窗：改成手動輸入路徑
+    path = (prompt(`${e.message}\n\n請輸入 zip 檔的完整路徑：`) || "").trim();
+  }
+  homeMsg("");
+  if (!path) return;
+  const r = await homeAct("import_world", { path }, "");
+  if (r) {
+    homeMsg(`已匯入「${r.name}」。` + (r.skipped.length ? `略過了 ${r.skipped.length} 個不認得的檔案：${r.skipped.join("、")}` : ""));
+  }
+}
+
+// 進入編輯某個世界：通知伺服器（之後第一次修改前先備份），顯示檔案樹與驗證
+async function editWorld(id) {
+  await api("/api/workshop/open_world", { world: id });
+  S.doc = null;
+  S.world = null;   // 重新讀 world.json（離開編輯後可能改過，例如重新命名）
+  await loadWorlds(id);
+  S.view = "edit";
+  homeMsg("");
+  $("#home").hidden = true;
+  $("#frame").hidden = false;
+  $("#validation").hidden = false;
+  render();
+  await validate();
 }
 
 async function newScenario() {
@@ -1574,19 +1700,15 @@ function showValidation(v) {
 // === 啟動 ===
 
 function bind() {
-  $("#world").onchange = async (ev) => {
-    await saver.flush();
-    S.doc = null;
-    await loadWorlds(ev.target.value);
-    render();
-    validate();
-  };
+  $("#btn-home").onclick = () => showHome().catch((e) => alert(e.message));
+  $("#btn-import-world").onclick = importWorld;
+  $("#btn-home-menu").onclick = () => LB.show("menu");
   $("#btn-undo").onclick = () => step(-1);
   $("#btn-redo").onclick = () => step(1);
   $("#btn-revert").onclick = revertToOpen;
   $("#btn-delete").onclick = remove;
   $("#btn-validate").onclick = validate;
-  $("#btn-new-world").onclick = newWorld;
+  $("#btn-new-world").onclick = () => newWorld();
   $("#new-name").oninput = () => { $("#new-id").placeholder = makeId($("#new-name").value) || "留空時從名稱產生"; };
   $("#new-ok").onclick = (e) => {
     const name = $("#new-name").value.trim();
@@ -1627,13 +1749,14 @@ function bind() {
   });
 }
 
-// 第一次進入時讀世界清單；之後每次進入重新驗證（遊戲中可能沒變，但工坊外可能手改了檔案）
+// 第一次進入時顯示世界清單；之後回到離開時的畫面：清單就重讀，編輯中的世界就重新驗證
+// （工坊外可能手改了檔案），並重新算一次「進入編輯」（下次修改前再備份一次）
 function onShow() {
-  if (!S.loaded) {
-    S.loaded = true;
-    loadWorlds().then(() => { render(); validate(); }).catch((e) => showError("無法讀取世界清單：" + e.message));
+  if (S.view !== "edit") {
+    showHome().catch((e) => homeMsg("無法讀取世界清單：" + e.message));
   } else {
-    validate().catch(() => {});
+    api("/api/workshop/open_world", { world: S.world }).then(validate)
+      .catch(() => showHome().catch(() => {}));   // 世界不見了（例如手動刪掉）：回到清單
   }
 }
 

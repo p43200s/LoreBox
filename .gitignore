@@ -16,3 +16,5 @@ __pycache__/
 /data/config.json.bad-*
 /data/models_user.json
 /data/worlds/UI測試世界/
+/data/backups/
+/data/trash/

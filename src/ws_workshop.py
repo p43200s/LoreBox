@@ -9,6 +9,8 @@
 import json
 import re
 import shutil
+import zipfile
+from datetime import datetime
 from pathlib import Path
 
 from game_scenario import (WORLD_LISTS, classify_file, file_name, is_id, is_scenario_id, load_scenario, make_id,
@@ -451,6 +453,244 @@ def create_scenario(data_dir: Path, world: str, name: str, sid: str = "", copy_f
         sc["playable"] = [{"id": chars[0]}]
     write_json(dst, sc)
     return sid
+
+
+# === 世界管理（工坊首頁）===
+# 刪除＝整個資料夾搬到回收桶 data\trash\<世界ID>__<時間>（可還原、可永久刪除）。
+# 備份：每次進入編輯某個世界後、第一次修改前，打包成 data\backups\<世界ID>\<時間>.zip，每個世界留 BACKUP_KEEP 份。
+# 匯出：data\exports\<世界名稱>.zip（裡面是 <世界ID>\ 資料夾）；匯入時只取遊戲認得的檔名，ID 或名稱重複時自動改。
+
+BACKUP_KEEP = 10
+IMPORT_MAX_FILE = 20 * 1024 * 1024     # 匯入時單一檔案、整個世界的大小上限（避免壞掉或惡意的 zip）
+IMPORT_MAX_TOTAL = 200 * 1024 * 1024
+
+
+def trash_dir(data_dir: Path) -> Path:
+    return data_dir / "trash"
+
+
+def backups_dir(data_dir: Path, world: str | None = None) -> Path:
+    d = data_dir / "backups"
+    return d / world if world else d
+
+
+def _stamp() -> str:
+    return datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
+
+
+def _unused(folder: Path, stem: str, suffix: str = "") -> Path:
+    """folder/stem+suffix；已經存在（同一毫秒做了兩次）時在 stem 後面加 -2、-3……"""
+    out, i = folder / f"{stem}{suffix}", 1
+    while out.exists():
+        i += 1
+        out = folder / f"{stem}-{i}{suffix}"
+    return out
+
+
+def _stamp_text(stamp: str) -> str:
+    """「20261211-143005-123」→「2026-12-11 14:30」；格式不對時原樣回傳。"""
+    try:
+        return datetime.strptime(stamp[:15], "%Y%m%d-%H%M%S").strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return stamp
+
+
+def _world_files(wd: Path) -> list[Path]:
+    """世界資料夾裡遊戲或工坊認得的檔案（備份、匯出、匯入都只處理這些）。"""
+    return [p for p in sorted(wd.iterdir()) if p.is_file() and classify_file(p.name)]
+
+
+def world_list(data_dir: Path) -> list[dict]:
+    """工坊首頁的世界清單：{id, name, description, scenarios: [名稱], characters, locations, modified}。"""
+    out = []
+    for wfile in sorted(worlds_dir(data_dir).glob("*/world.json")):
+        wd = wfile.parent
+        w = _read_quiet(wfile)
+        w = w if isinstance(w, dict) else {}
+        files = _world_files(wd)
+        kinds = [classify_file(p.name) for p in files]
+        mtime = max((p.stat().st_mtime for p in files), default=wfile.stat().st_mtime)
+        out.append({"id": wd.name, "name": _name_of(wfile, wd.name), "description": str(w.get("description") or ""),
+                    "scenarios": [_name_of(f) for _, f in scenario_files(wd)],
+                    "characters": sum(1 for k in kinds if k["kind"] == "character" and not k.get("scenario")),
+                    "locations": sum(1 for k in kinds if k["kind"] == "location" and not k.get("scenario")),
+                    "modified": datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")})
+    return out
+
+
+def _world_names(data_dir: Path) -> set[str]:
+    return {_name_of(f, f.parent.name) for f in worlds_dir(data_dir).glob("*/world.json")}
+
+
+def _free_id(data_dir: Path, wid: str) -> str:
+    """wid 已被使用時改成 wid_2、wid_3……"""
+    out, i = wid, 1
+    while (worlds_dir(data_dir) / out).exists():
+        i += 1
+        out = f"{wid}_{i}"
+    return out
+
+
+def _free_name(data_dir: Path, name: str) -> str:
+    """name 已被別的世界使用時改成「name（2）」……"""
+    used = _world_names(data_dir)
+    out, i = name, 1
+    while out in used:
+        i += 1
+        out = f"{name}（{i}）"
+    return out
+
+
+def rename_world(data_dir: Path, world: str, name: str) -> None:
+    """只改顯示的名稱；ID（資料夾名稱、存檔裡記的世界）不變。"""
+    name = str(name or "").strip()
+    if not name:
+        raise WorkshopError("請輸入世界名稱")
+    _rename(world_dir(data_dir, world) / "world.json", name)
+
+
+def delete_world(data_dir: Path, world: str) -> str:
+    """把世界搬到回收桶，回傳回收桶裡的項目名稱。"""
+    src = world_dir(data_dir, world)
+    dst = _unused(trash_dir(data_dir), f"{world}__{_stamp()}")
+    trash_dir(data_dir).mkdir(parents=True, exist_ok=True)
+    shutil.move(str(src), str(dst))
+    return dst.name
+
+
+def _trash_entry(data_dir: Path, entry: str) -> Path:
+    entry = str(entry or "")
+    p = trash_dir(data_dir) / entry
+    if not entry or "/" in entry or "\\" in entry or entry.startswith(".") or not (p / "world.json").is_file():
+        raise WorkshopError("回收桶裡沒有這個世界")
+    return p
+
+
+def trash_list(data_dir: Path) -> list[dict]:
+    """回收桶：{entry, id, name, deleted}，最近刪除的在前。"""
+    out = []
+    d = trash_dir(data_dir)
+    for p in sorted(d.glob("*/world.json") if d.is_dir() else [], key=lambda f: f.parent.name.rsplit("__", 1)[-1],
+                    reverse=True):
+        wid, _, stamp = p.parent.name.rpartition("__")
+        out.append({"entry": p.parent.name, "id": wid or p.parent.name, "name": _name_of(p, wid),
+                    "deleted": _stamp_text(stamp)})
+    return out
+
+
+def restore_world(data_dir: Path, entry: str) -> str:
+    """從回收桶還原；原本的 ID 已被別的世界使用時自動改 ID。回傳還原後的世界 ID。"""
+    src = _trash_entry(data_dir, entry)
+    wid = src.name.rpartition("__")[0] or src.name
+    wid = _free_id(data_dir, wid if is_id(wid) else "world")
+    shutil.move(str(src), str(worlds_dir(data_dir) / wid))
+    return wid
+
+
+def purge_trash(data_dir: Path, entry: str) -> None:
+    shutil.rmtree(_trash_entry(data_dir, entry))
+
+
+def _zip_world(wd: Path, out: Path, folder: str) -> None:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in _world_files(wd):
+            z.write(p, f"{folder}/{p.name}")
+    tmp.replace(out)
+
+
+def backup_world(data_dir: Path, world: str) -> Path:
+    """把世界打包到 data\\backups\\<世界ID>\\<時間>.zip，只留最新的 BACKUP_KEEP 份。"""
+    wd = world_dir(data_dir, world)
+    d = backups_dir(data_dir, world)
+    out = _unused(d, _stamp(), ".zip")
+    _zip_world(wd, out, world)
+    for old in sorted(d.glob("*.zip"))[:-BACKUP_KEEP]:
+        old.unlink(missing_ok=True)
+    return out
+
+
+def _safe_file_name(name: str) -> str:
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(" .") or "world"
+
+
+def export_world(data_dir: Path, world: str, out_dir: Path) -> Path:
+    """匯出成 out_dir\\<世界名稱>.zip（同名時加上（2）……）。"""
+    wd = world_dir(data_dir, world)
+    base = _safe_file_name(_name_of(wd / "world.json", world))
+    out, i = out_dir / f"{base}.zip", 1
+    while out.exists():
+        i += 1
+        out = out_dir / f"{base}（{i}）.zip"
+    _zip_world(wd, out, world)
+    return out
+
+
+def import_world(data_dir: Path, path) -> dict:
+    """匯入 zip（export_world 匯出的，或直接把世界的檔案壓成 zip）：找到 world.json 所在的資料夾，
+    只取遊戲認得的檔名；ID 或名稱和現有的世界重複時自動改。回傳 {world, name, skipped: [略過的檔名]}。"""
+    p = Path(str(path or "").strip().strip('"'))
+    if not p.is_file():
+        raise WorkshopError(f"找不到檔案：{p}")
+    try:
+        z = zipfile.ZipFile(p)
+    except (zipfile.BadZipFile, OSError):
+        raise WorkshopError("這不是 zip 壓縮檔，或檔案已損毀") from None
+    with z:
+        infos = [i for i in z.infolist() if not i.is_dir()]
+        for i in infos:   # Windows 檔案總管壓縮的 zip 沒有標 UTF-8：中文檔名是本機編碼（Big5 等），Python 當成 cp437 讀
+            if not i.flag_bits & 0x800:
+                raw = i.filename.encode("cp437", errors="replace")
+                for codec in ("utf-8", "cp950", "gbk"):
+                    try:
+                        i.filename = raw.decode(codec)
+                        break
+                    except UnicodeDecodeError:
+                        continue
+        roots = sorted({i.filename[:-len("world.json")] for i in infos
+                        if i.filename == "world.json" or i.filename.endswith("/world.json")}, key=len)
+        if not roots:
+            raise WorkshopError("壓縮檔裡找不到 world.json（不是 LoreBox 的世界）")
+        prefix = roots[0]
+        files, skipped, total = {}, [], 0
+        for i in infos:
+            if not i.filename.startswith(prefix):
+                continue
+            name = i.filename[len(prefix):]
+            if "/" in name or not classify_file(name):
+                skipped.append(name)
+                continue
+            total += i.file_size
+            if i.file_size > IMPORT_MAX_FILE or total > IMPORT_MAX_TOTAL:
+                raise WorkshopError("壓縮檔裡的檔案太大，不像是 LoreBox 的世界")
+            files[name] = z.read(i)
+    try:
+        world = json.loads(files["world.json"].decode("utf-8-sig"))
+        if not isinstance(world, dict):
+            raise ValueError
+    except ValueError:
+        raise WorkshopError("壓縮檔裡的 world.json 格式錯誤") from None
+    name = str(world.get("name") or "").strip() or "匯入的世界"
+    folder = prefix.rstrip("/").rsplit("/", 1)[-1]
+    wid = _free_id(data_dir, folder if is_id(folder) else (make_id(name) or "world"))
+    new_name = _free_name(data_dir, name)
+    if new_name != name:
+        world["name"] = new_name
+        files["world.json"] = None
+    tmp = _unused(data_dir, f".import_{_stamp()}")   # 不放在 worlds 底下：寫到一半時不會被當成世界列出來
+    tmp.mkdir(parents=True)
+    try:
+        for fn, raw in files.items():
+            if raw is None:
+                write_json(tmp / fn, world)
+            else:
+                (tmp / fn).write_bytes(raw)
+        tmp.rename(worlds_dir(data_dir) / wid)
+    except OSError:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    return {"world": wid, "name": new_name, "skipped": skipped}
 
 
 def copy_world(data_dir: Path, src: str, dst: str) -> None:

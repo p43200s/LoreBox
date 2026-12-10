@@ -30,7 +30,7 @@ TESTS = Path(__file__).resolve().parent
 WORLD = "赤焰龍谷"
 SID = f"{WORLD}.集結啟程"          # 第一章（測試的主劇本）
 SID2 = f"{WORLD}.屠龍遠征"         # 第二章（接續第一章）
-PROTECTED = ("saves", "legacy")        # 測試期間會被寫入、結束時還原的玩家資料夾
+PROTECTED = ("saves", "legacy", "backups", "trash")   # 測試期間會被寫入、結束時還原的玩家資料夾
 
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))

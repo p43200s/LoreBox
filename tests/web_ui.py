@@ -86,6 +86,21 @@ class WebUITests(unittest.TestCase):
         p.wait(f"!document.querySelector('#scr-{screen}').hidden")
         return p
 
+    def ws_home(self):
+        """工坊首頁（世界清單）；正在編輯某個世界時按「← 世界清單」回去。"""
+        p = self.go("workshop")
+        p.wait("!document.querySelector('#scr-workshop #home').hidden || !document.querySelector('#scr-workshop #frame').hidden", 10)
+        if p.js("document.querySelector('#scr-workshop #home').hidden"):
+            p.click("#scr-workshop #btn-home")
+        p.wait("document.querySelectorAll('#scr-workshop #home-worlds .wcard').length > 0", 10)
+        return p
+
+    def ws_edit(self, wid):
+        p = self.ws_home()
+        p.click(f'#scr-workshop .wcard[data-id="{wid}"] button.primary')
+        p.wait(f"!document.querySelector('#scr-workshop #frame').hidden && document.querySelector('#scr-workshop #world-title').textContent", 10)
+        return p
+
     def test_1_home(self):
         p = self.go("menu")
         self.assertIn("V", p.js("document.title"))
@@ -477,8 +492,11 @@ class WebUITests(unittest.TestCase):
         self.no_errors(p)
 
     def test_5_workshop(self):
-        p = self.go("workshop")
-        p.wait("document.querySelector('#scr-workshop').innerText.includes('赤焰龍谷')", 20)
+        p = self.ws_home()
+        self.assertIn("赤焰龍谷", p.js("document.querySelector('#scr-workshop #home-worlds').innerText"))
+        p.screenshot(SHOTS / "05_workshop_home.png")
+        p = self.ws_edit(_paths.WORLD)
+        self.assertEqual(p.js("document.querySelector('#scr-workshop #world-title').textContent"), "赤焰龍谷")
         # 逐一打開左邊樹狀的每個節點（世界設定、人物、地點、行動、事件、劇本設定……），表單都要畫得出來、沒有錯誤
         p.wait("document.querySelectorAll('#scr-workshop button.node').length > 10", 10)
         # 驗證結果（{ok, errors:[{file, path, field_path, msg}]}）：範例世界通過，檔案樹沒有紅點
@@ -509,14 +527,13 @@ class WebUITests(unittest.TestCase):
         shutil.rmtree(wdir, ignore_errors=True)
         self.addCleanup(shutil.rmtree, wdir, True)
         w = "document.querySelector('#scr-workshop')"
-        p = self.go("workshop")
-        p.wait(f"{w}.querySelectorAll('button.node').length > 10", 20)
+        p = self.ws_home()
         p.click("#scr-workshop #btn-new-world")
         p.wait(f"{w}.querySelector('#dlg-new').open")
         p.set_value("#scr-workshop #new-name", wid)
         p.set_value("#scr-workshop #new-from", "赤焰龍谷", "change")
         p.click("#scr-workshop #new-ok")
-        p.wait(f"{w}.querySelector('#world').value === '{wid}' && {w}.querySelector('#doc-path').textContent.endsWith('world.json')", 15)
+        p.wait(f"{w}.querySelector('#world-title').textContent === '{wid}' && {w}.querySelector('#doc-path').textContent.endsWith('world.json')", 15)
         p.js("window.confirm = () => true")
 
         def world_json():
@@ -578,8 +595,51 @@ class WebUITests(unittest.TestCase):
         p.screenshot(SHOTS / "06_workshop_scenario.png")
         # 檔案樹分成主要人物、配角；換回赤焰龍谷
         self.assertTrue(p.js(f"[...{w}.querySelectorAll('#tree .ghead')].some(h => h.textContent.startsWith('配角'))"))
-        p.set_value("#scr-workshop #world", "赤焰龍谷", "change")
+        p = self.ws_edit(_paths.WORLD)
         p.wait(f"{w}.querySelector('#val-summary').textContent.startsWith('驗證通過')", 10)
+        self.go("menu")
+        self.no_errors(p)
+
+    def test_7_workshop_home(self):
+        """工坊首頁：複製世界（對話框預先選好來源）、重新命名、匯出、刪除到回收桶、從回收桶還原、永久刪除。"""
+        wid = "首頁測試"
+        wdir = _paths.DATA / "worlds" / wid
+        shutil.rmtree(wdir, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, wdir, True)
+        w = "document.querySelector('#scr-workshop')"
+        p = self.ws_home()
+        p.click(f'#scr-workshop .wcard[data-id="{_paths.WORLD}"] .wbtns button:nth-child(3)')   # 複製
+        p.wait(f"{w}.querySelector('#dlg-new').open")
+        self.assertEqual(p.js(f"{w}.querySelector('#new-from').value"), _paths.WORLD)
+        self.assertEqual(p.js(f"{w}.querySelector('#new-name').value"), "赤焰龍谷的副本")
+        p.set_value("#scr-workshop #new-name", wid)
+        p.click("#scr-workshop #new-ok")
+        p.wait(f"{w}.querySelector('#world-title').textContent === '{wid}'", 15)
+        p = self.ws_home()
+        card = f'#scr-workshop .wcard[data-id="{wid}"]'
+        p.wait(f"!!document.querySelector('{card}')", 10)
+        p.js("window.prompt = () => '改名後'")
+        p.click(f"{card} .wbtns button:nth-child(2)")
+        p.wait(f"document.querySelector('{card} .title').textContent === '改名後'", 10)
+        p.click(f"{card} .wbtns button:nth-child(4)")   # 匯出
+        p.wait(f"{w}.querySelector('#home-msg').textContent.startsWith('已匯出')", 10)
+        exported = _paths.DATA / "exports" / "改名後.zip"
+        self.addCleanup(exported.unlink, True)
+        self.assertTrue(exported.is_file())
+        p.screenshot(SHOTS / "05_workshop_home_export.png")
+        p.js("window.confirm = () => true")
+        p.click(f"{card} .wbtns button.del")
+        p.wait(f"!document.querySelector('{card}') && !{w}.querySelector('#home-trash').hidden", 10)
+        self.assertFalse(wdir.exists())
+        p.js(f"{w}.querySelector('#home-trash').open = true")
+        p.screenshot(SHOTS / "05_workshop_trash.png")
+        p.click("#scr-workshop #trash-list .trow button")   # 還原
+        p.wait(f"!!document.querySelector('{card}')", 10)
+        self.assertTrue((wdir / "world.json").is_file())
+        p.click(f"{card} .wbtns button.del")
+        p.wait(f"!document.querySelector('{card}')", 10)
+        p.click("#scr-workshop #trash-list .trow button.del")
+        p.wait(f"{w}.querySelector('#home-trash').hidden", 10)
         self.go("menu")
         self.no_errors(p)
 

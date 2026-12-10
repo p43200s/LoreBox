@@ -57,6 +57,17 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/workshop/delete {world, path}         刪除人物／地點
   POST /api/workshop/new_world {name, id, copy_from}          新建世界（空白範本或複製），id 省略時從名稱產生
   POST /api/workshop/new_scenario {world, name, id, copy_from} 新建劇本，id 省略時從名稱產生
+工坊首頁（世界管理）：
+  GET  /api/workshop/home                         {worlds: [{id, name, description, scenarios, characters, locations, modified}], trash}
+  POST /api/workshop/open_world {world}           進入編輯這個世界：之後第一次修改前先備份到 data\backups
+  POST /api/workshop/rename_world {world, name}   只改名稱，ID 不變
+  POST /api/workshop/delete_world {world}         搬到回收桶 data\trash
+  POST /api/workshop/restore_world {entry}        從回收桶還原（ID 被占用時自動改）
+  POST /api/workshop/purge_trash {entry}          永久刪除回收桶裡的世界
+  POST /api/workshop/export_world {world}         匯出成 data\exports\<名稱>.zip
+  POST /api/workshop/import_world {path}          匯入 zip（ID、名稱重複時自動改）
+  POST /api/workshop/pick_zip                     跳出選擇 zip 的視窗 {path}
+  POST /api/workshop/open_backups {world}         用檔案總管開啟這個世界的備份資料夾
 """
 import sys
 from pathlib import Path
@@ -134,10 +145,10 @@ def playable_view(scen, p: dict) -> dict:
 
 
 def world_brief(wid: str) -> tuple[str, str]:
-    """開新局的世界卡片：(世界名稱, 世界觀的開頭)。讀不到時用資料夾名稱。"""
+    """開新局的世界卡片：(世界名稱, 簡介；沒寫簡介時用世界觀的開頭)。讀不到時用資料夾名稱。"""
     try:
         w = json.loads((DATA / "worlds" / wid / "world.json").read_text(encoding="utf-8"))
-        text = str(w.get("world") or "")
+        text = str(w.get("description") or w.get("world") or "")
         return str(w.get("name") or wid), text[:120] + ("…" if len(text) > 120 else "")
     except (OSError, ValueError, AttributeError):
         return wid, ""
@@ -278,6 +289,7 @@ class App:
         self.offline = offline
         self.running_server: dict | None = None   # 目前載入中的模型設定（啟動時的 server 區塊快照）
         self.lock = threading.Lock()          # 同一時間只處理一個遊戲操作
+        self.ws_backed: set[str] = set()      # 這次進入編輯後已經備份過的世界（工坊第一次修改前備份）
         self.stop_event: threading.Event | None = None
         self.server: LlamaServer | None = None
         self.llm: LLMClient | None = None
@@ -1003,6 +1015,8 @@ class Handler(BaseHTTPRequestHandler):
     # --- 工坊 ---
 
     def workshop_get(self, name: str, q: dict):
+        if name == "home":
+            return self.send_json({"worlds": workshop.world_list(DATA), "trash": workshop.trash_list(DATA)})
         if name == "worlds":
             return self.send_json(workshop.tree(DATA))
         if name == "file":
@@ -1013,8 +1027,50 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(workshop.references(DATA, q.get("world", ""), q.get("path", "")))
         return self.error("not found", 404)
 
+    def workshop_home_post(self, name: str, body: dict):
+        """工坊首頁的世界管理；回傳 None 表示不是這一類的操作。"""
+        app = self.app
+        world = str(body.get("world") or "")
+        out: dict = {"ok": True}
+        if name == "open_world":
+            workshop.world_dir(DATA, world)
+            app.ws_backed.discard(world)
+        elif name == "rename_world":
+            workshop.rename_world(DATA, world, str(body.get("name") or ""))
+        elif name == "delete_world":
+            out["entry"] = workshop.delete_world(DATA, world)
+            app.ws_backed.discard(world)
+        elif name == "restore_world":
+            out["world"] = workshop.restore_world(DATA, str(body.get("entry") or ""))
+        elif name == "purge_trash":
+            workshop.purge_trash(DATA, str(body.get("entry") or ""))
+        elif name == "export_world":
+            p = workshop.export_world(DATA, world, appinfo.EXPORTS)
+            out.update(file=p.name, path=appinfo.short_path(p))
+        elif name == "import_world":
+            out.update(workshop.import_world(DATA, body.get("path")))
+        elif name == "pick_zip":
+            try:
+                return {"path": models.pick_file("選擇要匯入的世界（.zip）", "世界壓縮檔 (*.zip)|*.zip|所有檔案 (*.*)|*.*")}
+            except installer.InstallError as e:
+                raise workshop.WorkshopError(str(e)) from None
+        elif name == "open_backups":
+            d = workshop.backups_dir(DATA, workshop.world_dir(DATA, world).name)
+            d.mkdir(parents=True, exist_ok=True)
+            app.open_folder(d)
+        else:
+            return None
+        log(f"工坊：{name} {world or body.get('entry') or body.get('path') or ''}")
+        return out
+
     def workshop_post(self, name: str, body: dict):
+        home = self.workshop_home_post(name, body)
+        if home is not None:
+            return self.send_json(home)
         world, rel = body.get("world", ""), body.get("path", "")
+        if name in ("file", "create", "delete", "new_scenario") and world not in self.app.ws_backed:
+            workshop.backup_world(DATA, world)   # 進入編輯後第一次修改前先備份（世界不存在時丟出錯誤）
+            self.app.ws_backed.add(world)
         if name == "file":
             workshop.write(DATA, world, rel, body.get("data"))
         elif name == "create":
