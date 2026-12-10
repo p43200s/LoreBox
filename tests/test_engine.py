@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 用 -I 執行
 import _paths  # noqa: E402
 import sys_appinfo as appinfo  # noqa: E402
 import sys_saves as saves  # noqa: E402
+from eng_llm import LLMError
 from game_chrono import cn_number
 from game_expr import ExprError, Flags, evaluate, parse_dice, render
 from game_game import Game
@@ -288,6 +289,28 @@ class GameTests(unittest.TestCase):
         with self.assertRaises(Cancelled):
             self.game.reroll(lambda t: None)
         self.assertEqual(self.game.turns, turns)
+
+    def test_summary_failure_reported(self):
+        """背景摘要失敗：記下原因（畫面提示），下次成功後清空。"""
+        self.game.cfg["game"]["memory"].update(recent_turns=1, summary_chunk=1)
+        for _ in range(3):
+            self.game.play("測試", lambda t: None, forced=self.first_action())
+
+        class LLM:
+            fail = True
+            def complete(self, msgs, sampling):
+                if self.fail:
+                    raise LLMError("模型沒有回應")
+                return "摘要"
+        self.game.llm = llm = LLM()
+        self.game._maybe_summarize()
+        self.game.wait_memory()
+        self.assertEqual(self.game.memory_status()["error"], "模型沒有回應")
+        llm.fail = False
+        self.game._maybe_summarize()
+        self.game.wait_memory()
+        self.assertEqual(self.game.memory_status()["error"], "")
+        self.assertEqual(self.game.summary, "摘要")
 
     def test_load_after_world_changed(self):
         """世界刪改過人物、地點、物品、欄位、時段後，舊存檔仍讀得進來，並說明做了哪些調整。"""

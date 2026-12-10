@@ -81,6 +81,12 @@ class FieldTests(unittest.TestCase):
         self.addCleanup(p.stop)
         self.cfg = appinfo.default_config()
 
+    def test_defaults_match_config(self):
+        """設定畫面的「預設值」和 config.json 的預設內容一致（玩家實際拿到的就是預設值）。"""
+        for f in configfile.FIELDS:
+            if "default" in f:
+                self.assertEqual(configfile.get_path(self.cfg, f["key"], None), f["default"], f["key"])
+
     def test_coerce(self):
         self.assertEqual(configfile.coerce("server.ctx_size", "8192", self.bin), 8192)
         self.assertIs(configfile.coerce("game.nsfw", True, self.bin), True)

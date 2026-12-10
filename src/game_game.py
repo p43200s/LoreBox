@@ -45,6 +45,7 @@ class Game:
         self.summaries: list[dict] = []
         self.last_messages: list[dict] = []
         self.memory_log: list[str] = []
+        self.memory_error = ""   # 最近一次摘要失敗的原因（成功後清空；畫面提示用）
         self.suggestions: list[dict] = []
         self.last_suggest_info: dict = {}
         self._mem_lock = threading.Lock()
@@ -393,8 +394,10 @@ class Game:
                 with self._mem_lock:
                     self.summaries.append({"upto": end, "text": text})
                 self.memory_log.append(f"第 {start}～{end - 1} 回合已壓進摘要（{len(text)} 字，{time.monotonic() - t0:.1f}s）")
+                self.memory_error = ""
             except Exception as e:  # 失敗時不前進，下回合自動重試
                 self.memory_log.append(f"摘要失敗（下回合重試）：{e}")
+                self.memory_error = str(e) or type(e).__name__
 
         self._mem_thread = threading.Thread(target=work, daemon=True)
         self._mem_thread.start()
@@ -414,6 +417,7 @@ class Game:
             "busy": self._mem_thread is not None and self._mem_thread.is_alive(),
             "chronicle": self.state.get("chronicle", []),
             "log": self.memory_log[-5:],
+            "error": self.memory_error,
         }
 
     # 遊戲設定直接讀環境設定（config.json）：設定視窗寫入後立即作用在目前的遊戲，存檔不另外記

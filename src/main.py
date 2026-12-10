@@ -444,7 +444,8 @@ def main() -> int:
         except ServerError as e:
             print(e)
             return 1
-        llm = LLMClient(server.port, no_think=bool(cfg["server"].get("disable_thinking", True)))
+        llm = LLMClient(server.port, timeout=float(cfg["server"].get("request_timeout", 180)),
+                        no_think=bool(cfg["server"].get("disable_thinking", True)))
 
     game = None
     if resume:

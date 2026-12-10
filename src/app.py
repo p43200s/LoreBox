@@ -356,7 +356,8 @@ class App:
                 log(self.engine["message"])
                 return
             self.server.start(on_status=status)
-            self.llm = LLMClient(self.server.port, no_think=bool(self.running_server.get("disable_thinking", True)))
+            self.llm = LLMClient(self.server.port, timeout=float(self.running_server.get("request_timeout", 180)),
+                                 no_think=bool(self.running_server.get("disable_thinking", True)))
             if self._game:
                 self._game.llm = self.llm
             self.engine = {"state": "ready", "message": "模型已就緒"}
@@ -732,7 +733,7 @@ class App:
             "load_notes": g.load_notes,   # 讀檔時因世界改過而做的調整（玩一回合後清空）
             "turns": [turn_view(t) for t in g.turns],
             "memory": {"window": ms["window"], "summary": ms["summary"], "summary_count": ms["summary_count"],
-                       "busy": ms["busy"], "chronicle": ms["chronicle"], "log": ms["log"]},
+                       "busy": ms["busy"], "chronicle": ms["chronicle"], "log": ms["log"], "error": ms["error"]},
             "suggestions": g.suggestions,
             "settings": self.settings_view(),
             "engine": self.engine,

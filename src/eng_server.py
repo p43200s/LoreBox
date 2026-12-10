@@ -96,7 +96,9 @@ class LlamaServer:
             cmd += ["--reasoning-budget", "0"]
         return cmd
 
-    def start(self, on_status: Callable[[str], None] = print, timeout_s: float = 300) -> None:
+    def start(self, on_status: Callable[[str], None] = print, timeout_s: float | None = None) -> None:
+        if timeout_s is None:
+            timeout_s = float(self.cfg.get("load_timeout", 300))
         if self.healthy():
             self.reused_external = True
             on_status(f"偵測到 Port {self.port} 已有推論伺服器在運行，直接沿用。")

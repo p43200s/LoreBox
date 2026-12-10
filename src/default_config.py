@@ -19,6 +19,8 @@ DATA = {
         "flash_attn": True,
         "kv_cache_quant": "q8_0",
         "disable_thinking": True,
+        "load_timeout": 300,      # 等待模型載入的上限（秒）
+        "request_timeout": 180,   # 等待模型回應的上限（秒），超過就當作失敗
     },
     "sampling": {
         "intent": {

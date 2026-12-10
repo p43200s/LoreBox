@@ -631,12 +631,12 @@ function previewUi() {
   const form = $("#ui-form");
   const get = (k) => readField(fieldOf(k), form.elements[k]);
   const css = Object.fromEntries(env.fonts.map(([id, , stack]) => [id, stack]));
-  const zoom = (get("ui.font_size") || 14) / 14;
+  const zoom = (get("ui.font_size") || 12) / 14;   // 14px 是 CSS 的原始大小
   LB.uiPreview = true;
   LB.applyUi({
     theme: get("ui.theme"),
     vars: { "--font": css[get("ui.font")], "--story-font": css[get("ui.story_font")],
-      "--ui-zoom": zoom.toFixed(4), "--story-size": ((get("ui.story_font_size") || 16) / zoom).toFixed(2) + "px" },
+      "--ui-zoom": zoom.toFixed(4), "--story-size": ((get("ui.story_font_size") || 14) / zoom).toFixed(2) + "px" },
   }, true);
 }
 

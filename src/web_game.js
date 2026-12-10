@@ -13,6 +13,7 @@ const { api, el } = LB;
 
 let view = null;      // 最近一次 /api/state 的內容
 let busy = false;     // 是否正在生成
+let lastMemoryError = "";   // 已經提示過的摘要失敗原因
 let pending = null;   // 「其他……」選好的對象：{action, ref, name}
 
 const KIND = { self: "自己", here: "這裡", npc: "在場人物", absent: "不在場", item: "隨身物品", object: "環境", exit: "出口" };
@@ -543,7 +544,12 @@ function renderSide() {
   }
   $("#here-things").replaceChildren(...parts);
   const m = v.memory;
-  $("#memory-info").textContent = `原文 ${m.window[0]}～${m.window[1]} 回合・摘要 ${m.summary_count} 次${m.busy ? "・整理中…" : ""}`;
+  $("#memory-info").textContent = `原文 ${m.window[0]}～${m.window[1]} 回合・摘要 ${m.summary_count} 次${m.busy ? "・整理中…" : ""}`
+    + (m.error ? "・上次整理失敗，下回合重試" : "");
+  $("#memory-info").classList.toggle("warn", !!m.error);
+  if (m.error && m.error !== lastMemoryError)   // 同一個原因只提示一次
+    notice(`長期記憶整理失敗（下回合自動重試）：${m.error}`);
+  lastMemoryError = m.error;
   $("#memory-summary").textContent = m.summary || "（尚無，回合數還沒超過原文視窗）";
   $("#chronicle").replaceChildren(...(m.chronicle.length ? m.chronicle : [{ when: "", text: "（尚無）" }])
     .map((c) => el("li", null, `${c.when ? c.when + "　" : ""}${c.text}`)));
