@@ -44,7 +44,7 @@ async function refreshCurrent() {
 // === 開始新局 ===
 
 // 三步：① 世界（卡片）② 劇本（卡片）③ 主角（清單＋預覽＋名字＋傳承）。
-// 只有一個選擇的步驟自動跳過（步驟列上顯示選了什麼，不能點）；已經走過的步驟可以點回去改。
+// 只有一個世界或劇本也照樣顯示那一步（讓玩家知道可以有其他選擇）；已經走過的步驟可以點回去改。
 
 const worldList = () => {
   const seen = new Map();
@@ -55,12 +55,10 @@ const worldList = () => {
   return [...seen.values()];
 };
 const scenOf = () => scenarios.find((x) => x.id === pick.scenario);
-const choices = (step) => step === "world" ? worldList().length
-  : step === "scenario" ? scenarios.filter((s) => s.world === pick.world).length : 2;
 
 async function fillNew() {
   scenarios = await api("/api/scenarios");
-  // 預設選目前這一局的世界與劇本（卡片上標出來），從第一個需要選的步驟開始
+  // 預設選目前這一局的世界與劇本（卡片上標出來），從選世界開始
   const cur = current && scenarios.find((s) => s.id === current.scenario_id);
   pick.world = cur ? cur.world : "";
   pick.scenario = cur ? cur.id : "";
@@ -69,9 +67,7 @@ async function fillNew() {
     $("#new-worlds").replaceChildren(el("p", "small", "（找不到任何劇本：請先到自訂工坊建立世界與劇本）"));
     return goStep("world");
   }
-  if (choices("world") === 1) pick.world = scenarios[0].world;
-  if (pick.world && choices("scenario") === 1) pick.scenario = scenarios.find((s) => s.world === pick.world).id;
-  goStep(choices("world") > 1 ? "world" : choices("scenario") > 1 ? "scenario" : "hero");
+  goStep("world");
 }
 
 function goStep(step) {
@@ -85,7 +81,7 @@ function goStep(step) {
     const i = order.indexOf(b.dataset.step);
     b.classList.toggle("now", i === at);
     b.classList.toggle("done", i < at);
-    b.disabled = i >= at || choices(b.dataset.step) <= 1;
+    b.disabled = i >= at;
     b.querySelector("small").textContent = i < at ? label[b.dataset.step] : "";
   }
   if (step === "world") fillWorlds();
@@ -110,8 +106,7 @@ function fillWorlds() {
     const c = pickCard(w.name, body, w.id === pick.world, () => {
       if (pick.world !== w.id) pick.scenario = "";
       pick.world = w.id;
-      if (w.scens.length === 1) pick.scenario = w.scens[0].id;
-      goStep(w.scens.length === 1 ? "hero" : "scenario");
+      goStep("scenario");
     });
     c.dataset.id = w.id;
     return c;
