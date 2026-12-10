@@ -164,6 +164,46 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(a, b)
 
 
+class MiniWorldTests(unittest.TestCase):
+    """刻意和範例世界「長得不一樣」的最小世界（tests/fixtures/worlds/mini）：英文 ID、一天只有一個時段、
+    沒有地圖、陣營、天氣、技能、能力值，只有一位人物。換一個世界時引擎不能壞。"""
+
+    def setUp(self):
+        import shutil
+        self.data = _paths.temp_dir(self)
+        shutil.copytree(_paths.ROOT / "tests" / "fixtures" / "worlds", self.data / "worlds")
+        self.scen = load_scenario(self.data, "mini.night")
+
+    def test_play_through(self):
+        import app
+        import game_prompts as gp
+        from game_scenario import scenario_warnings
+        self.assertEqual(scenario_warnings(self.scen), [])
+        import ws_workshop
+        v = ws_workshop.validate(self.data, "mini")
+        self.assertTrue(v["ok"], v["errors"])
+        g = Game(self.scen, None, config())
+        a = app.App.__new__(app.App)   # 畫面資料（view）也要能產生
+        a.cfg, a.load_problem, a.clients, a._game, a.debug, a.offline = config(), "", {}, g, False, True
+        a.engine, a._next_cache, a.llm = {"state": "offline", "message": ""}, (None, None), None
+        for i in range(10):
+            a.view()
+            a.current()
+            if g.state.get("ending"):
+                break
+            acts = available_actions(self.scen, g.state)
+            act, targets = acts[i % len(acts)]
+            g.play("x", lambda t: None, forced={"action": act["id"], "target": targets[-1]})
+        self.assertEqual(g.state["ending"]["name"], "Dawn")
+        system = gp.build_narrator_system(self.scen, g.state, False)
+        self.assertIn("除了主角沒有其他人物", system)
+        gp.build_intent_request(self.scen, g.state, "look around", "")
+        path = g.save(self.data / "saves" / "t.json")
+        g2 = Game.load(path, self.data, None, config())
+        g2.undo()
+        self.assertFalse(g2.state.get("ending"))
+
+
 class GameTests(unittest.TestCase):
     def setUp(self):
         self.scen = load_scenario(_paths.DATA, SID)

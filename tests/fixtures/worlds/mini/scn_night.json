@@ -1,0 +1,6 @@
+{
+ "name": "Night Watch",
+ "opening": "The lamp flickers. You climb the stairs.",
+ "start": {"location": "lamp"},
+ "endings": [{"name": "Dawn", "when": "turn >= 3"}]
+}

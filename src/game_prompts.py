@@ -303,7 +303,7 @@ def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool =
 {card_text(scen, pcard, pname, state["player"].get("age"))}{renamed}
 
 【登場人物】
-{chr(10).join(chars)}
+{chr(10).join(chars) or "（除了主角沒有其他人物）"}
 
 【地點】
 {locs}

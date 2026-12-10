@@ -1,0 +1,5 @@
+{
+ "name": "Mini",
+ "world": "A tiny lighthouse on a rock in the sea. Nothing else exists.",
+ "calendar": {"time_slots": ["day"]}
+}
