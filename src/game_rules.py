@@ -835,11 +835,30 @@ def _render(text: str, ctx: dict, rng: random.Random, where: str) -> str:
 
 # === 安排出場 ===
 
-def summon(state: dict, npc: str, reason: str = "") -> None:
-    """排入安排出場：下一回合開始時人物來到主角所在地，說書人把登場寫進那一回合
-    （巧遇、救援、偷襲……依 reason）。不限次數、不耗時、不看關係（讓玩家改變局勢的工具）。"""
+def summon_block(scen: Scenario, state: dict, npc: str) -> str | None:
+    """這個人物現在不能安排出場的原因（可以時回傳 None）。由世界或劇本的 summon 決定：
+    enabled: false 關閉；when 是條件運算式（npc 是要安排的人物）；deny_text 是條件不成立時給玩家看的說明。
+    沒寫 summon 時不限制（不限次數、不耗時、不看關係：讓玩家改變局勢的工具）。"""
+    sm = scen.meta.get("summon") or {}
+    if sm.get("enabled") is False:
+        return "這個故事不能安排人物出場"
+    if "when" in sm:
+        ctx = build_ctx(scen, state, npc)
+        try:   # 條件寫錯時不讓整個畫面出錯：當作不能安排，把錯誤當原因顯示
+            if not evaluate(sm["when"], ctx):
+                return render(sm.get("deny_text") or "{npc.name}現在不會應你的安排而來", ctx)
+        except ExprError as e:
+            return f"安排出場的條件（summon.when）有錯誤：{e}"
+    return None
+
+
+def summon(scen: Scenario, state: dict, npc: str, reason: str = "") -> None:
+    """排入安排出場：下一回合開始時人物來到主角所在地，說書人把登場寫進那一回合（巧遇、救援、偷襲……依 reason）。"""
     if npc not in state["npcs"]:
         raise InvalidAction(f"沒有「{npc}」這個人物")
+    blocked = summon_block(scen, state, npc)
+    if blocked:
+        raise InvalidAction(blocked)
     if npc in present_npcs(state):
         raise InvalidAction(f"{state['npcs'][npc]['name']}已經在場")
     queue = state.setdefault("summons", [])

@@ -583,6 +583,11 @@ const Editors = (() => {
         note: "接在內建的寫作規則後面，例如「人物說話帶點古風」「不要描寫血腥細節」" },
       { key: "away_text", label: "人物不在任何地點時的說法", placeholder: "不在附近",
         note: "告訴說書人某人不在場、也不在任何地點時用的說法，例如「不在城裡」「出海了」" },
+      { key: "summon.enabled", label: "可以安排人物出場", type: "tri", yes: "可以", no: "不行",
+        note: "玩家從人物池把不在場的人叫來（不占回合）。沒設定時可以" },
+      { key: "summon.when", label: "安排出場的條件", type: "value",
+        note: "運算式，npc 是要安排的人物，例如 npc.信任 >= 25；留空＝不限制" },
+      { key: "summon.deny_text", label: "條件不成立時的說明", placeholder: "{npc.name}現在不會應你的安排而來" },
       { key: "default_action_time", label: "行動預設耗時（時段）", type: "int", placeholder: 1 },
       { key: "default_action_ticks", label: "行動預設耗時（刻度）", type: "int", placeholder: 0, note: "和上一欄相加；行動自己寫了耗時就不用這兩個" },
 

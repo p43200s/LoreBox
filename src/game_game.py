@@ -251,7 +251,7 @@ class Game:
 
     def summon(self, npc: str, reason: str = "") -> list[dict]:
         """安排不在場的人物出場：下一回合開始時來到主角所在地（送出前可以取消）。回傳目前的佇列。"""
-        rules.summon(self.state, npc, reason)
+        rules.summon(self.scen, self.state, npc, reason)
         self._commit()
         return self.state["summons"]
 

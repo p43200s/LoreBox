@@ -383,6 +383,29 @@ class GameFlowTests(unittest.TestCase):
         self.assertTrue((game.legacy_dir / rec["legacy"]).is_file())
 
 
+class SummonRuleTests(unittest.TestCase):
+    """安排出場：沒寫 summon 不限制；enabled: false 關閉；when 條件（npc 是要安排的人）不成立時說明原因。"""
+
+    def setUp(self):
+        self.scen = load_scenario(_paths.DATA, SID)
+        self.state = new_state(self.scen)
+        self.npc = next(c for c in self.state["npcs"] if c not in present_npcs(self.state))
+
+    def test_rules(self):
+        from game_rules import summon, summon_block
+        self.assertIsNone(summon_block(self.scen, self.state, self.npc))
+        self.scen.meta["summon"] = {"enabled": False}
+        with self.assertRaisesRegex(InvalidAction, "不能安排"):
+            summon(self.scen, self.state, self.npc)
+        self.scen.meta["summon"] = {"when": "npc.信任 >= 999", "deny_text": "{npc.name}不理你"}
+        self.assertEqual(summon_block(self.scen, self.state, self.npc), f"{self.state['npcs'][self.npc]['name']}不理你")
+        self.scen.meta["summon"] = {"when": "npc.信任 >= -999"}
+        summon(self.scen, self.state, self.npc)
+        self.assertEqual([q["npc"] for q in self.state["summons"]], [self.npc])
+        self.scen.meta["summon"] = {"when": "npc.沒有這個欄位 > 1"}
+        self.assertIn("有錯誤", summon_block(self.scen, self.state, self.npc))   # 執行錯誤不讓畫面壞掉
+
+
 class ChronicleTests(unittest.TestCase):
     """分級變化：都告訴說書人；狀態預設不寫進大事記（免得戰鬥時洗版），其他預設要寫；欄位的 chronicle 可以改。"""
 

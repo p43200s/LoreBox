@@ -76,7 +76,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E40
 from game_game import Game  # noqa: E402
 from game_prompts import OUTCOME_TEXT  # noqa: E402
 from game_rules import (InvalidAction, RuleError, actions_now, dice_rules, learned_skills,  # noqa: E402
-                        is_temporary, make_ref, mode_name, success_chance, target_name, target_options, visible,
+                        is_temporary, make_ref, mode_name, success_chance, summon_block, target_name, target_options, visible,
                         with_item_options)
 import game_export  # noqa: E402
 import game_geo as geo  # noqa: E402
@@ -656,6 +656,8 @@ class App:
                          "minor": bool(scen.characters[cid].get("minor")),
                          "brief": card(scen, s, cid).get("brief", ""),
                          "summoned": any(q["npc"] == cid for q in s.get("summons", [])),
+                         # 不能安排出場的原因（在場的人不必算）；世界關閉安排出場時是固定的一句
+                         "summon_block": None if cid in present else summon_block(scen, s, cid),
                          "temporary": is_temporary(s, cid),   # 臨時出場（可以目送離去）
                          "leaving": any(q["npc"] == cid for q in s.get("send_offs", [])),
                          "party": cid in party, "factions": faction_list(scen, npc.get("factions")),
@@ -703,6 +705,7 @@ class App:
             "mode": {"id": mode["id"], "name": mode_name(scen, s),
                      "with": [s["npcs"][w["id"]]["name"] for w in mode["with"] if w["id"] in s["npcs"]]} if mode else None,
             "npcs": npcs, "actions": actions, "locked": locked, "ending": s.get("ending"),
+            "summon_off": (scen.meta.get("summon") or {}).get("enabled") is False,   # 這個故事不能安排出場
             "summons": [{"id": q["npc"], "name": s["npcs"][q["npc"]]["name"], "reason": q.get("reason", "")}
                         for q in s.get("summons", []) if q["npc"] in s["npcs"]],
             "send_offs": [{"id": q["npc"], "name": s["npcs"][q["npc"]]["name"], "reason": q.get("reason", "")}

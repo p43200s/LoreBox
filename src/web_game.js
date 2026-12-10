@@ -559,12 +559,17 @@ function renderSide() {
     const row = el("div", "pool-row" + (n.summoned ? " queued" : ""));
     const name = refNode("span", n.ref, n.name);
     name.title = n.brief || "";
+    row.append(name, el("small", null, n.minor ? "配角" : ""));
+    if (n.summon_block && !n.summoned) {   // 世界或劇本不允許：不給按鈕，滑過顯示原因
+      if (!v.summon_off) row.title = n.summon_block;
+      return row;
+    }
     const btn = el("button", "mini", n.summoned ? "已安排 ✕" : "安排出場");
     btn.type = "button";
     btn.title = n.summoned ? "取消安排出場" : "讓這個人物在下一回合來到你身邊，不占回合";
     btn.disabled = busy || !!v.ending;
     btn.onclick = () => (n.summoned ? cancelSummon(n.id) : openSummon(n.id));
-    row.append(name, el("small", null, n.minor ? "配角" : ""), btn);
+    row.append(btn);
     return row;
   }) : [el("div", "small", "（所有人都在這裡）")]));
   renderSummons();
