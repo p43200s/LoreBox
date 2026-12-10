@@ -76,11 +76,22 @@ def render(scen: Scenario, state: dict, turns: list[dict], fmt: str = "md",
 LEGACY_VERSION = 1
 
 
-def legacy_package(scen: Scenario, state: dict) -> dict:
+def legacy_summary(state: dict, story: str = "") -> str:
+    """下一章的前情提要：有 LLM 寫的前情摘要時用它，再補上最後幾條大事記（摘要之後的發展、結局）；
+    沒有摘要時用大事記的最後 12 條。"""
+    chron = [c["text"] for c in state.get("chronicle", [])]
+    if story.strip():
+        tail = "；".join(chron[-8:])
+        return story.strip() + (f"\n最後的發展：{tail}" if tail else "")
+    return "；".join(chron[-12:])
+
+
+def legacy_package(scen: Scenario, state: dict, story: str = "") -> dict:
     """結局後產生的傳承包：下一章（劇本的 continues 寫了這個劇本）開新局時，依 inherit 白名單帶入。
-    內容全部帶上，篩選在讀取端（game_state.apply_legacy），這樣下一章改 inherit 不必重玩上一章。"""
+    內容全部帶上，篩選在讀取端（game_state.apply_legacy），這樣下一章改 inherit 不必重玩上一章。
+    story 是這一局最新的前情摘要（長期記憶，可以是空字串）。"""
     p = state["player"]
-    chron = state.get("chronicle", [])
+    party = list(state.get("party", []))
     return {
         "version": LEGACY_VERSION,
         "world": scen.world_id,
@@ -90,10 +101,11 @@ def legacy_package(scen: Scenario, state: dict) -> dict:
         "player": {k: v for k, v in p.items() if k not in ("home",)},
         "inv": dict(state.get("inv", {})),
         "rel": state.get("rel", {}),
-        "party": list(state.get("party", [])),
+        "party": party,
+        "party_names": {c: state["npcs"][c]["name"] for c in party if c in state.get("npcs", {})},
         "flags": dict(state.get("flags", {})),
         "ending": dict(state.get("ending") or {}),
-        "summary": "；".join(c["text"] for c in chron[-12:]),
+        "summary": legacy_summary(state, story),
         "time": time.strftime("%Y-%m-%d %H:%M"),
     }
 

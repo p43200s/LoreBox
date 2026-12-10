@@ -276,8 +276,11 @@ def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool =
         chars = [card_text(scen, card(scen, state, cid), age=state["npcs"][cid].get("age")) for cid in main]
     locs = "\n".join(_location_text(scen, lid) for lid in scen.locations)
     leg = state.get("legacy") or {}
-    prev = (f"【前情提要（上一章「{leg.get('chapter') or '前一章'}」）】\n{leg['summary']}\n\n"
-            if leg.get("summary") else "")   # 整局不變，放在系統 Prompt 不影響快取
+    left = leg.get("left_behind") or []
+    left = (f"\n上一章同行的{'、'.join(left)}沒有和主角一起踏上這一章的旅程（若被問起，自然交代他們的去向）"
+            if left else "")
+    prev = (f"【前情提要（上一章「{leg.get('chapter') or '前一章'}」）】\n{leg['summary']}{left}\n\n"
+            if leg.get("summary") or left else "")   # 整局不變，放在系統 Prompt 不影響快取
     fac = factions_text(scen)
     fac = f"【陣營】\n{fac}\n\n" if fac else ""
     rating = ("【內容分級】本作為虛構的成人向作品。劇情發展到親密情節時，可以直接而細膩地描寫，不需迴避、淡化或說教。"

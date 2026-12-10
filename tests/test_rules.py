@@ -248,6 +248,23 @@ class LegacyTests(unittest.TestCase):
         st["ending"] = {"id": "屠龍英雄", "name": "屠龍英雄"}
         return export.legacy_package(self.ch1, st)
 
+    def test_summary_and_left_behind(self):
+        """前情提要：有前情摘要時用它加上最後的大事記；上一章的同伴沒跟來時，說書人會知道。"""
+        st = new_state(self.ch1)
+        st["chronicle"] = [{"turn": i, "when": "", "text": f"事{i}"} for i in range(20)]
+        self.assertEqual(export.legacy_summary(st), "；".join(f"事{i}" for i in range(8, 20)))
+        self.assertTrue(export.legacy_summary(st, "眾人在酒館結盟。").startswith("眾人在酒館結盟。\n最後的發展：事12"))
+        st["party"] = ["莉莉絲", "巴林"]
+        st["ending"] = {"id": "x", "name": "x"}
+        pkg = export.legacy_package(self.ch1, st, "眾人在酒館結盟。")
+        self.assertEqual(pkg["party_names"]["巴林"], st["npcs"]["巴林"]["name"])
+        ch2 = load_scenario(self.data, f"{WORLD}.第二章")
+        ch2.meta["inherit"] = {"party": ["莉莉絲"]}
+        new = new_state(ch2, legacy=pkg)
+        self.assertEqual(new["party"], ["莉莉絲"])
+        self.assertEqual(new["legacy"]["left_behind"], [st["npcs"]["巴林"]["name"]])
+        self.assertIn("沒有和主角一起踏上這一章", build_narrator_system(ch2, new, False))
+
     def test_inherit_whitelist(self):
         pkg = json.loads(json.dumps(self.finished_chapter_one(), ensure_ascii=False))   # 傳承包要能存成 JSON
         fresh = new_state(self.ch2)

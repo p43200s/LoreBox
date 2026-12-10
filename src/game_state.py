@@ -52,7 +52,7 @@ def _holder(scen: Scenario, cid: str, card: dict) -> dict:
 
 
 def empty_legacy() -> dict:
-    return {"ending": "", "flags": {}, "summary": "", "chapter": ""}
+    return {"ending": "", "flags": {}, "summary": "", "chapter": "", "left_behind": []}
 
 
 def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", legacy: dict | None = None,
@@ -144,6 +144,11 @@ def apply_legacy(scen: Scenario, state: dict, pkg: dict) -> None:
         if "party" in inh and "party" in pkg:
             keep = _pick(inh["party"], scen.characters)
             state["party"] = [c for c in pkg["party"] if c in keep and c in state["npcs"]]
+        # 上一章同行、這一章沒有跟來的人：告訴說書人（不然他們會無聲消失）
+        names = pkg.get("party_names") or {}
+        left = [names.get(c, c) for c in pkg.get("party", []) if c not in state["party"]]
+    else:
+        left = []
     allowed = _pick(inh.get("rel"), scen.characters)
     for a, row in (pkg.get("rel") or {}).items():
         for b, rel in row.items():
@@ -156,7 +161,7 @@ def apply_legacy(scen: Scenario, state: dict, pkg: dict) -> None:
         if any(k.startswith(p) for p in prefixes):
             state["flags"][k] = v
     state["legacy"] = {"ending": (pkg.get("ending") or {}).get("id", ""), "flags": dict(old_flags),
-                       "summary": pkg.get("summary", ""), "chapter": pkg.get("scenario_name", "")}
+                       "summary": pkg.get("summary", ""), "chapter": pkg.get("scenario_name", ""), "left_behind": left}
 
 
 # === 人物卡 ===

@@ -324,7 +324,8 @@ class Game:
     def save_legacy(self, record: dict | None = None) -> Path | None:
         """結局回合後把傳承包存到 data/legacy，下一章開新局時可以選。寫檔失敗不影響遊戲（記在 record）。"""
         try:
-            path = game_export.write_legacy(game_export.legacy_package(self.scen, self.state), self.legacy_dir)
+            pkg = game_export.legacy_package(self.scen, self.state, self.summary)
+            path = game_export.write_legacy(pkg, self.legacy_dir)
         except OSError as e:
             if record is not None:
                 record["legacy_error"] = str(e)
