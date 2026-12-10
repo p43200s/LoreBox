@@ -208,6 +208,25 @@ class GameTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             saves.check_version({"version": saves.SAVE_VERSION + 1})
 
+    def test_migrate_autosaves(self):
+        """舊版每個劇本各一份自動存檔：最新的變成 autosave.json，其餘改名保留，不刪任何進度。"""
+        import os
+        d = _paths.temp_dir(self)
+        for i, sid in enumerate(("w.甲", "w.乙", "w.丙")):
+            p = d / f"{sid}__autosave.json"
+            p.write_text(json.dumps({"scenario": sid}), encoding="utf-8")
+            os.utime(p, (1000 + i, 1000 + i))
+        (d / f"w.甲__{saves.OLD_AUTOSAVE_NAME}.json").write_text("{}", encoding="utf-8")   # 名稱已被占用
+        auto = d / "autosave.json"
+        done = saves.migrate_autosaves(d, auto)
+        self.assertEqual(len(done), 3)
+        self.assertEqual(saves.file_scenario(auto), "w.丙")
+        self.assertTrue((d / f"w.乙__{saves.OLD_AUTOSAVE_NAME}.json").exists())
+        self.assertTrue((d / f"w.甲__{saves.OLD_AUTOSAVE_NAME}2.json").exists())
+        self.assertEqual(list(d.glob("*__autosave.json")), [])
+        self.assertEqual(saves.migrate_autosaves(d, auto), [])   # 再跑一次不做事
+        self.assertTrue(saves.is_autosave_name(" AutoSave "))
+
 
 if __name__ == "__main__":
     unittest.main()

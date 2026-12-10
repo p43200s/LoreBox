@@ -20,6 +20,7 @@ import json  # noqa: E402
 import time  # noqa: E402
 
 import sys_appinfo as appinfo  # noqa: E402
+import sys_saves as saves  # noqa: E402
 import game_export  # noqa: E402
 import game_items as items  # noqa: E402
 import game_relations as relations  # noqa: E402
@@ -34,6 +35,7 @@ from eng_llm import LLMClient, LLMError  # noqa: E402
 from eng_server import LlamaServer, ServerError  # noqa: E402
 
 DATA, SAVES, LOGS = appinfo.DATA, appinfo.SAVES, appinfo.LOGS   # 路徑都在 sys_appinfo.py
+AUTOSAVE = appinfo.AUTOSAVE   # 自動存檔只有一份（網頁版共用），每回合直接覆蓋
 
 HELP = """指令（其他任何輸入都當作主角的行動）：
   /s  /status          查看完整數值
@@ -174,14 +176,21 @@ class CLI:
 
     def autosave(self) -> None:
         if not self.scripted:  # 腳本測試不寫自動存檔
-            self.game.save(SAVES / f"{self.game.scen.id}__autosave.json")
+            self.game.save(AUTOSAVE)
         if self.game.last_messages:
             LOGS.mkdir(exist_ok=True)
             (LOGS / "last_prompt.json").write_text(
                 json.dumps(self.game.last_messages, ensure_ascii=False, indent=1), encoding="utf-8")
 
     def list_saves(self) -> list[Path]:
-        return sorted(SAVES.glob(f"{self.game.scen.id}__*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        """這個劇本的存檔（自動存檔屬於這個劇本時也列出，名稱是 autosave）。"""
+        files = list(SAVES.glob(f"{self.game.scen.id}__*.json"))
+        if AUTOSAVE.is_file() and saves.file_scenario(AUTOSAVE) == self.game.scen.id:
+            files.append(AUTOSAVE)
+        return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
+
+    def save_name(self, p: Path) -> str:
+        return saves.AUTOSAVE_NAME if p == AUTOSAVE else p.stem.split("__", 1)[1]
 
     # --- 主迴圈 ---
 
@@ -284,6 +293,9 @@ class CLI:
             self.autosave()
         elif cmd == "/save":
             name = arg or time.strftime("%Y%m%d_%H%M%S")
+            if saves.is_autosave_name(name):
+                self.out(f"（「{name}」是自動存檔專用的名稱，請換一個）")
+                return
             p = g.save(SAVES / f"{g.scen.id}__{name}.json")
             self.out(f"（已存檔：{p.name}）")
         elif cmd == "/load":
@@ -347,15 +359,15 @@ class CLI:
         self.turn(text, forced={"action": a["id"], "target": target})
 
     def load_command(self, arg: str) -> None:
-        saves = self.list_saves()
+        files = self.list_saves()
         if not arg:
-            for p in saves:
-                self.out(f"  {p.stem.split('__', 1)[1]}　{time.strftime('%m-%d %H:%M', time.localtime(p.stat().st_mtime))}")
-            if not saves:
+            for p in files:
+                self.out(f"  {self.save_name(p)}　{time.strftime('%m-%d %H:%M', time.localtime(p.stat().st_mtime))}")
+            if not files:
                 self.out("（沒有存檔）")
             return
-        path = SAVES / f"{self.game.scen.id}__{arg}.json"
-        if not path.exists():
+        path = next((p for p in files if self.save_name(p) == arg), None)
+        if path is None:
             self.out("（找不到該存檔）")
             return
         self.game = Game.load(path, DATA, self.game.llm, self.cfg)
@@ -384,7 +396,12 @@ def main() -> int:
     args = ap.parse_args()
 
     cfg = load_config(args.config)
-    sid = args.scenario or cfg["game"]["scenario"]
+    if SAVES.is_dir():
+        for msg in saves.migrate_autosaves(SAVES, AUTOSAVE):
+            print(f"自動存檔改為單一檔案：{msg}")
+    # 沒有指定劇本時接續自動存檔（不論是哪個劇本）；指定了劇本時，自動存檔屬於那個劇本才接續
+    resume = AUTOSAVE.exists() and not args.new and not args.script         and (not args.scenario or saves.file_scenario(AUTOSAVE) == args.scenario)
+    sid = args.scenario or (resume and saves.file_scenario(AUTOSAVE)) or cfg["game"]["scenario"]
     available = dict(list_scenarios(DATA))
     if sid not in available:
         print(f"找不到劇本「{sid}」。可用劇本：{', '.join(available) or '無'}")
@@ -407,9 +424,8 @@ def main() -> int:
             return 1
         llm = LLMClient(server.port, no_think=bool(cfg["server"].get("disable_thinking", True)))
 
-    auto = SAVES / f"{sid}__autosave.json"
-    if auto.exists() and not args.new and not args.script:
-        game = Game.load(auto, DATA, llm, cfg)
+    if resume:
+        game = Game.load(AUTOSAVE, DATA, llm, cfg)
     else:
         legacy = None
         if args.legacy:

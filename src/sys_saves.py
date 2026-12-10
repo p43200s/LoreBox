@@ -22,6 +22,45 @@ SAVE_VERSION = 1
 UPGRADES: dict[int, Callable[[Scenario, dict], None]] = {}
 
 
+AUTOSAVE_NAME = "autosave"   # 自動存檔在存檔清單、讀檔與刪除 API 裡的名稱（玩家不能用這個名稱手動存檔）
+OLD_AUTOSAVE_NAME = "舊自動存檔"
+
+
+def is_autosave_name(name: str) -> bool:
+    return str(name or "").strip().lower() == AUTOSAVE_NAME
+
+
+def file_scenario(path: Path) -> str | None:
+    """存檔裡記錄的劇本 ID（讀不出來時回傳 None）。"""
+    import json
+    try:
+        sid = json.loads(path.read_text(encoding="utf-8")).get("scenario")
+        return sid if isinstance(sid, str) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def migrate_autosaves(saves_dir: Path, autosave: Path) -> list[str]:
+    """0.6.0 以前每個劇本各有一份自動存檔（<劇本>__autosave.json）。改成只有一份 autosave.json：
+    最新的一份變成自動存檔，其餘改名成一般存檔「舊自動存檔」保留（不刪除玩家的進度）。回傳做了什麼。"""
+    old = sorted(saves_dir.glob("*__autosave.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    done = []
+    for i, p in enumerate(old):
+        if i == 0 and not autosave.exists():
+            p.replace(autosave)
+            done.append(f"{p.name} → {autosave.name}")
+            continue
+        sid = p.name.split("__", 1)[0]
+        dest = saves_dir / f"{sid}__{OLD_AUTOSAVE_NAME}.json"
+        n = 2
+        while dest.exists():
+            dest = saves_dir / f"{sid}__{OLD_AUTOSAVE_NAME}{n}.json"
+            n += 1
+        p.replace(dest)
+        done.append(f"{p.name} → {dest.name}")
+    return done
+
+
 def check_version(data: dict) -> int:
     v = data.get("version")
     if not isinstance(v, int) or v < 1:

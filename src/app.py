@@ -82,6 +82,7 @@ import game_export  # noqa: E402
 import game_geo as geo  # noqa: E402
 import sys_appinfo as appinfo  # noqa: E402
 import sys_config as configfile  # noqa: E402
+import sys_saves as saves  # noqa: E402
 import game_items as items  # noqa: E402
 import game_relations as relations  # noqa: E402
 import ws_workshop as workshop  # noqa: E402
@@ -95,6 +96,7 @@ import eng_models as models  # noqa: E402
 from eng_server import LlamaServer, ServerError  # noqa: E402
 
 DATA, SAVES, LOGS, WEB, LEGACY = appinfo.DATA, appinfo.SAVES, appinfo.LOGS, appinfo.WEB, appinfo.LEGACY   # 路徑都在 sys_appinfo.py
+AUTOSAVE = appinfo.AUTOSAVE   # 自動存檔只有一份（不分劇本），每回合直接覆蓋
 BIN = appinfo.BIN   # 執行環境（Python、llama.cpp、模型）
 # LOREBOX_* 環境變數只給自動化測試用（指到暫存資料夾與本機的假下載伺服器）
 GITHUB_API = os.environ.get("LOREBOX_GITHUB_API") or installer.GITHUB_RELEASES
@@ -254,14 +256,16 @@ class App:
             os.startfile(str(path))   # noqa: S606
 
     def _initial_game(self) -> Game:
-        sid = self.cfg["game"]["scenario"]
-        auto = SAVES / f"{sid}__autosave.json"
-        if auto.exists():
+        """啟動時接續自動存檔（不論是哪個劇本）；沒有自動存檔時以設定的劇本開新局。"""
+        if SAVES.is_dir():
+            for msg in saves.migrate_autosaves(SAVES, AUTOSAVE):
+                log(f"自動存檔改為單一檔案：{msg}")
+        if AUTOSAVE.exists():
             try:
-                return Game.load(auto, DATA, None, self.cfg)
+                return Game.load(AUTOSAVE, DATA, None, self.cfg)
             except Exception as e:
                 log(f"自動存檔讀取失敗，開新局：{e}")
-        return Game(load_scenario(DATA, sid), None, self.cfg)
+        return Game(load_scenario(DATA, self.cfg["game"]["scenario"]), None, self.cfg)
 
     # --- 推論引擎 ---
 
@@ -711,7 +715,7 @@ class App:
     def autosave(self) -> None:
         g = self.game
         if len(g.turns) > 1:
-            g.save(SAVES / f"{g.scen.id}__autosave.json")
+            g.save(AUTOSAVE)
         if g.last_messages:
             LOGS.mkdir(exist_ok=True)
             (LOGS / "last_prompt.json").write_text(json.dumps(g.last_messages, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -1019,6 +1023,8 @@ class Handler(BaseHTTPRequestHandler):
             name = "".join(ch for ch in (body.get("name") or time.strftime("%Y%m%d_%H%M%S")) if ch not in '\\/:*?"<>|').strip()
             if not name:
                 return self.error("存檔名稱無效")
+            if saves.is_autosave_name(name):
+                return self.error(f"「{name}」是自動存檔專用的名稱，請換一個")
             g.wait_memory()
             g.save(SAVES / f"{g.scen.id}__{name}.json")
             return self.send_json({"ok": True, "name": name})
@@ -1089,6 +1095,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(app.settings_view())
 
     def save_path(self, body: dict) -> Path | None:
+        if saves.is_autosave_name(body.get("name", "")):
+            return AUTOSAVE if AUTOSAVE.is_file() else None
         p = SAVES / f"{body.get('scenario', self.app.game.scen.id)}__{body.get('name', '')}.json"
         if not p.is_file() or SAVES.resolve() not in p.resolve().parents:
             return None
@@ -1097,8 +1105,12 @@ class Handler(BaseHTTPRequestHandler):
     def list_saves(self) -> list[dict]:
         out = []
         names = dict(list_scenarios(DATA))
-        for p in sorted(SAVES.glob("*__*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-            sid, name = p.stem.split("__", 1)
+        files = [*([AUTOSAVE] if AUTOSAVE.is_file() else []), *SAVES.glob("*__*.json")]
+        for p in sorted(files, key=lambda p: p.stat().st_mtime, reverse=True):
+            if p == AUTOSAVE:
+                sid, name = saves.file_scenario(p) or "", saves.AUTOSAVE_NAME
+            else:
+                sid, name = p.stem.split("__", 1)
             item = {"scenario": sid, "name": name, "scenario_name": names.get(sid, sid),
                     "time": time.strftime("%m-%d %H:%M", time.localtime(p.stat().st_mtime))}
             try:   # 讀檔顯示主角與回合數；壞掉的存檔照樣列出，讀取時才報錯

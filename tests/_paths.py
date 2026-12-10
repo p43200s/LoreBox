@@ -65,6 +65,9 @@ def _protect_player_files() -> None:
     for name in PROTECTED:
         if (DATA / name).is_dir():
             shutil.copytree(DATA / name, backup / name)
+            # 測試從空的存檔與傳承開始，結果不受玩家目前的進度影響（結束時整個還原）
+            shutil.rmtree(DATA / name, ignore_errors=True)
+            (DATA / name).mkdir()
 
     def restore():
         for name in PROTECTED:

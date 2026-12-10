@@ -40,6 +40,7 @@ BROWSER_CACHE = TEMP / "browser"     # 瀏覽器的網頁快取（跟著 temp �
 LOGS = ROOT / "_logs"
 DATA = (ROOT / "data").resolve()
 SAVES = DATA / "saves"
+AUTOSAVE = SAVES / "autosave.json"   # 自動存檔只有一份（不分劇本），每回合直接覆蓋
 EXPORTS = DATA / "exports"           # 匯出的故事（txt／md）
 WEB = SRC                            # 網頁檔（web_*.html／.js／.css）也在 src
 
