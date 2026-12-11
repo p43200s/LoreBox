@@ -484,6 +484,8 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-workshop svg.locmap .mnode:hover rect { fill: var(--soft-warn); }
 #scr-workshop svg.locmap .mnode.dragging { cursor: grabbing; }
 #scr-workshop svg.locmap .mnode.dragging rect { fill: var(--soft-warn); stroke-width: 2.2; }
+/* 物品、關鍵字的表格 */
+#scr-workshop .list-sheet .table textarea { min-height: 30px; }
 /* 角色表：一列一個人物，欄位多時左右捲動；刪除鈕與名稱固定在左邊 */
 #scr-workshop .sheet-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
 #scr-workshop .sheet-wrap { overflow-x: auto; padding-bottom: 6px; }

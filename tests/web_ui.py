@@ -668,6 +668,29 @@ class WebUITests(unittest.TestCase):
         p.wait(f"{w}.querySelector('.table tr[data-fp] > td')", 10)
         self.assertTrue(p.js(f"{w}.querySelector('.table tr[data-fp] > td').classList.contains('ops')"))
         self.assertEqual(p.js(f"[...{w}.querySelector('.table tr[data-fp] > td.ops').children].map(b => b.textContent).join('')"), "✕↑↓")
+        # 物品、關鍵字：一張表格（一筆一列），新增的名稱不重複；關鍵字其他設定在小視窗
+        def file_json(name):
+            return json.loads((wdir / name).read_text(encoding="utf-8"))
+        p.click('#scr-workshop #tabs [data-tab="items"]')
+        p.wait(f"{w}.querySelector('.list-sheet tr[data-fp=\"list.0\"]')", 10)
+        n_items = len(file_json("items.json"))
+        p.set_value('#scr-workshop td[data-fp="list.0.desc"] textarea', "表格裡改的描述")
+        wait_file(lambda: file_json("items.json")[0]["desc"] == "表格裡改的描述", "物品描述")
+        p.click("#scr-workshop .list-sheet button.add")
+        p.click("#scr-workshop .list-sheet button.add")
+        wait_file(lambda: [x["name"] for x in file_json("items.json")[n_items:]] == ["新物品", "新物品2"], "新增物品")
+        p.screenshot(SHOTS / "11_items.png")
+        p.click('#scr-workshop #tabs [data-tab="keywords"]')
+        p.wait(f"{w}.querySelector('.list-sheet td[data-fp=\"list.0.$more\"]')", 10)
+        kw = file_json("keywords.json")
+        i = next(k for k, e in enumerate(kw) if e.get("type") == "secret")
+        p.click(f'#scr-workshop td[data-fp="list.{i}.$more"] .sub-btn')
+        p.wait(f"{w}.querySelector('dialog.sub[open] [data-fp=\"reveal.keys\"]')", 5)
+        p.screenshot(SHOTS / "11_keyword_more.png")
+        p.js(f"{w}.querySelector('dialog.sub[open]').close()")
+        p.set_value(f'#scr-workshop td[data-fp="list.{i}.keys"] input', "甲, 乙")
+        wait_file(lambda: file_json("keywords.json")[i]["keys"] == ["甲", "乙"], "關鍵字")
+        self.no_errors(p)
         # 運算式：自動完成（Enter 選第一個）、即時檢查、「{…}」可用名稱
         p.click('#scr-workshop #tabs [data-tab="actions"]')
         p.wait(f"{w}.querySelector('.litem')", 10)
@@ -706,7 +729,7 @@ class WebUITests(unittest.TestCase):
         attr = '#scr-workshop tr[data-fp="sheet.attrs.0"]'
         p.wait(f"document.querySelector('{attr} .sub-btn')", 10)
         self.assertEqual(p.js(f"document.querySelector('{attr} .sub-btn').textContent"), "孱弱・精悍・英勇・無雙")
-        self.assertEqual(p.js(f"[...{w}.querySelectorAll('#doc-body :is(textarea, input)')].filter(e => /^\s*[[{{]/.test(e.value)).length"), 0)
+        self.assertEqual(p.js(f"[...{w}.querySelectorAll('#doc-body :is(textarea, input)')].filter(e => /^\\s*[[{{]/.test(e.value)).length"), 0)
         p.click(f"{attr} .sub-btn")
         sub = "#scr-workshop dialog.sub[open]"
         p.wait(f"document.querySelector('{sub} td[data-fp=\"tiers.1.1\"] input')", 5)

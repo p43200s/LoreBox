@@ -602,6 +602,12 @@ def _unused(folder: Path, stem: str, suffix: str = "") -> Path:
     return out
 
 
+def _stamp_order(p: Path) -> tuple:
+    """依時間排序 _unused 產生的檔名：「…-687.zip」在「…-687-2.zip」前面（直接比字串會反過來，因為「-」小於「.」）。"""
+    m = re.fullmatch(r"(\d{8}-\d{6}-\d{3})(?:-(\d+))?", p.stem)
+    return (m.group(1), int(m.group(2) or 1)) if m else (p.stem, 0)
+
+
 def _stamp_text(stamp: str) -> str:
     """「20261211-143005-123」→「2026-12-11 14:30」；格式不對時原樣回傳。"""
     try:
@@ -721,7 +727,7 @@ def backup_world(data_dir: Path, world: str) -> Path:
     d = backups_dir(data_dir, world)
     out = _unused(d, _stamp(), ".zip")
     _zip_world(wd, out, world)
-    for old in sorted(d.glob("*.zip"))[:-BACKUP_KEEP]:
+    for old in sorted(d.glob("*.zip"), key=_stamp_order)[:-BACKUP_KEEP]:
         old.unlink(missing_ok=True)
     return out
 

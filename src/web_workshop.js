@@ -410,10 +410,10 @@ const Forms = (() => {
         }
         tbl.append(tr);
       });
-      const add = el("button", "mini add", "＋ 新增一列");
+      const add = el("button", "mini add", f.addText || "＋ 新增一列");
       add.type = "button";
       add.onclick = () => {
-        const r = {};
+        const r = f.blank ? f.blank(rows) : {};
         for (const c of cols) if (c.init !== undefined) setPath(r, String(c.key), c.init);
         if (keyed && keyed.init !== undefined) r.$key = keyed.init;
         rows.push(r);
@@ -980,8 +980,26 @@ const Editors = (() => {
     ];
   }
 
+  // 清單的 sheet：整個清單改用一張表格編輯（一筆一列），不是左邊清單＋右邊表單
+  const uniqueName = (base) => (rows) => {
+    let n = base;
+    for (let i = 2; rows.some((r) => r.name === n); i++) n = `${base}${i}`;
+    return { name: n };
+  };
   const items = {
     title: "物品", folder: "items.json",
+    sheet: (ctx) => {
+      const extra = customFields(ctx, "item", "自訂欄位").filter((f) => f.type !== "section");
+      return { addText: "＋ 新增物品", blank: uniqueName("新物品"), note: "運算式用 inv.<ID> 讀取持有數量；同 ID 的劇本物品會取代世界物品。",
+        columns: [
+          { key: "name", label: "名稱", width: "16%", optional: false },
+          { key: "id", label: "ID（選填）", width: "13%", placeholder: "從名稱產生", title: "空白時從名稱產生" },
+          { key: "desc", label: "描述", type: "textarea" },
+          { key: "hidden", label: "不告訴說書人", type: "bool", width: "64px" },
+          ...(extra.length ? [{ key: "fields", label: "自訂欄位", type: "sub", width: "14%", schema: () => extra,
+            summary: (r) => { const n = extra.filter((f) => Forms.getPath(r, f.key)).length; return n ? `${n}／${extra.length} 項` : "（未填）"; } }] : []),
+        ] };
+    },
     label: (it) => `${it.name || "（未命名）"}${it.hidden ? "（隱藏）" : ""}`,
     blank: () => ({ name: "新物品" }),
     item: (ctx) => [
@@ -1062,6 +1080,20 @@ const Editors = (() => {
 
   const keywords = {
     title: "關鍵字", folder: "keywords.json",
+    sheet: (ctx) => {
+      const more = keywords.item(ctx).filter((f) => f.type !== "section" && !["name", "keys", "content", "type"].includes(f.key));
+      return { addText: "＋ 新增條目", blank: (rows) => ({ ...uniqueName("新條目")(rows), keys: [], content: "" }),
+        note: "玩家輸入或最近的敘事出現「關鍵字」任一個時，把「內容」告訴說書人。秘密在解鎖前說書人完全看不到。",
+        columns: [
+          { key: "name", label: "名稱", width: "14%", optional: false },
+          { key: "type", label: "類型", type: "select", width: "86px", options: [["secret", "🔒 秘密"]], empty: "一般" },
+          { key: "keys", label: "關鍵字（逗號分隔）", type: "csv", width: "22%" },
+          { key: "content", label: "內容", type: "textarea", optional: false },
+          { key: "$more", label: "條件與秘密", type: "sub", width: "13%", schema: () => more,
+            note: "排除詞、掃描範圍、條件；類型是「秘密」時的解鎖方式",
+            summary: (r) => more.filter((f) => Forms.getPath(r, f.key) !== undefined).map((f) => f.label.replace(/（.*）/, "")).join("、") || "（無）" },
+        ] };
+    },
     label: (e) => (e.type === "secret" ? "🔒 " : "") + (e.name || "（未命名）"),
     blank: () => ({ name: "新條目", keys: [], content: "" }),
     item: (ctx) => [
@@ -1860,6 +1892,10 @@ function markFields() {
     for (const e of errs) markField(body, [e.path, e.field_path].filter(Boolean).join("."), e.msg);
     return;
   }
+  if (Editors.lists[d.list]?.sheet) {   // 表格：錯誤標在那一列的格子
+    for (const e of errs) markField(body, ["list", e.path, e.field_path].filter(Boolean).join("."), e.msg);
+    return;
+  }
   for (const e of errs) {
     const i = Number(d.list === "endings" ? e.path.split(".")[1] : e.path);
     const li = body.querySelector(`.litem[data-i="${i}"]`);
@@ -2076,8 +2112,24 @@ function renderMap(d, body) {
   body.replaceChildren(bar, locs.length ? wrap : el("p", "small", "（還沒有地點：按「＋ 新增地點」）"));
 }
 
+// 用表格編輯的清單（物品、關鍵字）：檔案是陣列，包成 {list: […]} 給表格
+function renderListSheet(d, body, def) {
+  const ctx = context(d);
+  Editors.setNames(ctx);
+  const cfg = def.sheet(ctx);
+  const holder = { list: d.work };
+  S.form = Forms.build([{ key: "list", label: def.title, type: "table", ...cfg }], holder, () => {
+    d.work = holder.list || [];
+    touched();
+  }, "list." + d.list);
+  const wrap = el("div", "sheet-wrap list-sheet");
+  wrap.append(S.form.node);
+  body.replaceChildren(el("p", "small", cfg.note || ""), wrap);
+}
+
 function renderList(d, body) {
   const def = Editors.lists[d.list];
+  if (def.sheet && Array.isArray(d.work)) return renderListSheet(d, body, def);
   const ctx = context(d);
   Editors.setNames(ctx);
   const arr = () => (def.listKey ? d.work[def.listKey] || [] : d.work);

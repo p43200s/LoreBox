@@ -1,4 +1,4 @@
-"""網頁版：本機 HTTP 伺服器＋瀏覽器視窗（Chromium 系瀏覽器的 app 模式，用遊戲專用的設定檔）。
+r"""網頁版：本機 HTTP 伺服器＋瀏覽器視窗（Chromium 系瀏覽器的 app 模式，用遊戲專用的設定檔）。
 遊戲名稱與版本見 src\app.json（sys_appinfo.py）。
 
 啟動流程：

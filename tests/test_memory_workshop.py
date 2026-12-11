@@ -217,7 +217,7 @@ class WorkshopTests(unittest.TestCase):
         import zipfile
         for _ in range(workshop.BACKUP_KEEP + 2):
             last = workshop.backup_world(self.data, W)
-        backups = sorted(workshop.backups_dir(self.data, W).glob("*.zip"))
+        backups = sorted(workshop.backups_dir(self.data, W).glob("*.zip"), key=workshop._stamp_order)
         self.assertEqual(len(backups), workshop.BACKUP_KEEP)
         self.assertEqual(backups[-1], last)
         with zipfile.ZipFile(last) as z:

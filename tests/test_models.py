@@ -184,7 +184,7 @@ class UserListTests(Env):
 
 class ServerStartTests(unittest.TestCase):
     def test_no_model_chosen(self):
-        """沒有選模型時說「尚未選擇模型」，不會把 bin\models 資料夾當成模型檔去載入。"""
+        r"""沒有選模型時說「尚未選擇模型」，不會把 bin\models 資料夾當成模型檔去載入。"""
         from eng_server import LlamaServer, ServerError
         d = _paths.temp_dir(self)
         (d / "llama").mkdir()
