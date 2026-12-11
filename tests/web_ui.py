@@ -578,6 +578,31 @@ class WebUITests(unittest.TestCase):
         p.click("#scr-workshop #btn-revert")                                  # 還原到開啟時
         wait_file(lambda: stance("精靈", "矮人") == "中立", "還原到開啟時")
         p.wait(f"{w}.querySelector('#btn-revert').disabled")
+        # 地點：連接圖畫出所有地點；拖曳後位置存進 workshop_layout.json，點一下（沒拖動）打開那個地點
+        p.click('#scr-workshop #tabs [data-tab="locations"]')
+        p.wait(f"{w}.querySelectorAll('svg.locmap .mnode').length === 11 && {w}.querySelectorAll('svg.locmap .edge').length > 5", 10)
+        p.screenshot(SHOTS / "10_location_map.png")
+
+        def center(sel):
+            r = p.js(f"(() => {{ const b = document.querySelector('{sel}').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }})()")
+            return r[0], r[1]
+
+        def mouse(kind, x, y):
+            p.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "buttons": 1 if kind != "mouseReleased" else 0, "clickCount": 1})
+
+        node = '#scr-workshop svg.locmap .mnode[data-id="神殿"]'
+        x, y = center(node)
+        mouse("mousePressed", x, y)
+        for s in range(1, 6):
+            mouse("mouseMoved", x + 12 * s, y + 8 * s)
+        mouse("mouseReleased", x + 60, y + 40)
+        layout = wdir / "workshop_layout.json"
+        wait_file(lambda: layout.is_file() and len(json.loads(layout.read_text(encoding="utf-8"))["locations"]) == 11, "連接圖位置")
+        x, y = center(node)
+        mouse("mousePressed", x, y)
+        mouse("mouseReleased", x, y)
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('loc_神殿.json')", 10)
+        self.no_errors(p)
         # 角色表：世界的所有人物一張表（主要與配角同表），能力值、技能、狀態依規則自動成欄
         def open_chars():
             p.click('#scr-workshop #tabs [data-tab="rules"]')

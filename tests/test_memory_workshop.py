@@ -223,6 +223,8 @@ class WorkshopTests(unittest.TestCase):
         with zipfile.ZipFile(last) as z:
             self.assertIn(f"{W}/world.json", z.namelist())
         out_dir = self.data / "exports"
+        workshop.write(self.data, W, workshop.LAYOUT_FILE, {"locations": {"神殿": [10, 20]}})   # 工坊自己的檔案也跟著走
+        self.assertEqual(workshop.read(self.data, W, workshop.LAYOUT_FILE)["data"]["locations"]["神殿"], [10, 20])
         z1 = workshop.export_world(self.data, W, out_dir)
         self.assertEqual(z1.name, "赤焰龍谷.zip")
         self.assertEqual(workshop.export_world(self.data, W, out_dir).name, "赤焰龍谷（2）.zip")
@@ -233,6 +235,7 @@ class WorkshopTests(unittest.TestCase):
         self.assertEqual((r["world"], r["name"]), (f"{W}_2", "赤焰龍谷（2）"))
         self.assertEqual(sorted(r["skipped"]), ["notes.txt", "sub/world.json"])
         self.assertTrue(workshop.validate(self.data, r["world"])["ok"])
+        self.assertTrue((self.data / "worlds" / r["world"] / workshop.LAYOUT_FILE).is_file())
         self.assertEqual(workshop.world_list(self.data)[1]["name"], "赤焰龍谷（2）")
         # 直接把檔案壓成 zip（沒有資料夾）也可以；Windows 檔案總管壓的 zip 中文檔名是 Big5、沒有 UTF-8 標記
         flat = self.data / "flat.zip"

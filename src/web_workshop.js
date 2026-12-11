@@ -886,8 +886,8 @@ const Editors = (() => {
       { key: "exits", label: "可前往", type: "table",
         columns: [
           { key: "to", label: "前往", type: "select", options: ctx.locations.filter(([id]) => id !== ctx.self), width: "22%" },
-          { key: "time", label: "耗時（時段）", type: "int", width: "64px" },
-          { key: "ticks", label: "耗時（刻）", type: "int", width: "64px" },
+          { key: "time", label: "耗時（時段）", type: "value", width: "72px", title: "可以寫運算式；空白時用「前往」行動的耗時" },
+          { key: "ticks", label: "耗時（刻）", type: "value", width: "72px", title: "可以寫運算式" },
           { key: "desc", label: "途中描述" },
           { key: "when", label: "開放條件（運算式）", width: "26%" },
           { key: "oneway", label: "單向", type: "bool", width: "44px" },
@@ -1484,7 +1484,7 @@ function renderTree() {
   } else if (S.tab === "locations") {
     const locs = group("地點", () => createEntity("location", {}), "loc_");
     for (const e of w.locations) locs.append(treeItem(e.name, e.path, "location"));
-    box.replaceChildren(locs);
+    box.replaceChildren(treeItem("連接圖（全部地點）", "workshop_layout.json", "map", { title: "連接圖" }), locs);
   } else if (S.tab === "scenarios") {
     box.replaceChildren(scenarioTree(w));
   } else {
@@ -1600,6 +1600,12 @@ async function openDoc(doc) {
   doc.world = S.world;
   const r = doc.kind === "charsheet" ? await readSheet(doc)
     : await api(`/api/workshop/file?world=${enc(S.world)}&path=${enc(doc.path)}`);
+  if (doc.kind === "map") {   // 連接圖：位置檔可以還沒有；另外讀所有地點（畫圖用，不在 work 裡）
+    const ls = curWorld().locations;
+    const rs = ls.length ? await api(`/api/workshop/files?world=${enc(S.world)}&paths=${enc(ls.map((e) => e.path).join(","))}`) : [];
+    doc.locs = rs.map((x, i) => ({ ...(x.data && typeof x.data === "object" ? x.data : {}), id: ls[i].id, name: ls[i].name, path: ls[i].path }));
+    if (!r.exists) Object.assign(r, { exists: true, data: {} });
+  }
   if (seq !== openSeq) return;
   const listDef = doc.kind === "list" ? Editors.lists[doc.list] : null;
   if (!r.exists && !(listDef && !listDef.listKey)) {
@@ -1640,8 +1646,9 @@ function render() {
   $("#doc-path").textContent = d.kind === "charsheet" ? `${S.world}/chr_*.json（${d.work.chars.length} 個人物）`
     : `${S.world}/${d.path}` + (d.list === "endings" ? "（endings）" : "");
   $("#btn-delete").hidden = !d.entity;
-  $("#btn-json").hidden = d.kind === "charsheet";   // 角色表是很多個檔案：個別人物的 JSON 不在這裡改
-  if (d.kind === "charsheet") S.mode = "form";
+  // 角色表是很多個檔案、連接圖只有位置：都不提供 JSON 模式
+  $("#btn-json").hidden = d.kind === "charsheet" || d.kind === "map";
+  if ($("#btn-json").hidden) S.mode = "form";
   $("#btn-json").classList.toggle("active", S.mode === "json");
   const body = $("#doc-body");
   if (S.mode === "json") {
@@ -1665,6 +1672,8 @@ function render() {
     renderList(d, body);
   } else if (d.kind === "charsheet") {
     renderSheet(d, body);
+  } else if (d.kind === "map") {
+    renderMap(d, body);
   } else {
     S.form = Forms.build(Editors[d.kind](context(d)), d.work, touched, d.kind);
     body.replaceChildren(S.form.node);
@@ -1876,6 +1885,195 @@ function renderSheet(d, body) {
   const wrap = el("div", "sheet-wrap");
   wrap.append(S.form.node);
   body.replaceChildren(bar, wrap);
+}
+
+// === 地點連接圖 ===
+// 每個世界地點一個方塊，出口畫成線：實線雙向、箭頭單向、虛線有開放條件。沒存位置的地點自動排版（力導向）；
+// 拖曳後所有地點的位置存進 workshop_layout.json 的 locations（遊戲不讀），點一下（沒拖動）打開那個地點
+
+const MAP_SVG = "http://www.w3.org/2000/svg";
+const svgEl = (tag, attrs = {}) => {
+  const n = document.createElementNS(MAP_SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  return n;
+};
+
+function mapEdges(locs) {
+  const ids = new Set(locs.map((l) => l.id));
+  const out = new Map();   // 雙向：無序的一對只畫一條；單向：有方向
+  for (const l of locs) {
+    for (const ex of Array.isArray(l.exits) ? l.exits : []) {
+      if (!ex || !ids.has(ex.to) || ex.to === l.id) continue;
+      const key = ex.oneway ? `${l.id}>${ex.to}` : [l.id, ex.to].sort().join("|");
+      const prev = out.get(key);
+      out.set(key, { a: l.id, b: ex.to, oneway: !!ex.oneway, cond: !!ex.when || !!prev?.cond });
+    }
+  }
+  // 兩邊都寫了單向（各自往對方）就等於雙向
+  for (const [key, e] of [...out]) {
+    if (e.oneway && out.has(`${e.b}>${e.a}`)) {
+      out.delete(key);
+      out.delete(`${e.b}>${e.a}`);
+      out.set([e.a, e.b].sort().join("|"), { ...e, oneway: false });
+    }
+  }
+  return [...out.values()];
+}
+
+// 力導向排版：只移動還沒有位置的地點；起點排成一圈，結果固定（不靠亂數）
+function autoLayout(ids, edges, pos) {
+  const W = 900, H = 560;
+  const free = ids.filter((id) => !pos[id]);
+  if (!free.length) return pos;
+  const P = {};
+  ids.forEach((id, i) => {
+    const a = (2 * Math.PI * i) / ids.length;
+    P[id] = pos[id] ? [...pos[id]] : [W / 2 + 300 * Math.cos(a), H / 2 + 200 * Math.sin(a)];
+  });
+  const k = Math.sqrt((W * H) / Math.max(ids.length, 1)) * 0.8;
+  for (let it = 0; it < 300; it++) {
+    const temp = 30 * (1 - it / 300) + 1;
+    const D = Object.fromEntries(ids.map((id) => [id, [0, 0]]));
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = i + 1; j < ids.length; j++) {
+        const [a, b] = [P[ids[i]], P[ids[j]]];
+        const dx = a[0] - b[0], dy = a[1] - b[1], dist = Math.max(Math.hypot(dx, dy), 1);
+        const f = (k * k) / dist;
+        D[ids[i]][0] += (dx / dist) * f; D[ids[i]][1] += (dy / dist) * f;
+        D[ids[j]][0] -= (dx / dist) * f; D[ids[j]][1] -= (dy / dist) * f;
+      }
+    }
+    for (const e of edges) {
+      const [a, b] = [P[e.a], P[e.b]];
+      const dx = a[0] - b[0], dy = a[1] - b[1], dist = Math.max(Math.hypot(dx, dy), 1);
+      const f = (dist * dist) / k;
+      D[e.a][0] -= (dx / dist) * f; D[e.a][1] -= (dy / dist) * f;
+      D[e.b][0] += (dx / dist) * f; D[e.b][1] += (dy / dist) * f;
+    }
+    for (const id of free) {
+      D[id][0] -= (P[id][0] - W / 2) * 0.02;   // 輕輕拉向中心，沒有出口的地點才不會飄走
+      D[id][1] -= (P[id][1] - H / 2) * 0.02;
+      const len = Math.max(Math.hypot(...D[id]), 0.01);
+      P[id][0] += (D[id][0] / len) * Math.min(len, temp);
+      P[id][1] += (D[id][1] / len) * Math.min(len, temp);
+    }
+  }
+  // 全部都是自動排的：縮放到 W×H 裡（力導向常把一串地點拉得很長，整張圖縮小後字會看不清楚）
+  if (free.length === ids.length && ids.length > 1) {
+    const xs = ids.map((id) => P[id][0]), ys = ids.map((id) => P[id][1]);
+    const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
+    const s = Math.min((W - 120) / Math.max(Math.max(...xs) - x0, 1), (H - 80) / Math.max(Math.max(...ys) - y0, 1), 1.5);
+    for (const id of ids) P[id] = [60 + (P[id][0] - x0) * s, 40 + (P[id][1] - y0) * s];
+  }
+  for (const id of free) pos[id] = [Math.round(P[id][0]), Math.round(P[id][1])];
+  return pos;
+}
+
+function renderMap(d, body) {
+  const locs = d.locs;
+  const edges = mapEdges(locs);
+  const saved = d.work.locations && typeof d.work.locations === "object" ? d.work.locations : {};
+  const pos = {};
+  for (const l of locs) if (Array.isArray(saved[l.id]) && saved[l.id].length === 2) pos[l.id] = [...saved[l.id]];
+  autoLayout(locs.map((l) => l.id), edges, pos);
+
+  const bar = el("div", "sheet-bar");
+  const add = el("button", "primary", "＋ 新增地點");
+  add.type = "button";
+  add.onclick = () => createEntity("location", {});
+  const relayout = el("button", null, "重新自動排版");
+  relayout.type = "button";
+  relayout.onclick = () => { delete d.work.locations; touched(); render(); };
+  bar.append(add, relayout, el("span", "small", "拖曳地點調整位置（只影響這張圖）；點一下打開那個地點。實線＝雙向，箭頭＝單向，虛線＝有開放條件。"));
+
+  const svg = svgEl("svg", { class: "locmap" });
+  const defs = svgEl("defs");
+  const marker = svgEl("marker", { id: "arrow", viewBox: "0 0 10 10", refX: "10", refY: "5", markerWidth: "8", markerHeight: "8", orient: "auto-start-reverse" });
+  marker.append(svgEl("path", { d: "M 0 0 L 10 5 L 0 10 z", class: "arrowhead" }));
+  defs.append(marker);
+  svg.append(defs);
+  const size = Object.fromEntries(locs.map((l) => [l.id, [Math.max(60, [...l.name].length * 15 + 24), 30]]));
+  const lines = edges.map((e) => {
+    const line = svgEl("line", { class: "edge" + (e.cond ? " cond" : "") });
+    if (e.oneway) line.setAttribute("marker-end", "url(#arrow)");
+    svg.append(line);
+    return [e, line];
+  });
+  const nodes = {};
+  for (const l of locs) {
+    const [w, h] = size[l.id];
+    const g = svgEl("g", { class: "mnode", "data-id": l.id });
+    g.append(svgEl("rect", { x: -w / 2, y: -h / 2, width: w, height: h, rx: 6 }));
+    const t = svgEl("text", { "text-anchor": "middle", "dominant-baseline": "central" });
+    t.textContent = l.name;
+    g.append(t);
+    svg.append(g);
+    nodes[l.id] = g;
+  }
+  // 線畫到方塊的邊緣（不是中心），單向的箭頭才看得到
+  const edgePoint = (from, to, id) => {
+    const [w, h] = size[id];
+    const dx = to[0] - from[0], dy = to[1] - from[1];
+    const s = Math.min(dx ? (w / 2 + 3) / Math.abs(dx) : Infinity, dy ? (h / 2 + 3) / Math.abs(dy) : Infinity, 1);
+    return [from[0] + dx * s, from[1] + dy * s];
+  };
+  const place = () => {
+    for (const [id, g] of Object.entries(nodes)) g.setAttribute("transform", `translate(${pos[id][0]},${pos[id][1]})`);
+    for (const [e, line] of lines) {
+      const [x1, y1] = edgePoint(pos[e.a], pos[e.b], e.a);
+      const [x2, y2] = edgePoint(pos[e.b], pos[e.a], e.b);
+      Object.entries({ x1, y1, x2, y2 }).forEach(([k, v]) => line.setAttribute(k, v.toFixed(1)));
+    }
+  };
+  const fit = () => {
+    const xs = locs.map((l) => pos[l.id][0]), ys = locs.map((l) => pos[l.id][1]);
+    const pad = 90;
+    const [x0, y0] = [Math.min(...xs, 0) - pad, Math.min(...ys, 0) - pad];
+    const [x1, y1] = [Math.max(...xs, 400) + pad, Math.max(...ys, 300) + pad];
+    svg.setAttribute("viewBox", `${x0} ${y0} ${x1 - x0} ${y1 - y0}`);
+  };
+  place();
+  fit();
+
+  let drag = null;
+  svg.addEventListener("pointerdown", (ev) => {
+    const g = ev.target.closest(".mnode");
+    if (!g) return;
+    const m = svg.getScreenCTM().inverse();
+    const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(m);
+    drag = { id: g.dataset.id, m, dx: pos[g.dataset.id][0] - p.x, dy: pos[g.dataset.id][1] - p.y, moved: false, x: ev.clientX, y: ev.clientY };
+    g.setPointerCapture(ev.pointerId);
+    g.classList.add("dragging");
+  });
+  svg.addEventListener("pointermove", (ev) => {
+    if (!drag) return;
+    if (Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) > 3) drag.moved = true;
+    if (!drag.moved) return;
+    const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(drag.m);
+    pos[drag.id] = [Math.round(p.x + drag.dx), Math.round(p.y + drag.dy)];
+    place();
+  });
+  const end = () => {
+    if (!drag) return;
+    const { id, moved } = drag;
+    nodes[id].classList.remove("dragging");
+    drag = null;
+    if (moved) {   // 存下所有地點目前的位置（自動排的也一起存，之後就不會再變）
+      d.work.locations = Object.fromEntries(locs.map((l) => [l.id, pos[l.id]]));
+      touched();
+      fit();
+    } else {
+      const l = locs.find((x) => x.id === id);
+      openDoc({ path: l.path, kind: "location", title: l.name, tab: "locations" });
+    }
+  };
+  svg.addEventListener("pointerup", end);
+  svg.addEventListener("pointercancel", end);
+
+  S.form = { errors: () => [] };
+  const wrap = el("div", "map-wrap");
+  wrap.append(svg);
+  body.replaceChildren(bar, locs.length ? wrap : el("p", "small", "（還沒有地點：按「＋ 新增地點」）"));
 }
 
 function renderList(d, body) {

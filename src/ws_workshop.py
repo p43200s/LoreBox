@@ -20,6 +20,12 @@ from game_scenario import (WORLD_LISTS, classify_file, file_name, is_id, is_scen
                            scenario_files, scenario_warnings)
 
 ENTITY_KINDS = ("character", "location")
+LAYOUT_FILE = "workshop_layout.json"   # 工坊自己用的檔案（地點連接圖的位置）：遊戲不讀，備份、匯出、匯入會帶著
+
+
+def known_file(name: str) -> bool:
+    """世界資料夾裡工坊會處理的檔案：遊戲認得的檔名，加上工坊自己的 workshop_layout.json。"""
+    return name == LAYOUT_FILE or classify_file(name) is not None
 
 
 class WorkshopError(ValueError):
@@ -40,7 +46,9 @@ def world_dir(data_dir: Path, world: str) -> Path:
 
 
 def check_path(rel: str) -> dict:
-    """rel 是否為允許的檔名；回傳 classify_file 的結果。不允許時丟 WorkshopError。"""
+    """rel 是否為允許的檔名；回傳 classify_file 的結果（workshop_layout.json 是 {"kind": "layout"}）。不允許時丟 WorkshopError。"""
+    if rel == LAYOUT_FILE:
+        return {"kind": "layout"}
     info = classify_file(rel) if isinstance(rel, str) and "/" not in rel and "\\" not in rel else None
     if info is None:
         raise WorkshopError(f"不能存取的檔案：{rel!r}")
@@ -150,7 +158,7 @@ def write(data_dir: Path, world: str, rel: str, data, create: bool = False) -> N
     entity = info["kind"] in ENTITY_KINDS
     if create and p.exists():
         raise WorkshopError(f"已經有同名的檔案：{rel}")
-    if info["kind"] in ("world", "scenario") or entity:
+    if info["kind"] in ("world", "scenario", "layout") or entity:
         if not isinstance(data, dict):
             raise WorkshopError(f"{rel}：內容必須是物件")
     elif not isinstance(data, list):
@@ -604,7 +612,7 @@ def _stamp_text(stamp: str) -> str:
 
 def _world_files(wd: Path) -> list[Path]:
     """世界資料夾裡遊戲或工坊認得的檔案（備份、匯出、匯入都只處理這些）。"""
-    return [p for p in sorted(wd.iterdir()) if p.is_file() and classify_file(p.name)]
+    return [p for p in sorted(wd.iterdir()) if p.is_file() and known_file(p.name)]
 
 
 def world_list(data_dir: Path) -> list[dict]:
@@ -615,7 +623,7 @@ def world_list(data_dir: Path) -> list[dict]:
         w = _read_quiet(wfile)
         w = w if isinstance(w, dict) else {}
         files = _world_files(wd)
-        kinds = [classify_file(p.name) for p in files]
+        kinds = [classify_file(p.name) for p in files if classify_file(p.name)]
         mtime = max((p.stat().st_mtime for p in files), default=wfile.stat().st_mtime)
         out.append({"id": wd.name, "name": _name_of(wfile, wd.name), "description": str(w.get("description") or ""),
                     "scenarios": [_name_of(f) for _, f in scenario_files(wd)],
@@ -765,7 +773,7 @@ def import_world(data_dir: Path, path) -> dict:
             if not i.filename.startswith(prefix):
                 continue
             name = i.filename[len(prefix):]
-            if "/" in name or not classify_file(name):
+            if "/" in name or not known_file(name):
                 skipped.append(name)
                 continue
             total += i.file_size

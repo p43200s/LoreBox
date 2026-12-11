@@ -472,6 +472,18 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-workshop .table th.ops, #scr-workshop .table td.ops { width: 76px; white-space: nowrap; }
 #scr-workshop .table td.ops button { margin-right: 2px; }
 #scr-workshop .table .add { margin-top: 4px; }
+/* 地點連接圖 */
+#scr-workshop .map-wrap { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+#scr-workshop svg.locmap { display: block; width: 100%; height: min(68vh, 640px); user-select: none; touch-action: none; }
+#scr-workshop svg.locmap .edge { stroke: var(--muted); stroke-width: 1.6; }
+#scr-workshop svg.locmap .edge.cond { stroke-dasharray: 6 4; }
+#scr-workshop svg.locmap .arrowhead { fill: var(--muted); }
+#scr-workshop svg.locmap .mnode { cursor: grab; }
+#scr-workshop svg.locmap .mnode rect { fill: var(--bg); stroke: var(--accent); stroke-width: 1.4; }
+#scr-workshop svg.locmap .mnode text { fill: var(--text); font-size: 14px; }
+#scr-workshop svg.locmap .mnode:hover rect { fill: var(--soft-warn); }
+#scr-workshop svg.locmap .mnode.dragging { cursor: grabbing; }
+#scr-workshop svg.locmap .mnode.dragging rect { fill: var(--soft-warn); stroke-width: 2.2; }
 /* 角色表：一列一個人物，欄位多時左右捲動；刪除鈕與名稱固定在左邊 */
 #scr-workshop .sheet-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
 #scr-workshop .sheet-wrap { overflow-x: auto; padding-bottom: 6px; }
