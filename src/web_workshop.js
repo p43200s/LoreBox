@@ -2731,6 +2731,9 @@ function bind() {
   $("#btn-validate").onclick = validate;
   $("#btn-new-world").onclick = () => newWorld();
   $("#new-name").oninput = () => { $("#new-id").placeholder = makeId($("#new-name").value) || "留空時從名稱產生"; };
+  // 「取消」不是送出鈕：在輸入框按 Enter（包括注音選字的 Enter）時，瀏覽器按的是表單的第一個送出鈕，
+  // 原本第一個是「取消」，打中文名稱按 Enter 對話框就默默關掉了
+  $("#new-cancel").onclick = () => $("#dlg-new").close("cancel");
   $("#new-ok").onclick = (e) => {
     const name = $("#new-name").value.trim();
     const id = $("#new-id").value.trim() || makeId(name);

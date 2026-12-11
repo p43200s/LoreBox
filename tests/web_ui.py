@@ -777,7 +777,10 @@ class WebUITests(unittest.TestCase):
         p.click('#scr-workshop #subtabs [data-op="copy"]')
         p.wait(f"{w}.querySelector('#dlg-new').open && {w}.querySelector('#new-from').value === '屠龍遠征'", 5)
         p.set_value("#scr-workshop #new-name", "測試副本")
-        p.click("#scr-workshop #new-ok")
+        p.js(f"{w}.querySelector('#new-name').focus()")         # 在名稱欄按 Enter＝建立（原本會按到「取消」）
+        for kind in ("keyDown", "keyUp"):
+            p.call("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13,
+                                              **({"text": "\r"} if kind == "keyDown" else {})})
         p.wait(f"{w}.querySelector('button.node[data-scen=\"測試副本\"].active')", 10)
         self.assertTrue((wdir / "scn_測試副本__chr_馬可.json").is_file())
         p.js("window.confirm = () => true")
