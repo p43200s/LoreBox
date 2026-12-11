@@ -89,6 +89,7 @@ function actionsFor(ref) {
     for (const t of a.targets) {
       if (t.ref === ref) out.push({ a, t, label: a.name });
       else if (ref === "self" && t.ref.startsWith("skill:")) out.push({ a, t, label: `${a.name}：${t.name}` });   // 修練
+      else if (ref === "here" && t.ref.startsWith("slot:")) out.push({ a, t, label: `${a.name}到${t.name}` });   // 等待到某個時段
     }
   }
   return out;
@@ -184,7 +185,7 @@ function addChance(b, target) {
 
 function act(a, target, label, item) {
   closeMenu();
-  const who = target.ref.startsWith("skill:") || ["self", "here"].includes(target.ref) ? "" : "：" + target.name;
+  const who = /^(skill|slot):/.test(target.ref) || ["self", "here"].includes(target.ref) ? "" : "：" + target.name;
   submit({ action: a.id, target: target.ref, item: item?.id,
            label: `${label}${who}${item ? `（${item.name}）` : ""}` });
 }

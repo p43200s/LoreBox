@@ -30,7 +30,7 @@ class InvalidAction(Exception):
 
 # === 對象 ===
 
-REF_KINDS = ("npc", "absent", "item", "object", "exit", "skill")
+REF_KINDS = ("npc", "absent", "item", "object", "exit", "skill", "slot")   # slot：「等待」等到哪個時段（引擎產生，世界不能寫）
 EXIT_ACTION_ID = "_退出模式"   # 模式的退出行動由引擎依模式定義產生，id 固定
 
 
@@ -75,6 +75,8 @@ def target_name(scen: Scenario, state: dict, ref: str | None) -> str:
         return scen.objects[rid][1]["name"] if rid in scen.objects else rid
     if kind == "exit":
         return scen.locations[rid]["name"] if rid in scen.locations else rid
+    if kind == "slot":
+        return rid
     return scen.skill_defs.get(rid, {}).get("name", rid)
 
 
@@ -243,7 +245,27 @@ def target_options(scen: Scenario, state: dict, action: dict) -> list[str]:
         for r in _candidates(scen, state, action, kind):
             if r not in refs:
                 refs.append(r)
-    return [r for r in refs if _skill_ok(scen, state, action, r) and _requires_ok(scen, state, action, r)]
+    refs = [r for r in refs if _skill_ok(scen, state, action, r) and _requires_ok(scen, state, action, r)]
+    if action.get("builtin") == "wait" and "here" in refs:
+        refs += wait_slots(scen, state)   # 「等待」也可以一直等到某個時段（條件和等一下相同）
+    return refs
+
+
+def wait_slots(scen: Scenario, state: dict) -> list[str]:
+    """「等待」可以等到的時段：目前時段以外的每個時段（下一次出現的那個，最多等到隔天）。一天只有一個時段時沒有。"""
+    cur = state["time"]["slot"]
+    return [make_ref("slot", name) for i, name in enumerate(scen.time_slots) if i != cur]
+
+
+def wait_until_ticks(scen: Scenario, state: dict, slot: str) -> int:
+    """從現在等到下一次進入時段 slot（那個時段的第一刻）要幾刻。不受狀態的耗時倍率與 time_mult 影響。"""
+    cal = scen.calendar
+    target = scen.time_slots.index(slot)
+    now = now_ticks(scen, state)
+    n = now // cal.per_slot + 1                      # 下一個時段交界（以時段為單位的序號）
+    while n % cal.slots != target:
+        n += 1
+    return n * cal.per_slot - now
 
 
 def available_actions(scen: Scenario, state: dict) -> list[tuple[dict, list[str]]]:
@@ -1073,7 +1095,11 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
             chronicle(scen, state, text)
 
     # 時間推進可能讓 NPC 依行程離開或到來：產生事實，讓說書人寫出離場/登場，而不是讓人物憑空消失
-    ticks = duration(scen, state, action, ctx, rng, exit_info)
+    if kind == "slot":   # 等待到某個時段：和長途移動一樣一次推進，途中的時段交界依序處理
+        ticks = wait_until_ticks(scen, state, rid)
+        facts.append(f"{state['player']['name']}在{scen.locations[state['location']]['name']}一直待到了{rid}")
+    else:
+        ticks = duration(scen, state, action, ctx, rng, exit_info)
     before = present_npcs(state)
     prev_day = state["time"]["day"]
     start = now_ticks(scen, state)

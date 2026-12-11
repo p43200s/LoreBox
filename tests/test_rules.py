@@ -55,6 +55,32 @@ class TimeTests(unittest.TestCase):
         res = resolve(self.scen, self.state, "等待", "here", rng())
         self.assertEqual(res["ticks"], self.scen.calendar.ticks)   # 等待 1 個時段＝4 刻
 
+    def test_wait_until_slot(self):
+        """等待到某個時段：可選對象是目前時段以外的每個時段；跳到那個時段的第一刻，最多到隔天，
+        途中經過的時段都算 crossed（slot 事件照常檢查），不受耗時倍率影響；意圖解析看得到這個選項。"""
+        scen, st = self.scen, self.state
+        slots = scen.time_slots
+        st["time"].update(slot=1, tick=2)
+        opts = target_options(scen, st, scen.action("等待"))
+        self.assertEqual(opts, ["here", *(f"slot:{s}" for i, s in enumerate(slots) if i != 1)])
+        day = st["time"]["day"]
+        res = resolve(scen, st, "等待", f"slot:{slots[3]}", rng())
+        self.assertEqual((st["time"]["day"], st["time"]["slot"], st["time"]["tick"]), (day, 3, 0))
+        self.assertEqual(res["ticks"], 2 + scen.calendar.ticks)
+        self.assertEqual(res["crossed"], [slots[2], slots[3]])
+        self.assertTrue(any(f"一直待到了{slots[3]}" in f for f in res["facts"]))
+        self.assertEqual(res["target_name"], slots[3])
+        res = resolve(scen, st, "等待", f"slot:{slots[1]}", rng())   # 已過的時段：等到隔天
+        self.assertEqual((st["time"]["day"], st["time"]["slot"], st["time"]["tick"]), (day + 1, 1, 0))
+        self.assertTrue(res["new_day"])
+        with self.assertRaises(InvalidAction):                          # 目前的時段不能選
+            resolve(scen, st, "等待", f"slot:{slots[1]}", rng())
+        msgs, schema, options = build_intent_request(scen, st, "睡到天亮", "")
+        self.assertIn(f"slot:{slots[0]}", schema["properties"]["target"]["enum"])
+        self.assertIn("slot:時段", msgs[0]["content"])
+        self.assertEqual(normalize_intent({"action": "等待", "target": slots[0]}, options, st, "其他")[:2],
+                         ("等待", f"slot:{slots[0]}"))   # 模型只寫了時段名稱
+
     def test_crossed_slots(self):
         st = self.state
         st["time"].update(slot=1, tick=3)

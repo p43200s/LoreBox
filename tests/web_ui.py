@@ -251,6 +251,7 @@ class WebUITests(unittest.TestCase):
         p.click("#scr-game #here-name")                     # 左欄的地點名稱（原狀態列的 📍 按鈕）
         p.wait(f"!{g}.querySelector('#menu-pop').hidden && {g}.querySelectorAll('#menu-pop .pop-item:not(:disabled)').length > 0")
         self.assertIn("其他", p.js(f"{g}.querySelector('#menu-pop').textContent"))
+        self.assertIn("等待到", p.js(f"{g}.querySelector('#menu-pop').textContent"))   # 等待到某個時段（0.7.1）
         p.screenshot(SHOTS / "05_game_menu.png")
         p.click("#scr-game #menu-pop .pop-item:not(:disabled)")
         p.wait(f"{g}.querySelector('#story').children.length > {n} && !{g}.querySelector('#btn-undo').disabled", 15)

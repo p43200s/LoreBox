@@ -17,7 +17,7 @@ OUTCOME_TEXT = {"crit": "大成功", "success": "成功", "failure": "失敗", "
 
 # === ① 意圖解析 ===
 
-KIND_LABEL = {"self": "自己", "here": "這裡", "npc": "在場人物", "absent": "不在場人物", "item": "隨身物品",
+KIND_LABEL = {"slot": "等到某個時段", "self": "自己", "here": "這裡", "npc": "在場人物", "absent": "不在場人物", "item": "隨身物品",
               "object": "環境中的東西", "exit": "前往", "skill": "技能"}
 
 
@@ -71,6 +71,11 @@ def build_intent_request(scen: Scenario, state: dict, player_input: str, last_na
         "5. 會消耗金錢、體力等資源的行動，只有玩家明確表示「現在」要付出時才選；"
         "承諾未來要做的事、免費幫忙，都只算對話。"
     )
+    rule = 6
+    if any(r.startswith("slot:") for refs in options.values() for r in refs):
+        system += (f"\n{rule}. 玩家想讓時間過去到某個時段（休息到晚上、睡到天亮、等到中午）時，選等待類的行動，"
+                   "target 選那個時段（slot:時段）；只是稍等一下就選 here。")
+        rule += 1
     ctx = last_narration[-400:] if last_narration else "（故事剛開始）"
     present = "、".join(state["npcs"][c]["name"] for c in present_npcs(state)) or "無"
     user = (f"【目前情境】{time_text(scen, state)}，{scen.locations[state['location']]['name']}，在場人物：{present}\n"
@@ -84,10 +89,11 @@ def build_intent_request(scen: Scenario, state: dict, player_input: str, last_na
     usable = sorted({i for a, _ in avail for i in with_item_options(state, a)})
     if usable:   # 有組合互動可用時才加 item（不影響沒有組合互動的回合）
         props["item"] = {"type": "string", "enum": ["", *usable]}
-        system += ("\n6. 選了列有「搭配物品」的行動時，item 照抄玩家要用的那件物品 id；其他行動 item 填空字串。")
+        system += (f"\n{rule}. 選了列有「搭配物品」的行動時，item 照抄玩家要用的那件物品 id；其他行動 item 填空字串。")
+        rule += 1
     if with_reason:  # 先寫一句理由再選行動（JSON 依屬性順序生成）。範例劇本實測準確率無差異、每回合慢約 0.3 秒，故預設關閉
         props = {"reason": {"type": "string", "maxLength": 60}, **props}
-        system += f"\n{7 if usable else 6}. reason 先用一句話（30 字內）說明玩家這回合的主要意圖，再據此選擇 action。"
+        system += f"\n{rule}. reason 先用一句話（30 字內）說明玩家這回合的主要意圖，再據此選擇 action。"
     schema = {"type": "object", "properties": props, "required": list(props)}
     return [{"role": "system", "content": system}, {"role": "user", "content": user}], schema, options
 
