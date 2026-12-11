@@ -13,6 +13,9 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
+import ast
+
+from game_expr import _CONSTS, _FUNC_NAMES, _TEMPLATE_RE, ExprError, compile_expr
 from game_scenario import (WORLD_LISTS, classify_file, file_name, is_id, is_scenario_id, load_scenario, make_id,
                            scenario_files, scenario_warnings)
 
@@ -453,6 +456,110 @@ def create_scenario(data_dir: Path, world: str, name: str, sid: str = "", copy_f
         sc["playable"] = [{"id": chars[0]}]
     write_json(dst, sc)
     return sid
+
+
+# === 運算式：可用名稱的提示與即時檢查 ===
+# 名稱從世界的資料產生（人物卡欄位、人物、物品、陣營、模式），不必載入劇本，劇本有錯時也能用。
+# 檢查只看語法和最上層的名稱（player、npc…）；欄位名稱打錯要等驗證（載入劇本）或遊玩時才知道。
+
+EXPR_ROOTS = {
+    "player": "主角", "npc": "行動對象的人物（對人物的行動、事件裡）", "npcs": "指定人物：npcs.<人物ID>.<欄位>",
+    "rel": "兩人之間的關係：rel.<甲>.<乙>.<關係值>", "inv": "主角背包：inv.<物品ID> 是數量", "flags": "旗標：flags.<名稱>",
+    "time": "時間", "weather": "主角所在地的天氣", "location": "主角所在地點的 ID", "here": "主角所在地點（here.id、here.name）",
+    "target": "行動對象的 ID", "party": "同行者 ID 的清單，例如 '莉莉絲' in party", "mode": "目前模式的 ID（探索時是空字串）",
+    "legacy": "上一章的傳承（legacy.ending、legacy.flags.<名稱>）", "turn": "第幾回合", "with_item": "組合互動時選的物品 ID",
+    "self": "帶著這個狀態的人（只用在狀態本身的效果）", "v": "目前的技能值（只用在技能的 grow、bonus）",
+    "skill": "技能行動的技能（skill.id、skill.name，只用在 fact）",
+}
+EXPR_FUNCS = {
+    "rand(a, b)": "a～b 的隨機整數", "chance(p)": "機率 p（0～1）成立", "roll(\"2d6\")": "擲骰的點數和",
+    "min(a, b)": "較小值", "max(a, b)": "較大值", "abs(x)": "絕對值", "int(x)": "取整數", "round(x)": "四捨五入",
+    "len(x)": "長度（清單、文字）", "clamp(x, lo, hi)": "把 x 限制在 lo～hi",
+}
+
+
+def _named(items) -> list[tuple[str, str]]:
+    """清單裡的 (ID, 名稱)：沒寫 ID 時從名稱產生（和載入器同一套規則）。"""
+    out = []
+    for it in items if isinstance(items, list) else []:
+        if isinstance(it, dict) and (it.get("id") or it.get("name")):
+            out.append((str(it.get("id") or make_id(it.get("name"))), str(it.get("name") or it.get("id"))))
+    return out
+
+
+def expr_names(data_dir: Path, world: str) -> list[dict]:
+    """運算式可用的名稱：[{name, desc, group}]，給工坊的提示與自動完成。"""
+    wd = world_dir(data_dir, world)
+    w = _read_quiet(wd / "world.json")
+    w = w if isinstance(w, dict) else {}
+    sheet = w.get("sheet") if isinstance(w.get("sheet"), dict) else {}
+    attrs, skills, status, rels = (_named(sheet.get(k)) for k in ("attrs", "skills", "status", "relation"))
+    out: list[dict] = []
+
+    def add(group, name, desc):
+        out.append({"name": name, "desc": desc, "group": group})
+
+    for who, label in (("player", "主角"), ("npc", "對象")):
+        add(label, f"{who}.name", f"{label}的名字")
+        add(label, f"{who}.id", f"{label}的人物 ID")
+        for i, n in attrs:
+            add(label, f"{who}.{i}", f"{label}的能力值「{n}」")
+        for i, n in skills:
+            add(label, f"{who}.skills.{i}", f"{label}的技能「{n}」")
+        for i, n in status:
+            add(label, f"{who}.status.{i}", f"{label}的狀態「{n}」")
+        add(label, f"{who}.factions", f"{label}的陣營 ID 清單（第一個是主要陣營）")
+    for i, n in rels:
+        add("對象", f"npc.{i}", f"對象對主角的關係值「{n}」")
+    add("對象", "npc.tags", "對象和主角之間的關係標籤")
+    add("對象", "npc.stance", "對象對主角的立場（盟友、中立、敵對…）")
+    chars = [(p.stem[4:], _name_of(p)) for p in sorted(wd.glob("chr_*.json")) if classify_file(p.name)
+             and not classify_file(p.name).get("scenario")]
+    for i, n in chars:
+        add("人物", f"npcs.{i}", f"人物「{n}」（後面接 .欄位，例如 .{attrs[0][0] if attrs else 'name'}）")
+    for i, n in rels:
+        add("關係", f"rel.player.npc.{i}", f"主角對對象的關係值「{n}」（player、npc 可換成人物 ID）")
+    add("關係", "rel.player.npc.tags", "主角對對象的關係標籤")
+    items = _named(_read_quiet(wd / "items.json"))
+    for i, n in items:
+        add("物品", f"inv.{i}", f"背包裡「{n}」的數量")
+    add("旗標", "flags.", "旗標：flags.<名稱>，沒設定過的旗標讀作 0")
+    for k, desc in (("day", "第幾天（從 1 開始）"), ("slot", "時段的序號（從 0 開始）"), ("slot_name", "時段名稱"),
+                    ("tick", "時段裡的第幾刻"), ("new_day", "這回合跨日了"), ("year", "年"), ("month", "月（數字）"),
+                    ("month_name", "月份名稱"), ("date", "日期（這個月第幾天）"), ("day_of_year", "一年中的第幾天"),
+                    ("season", "季節名稱")):
+        add("時間", f"time.{k}", desc)
+    for k in ("weather", "location", "target", "party", "mode", "turn", "with_item"):
+        add("其他", k, EXPR_ROOTS[k])
+    add("其他", "here.name", "主角所在地點的名稱")
+    add("其他", "legacy.ending", "上一章的結局名稱")
+    add("其他", "legacy.flags.", "上一章的旗標：legacy.flags.<名稱>")
+    for i, n in _named(w.get("factions")):
+        add("陣營", f"'{i}' in player.factions", f"主角屬於陣營「{n}」")
+    for i, n in _named(w.get("modes")):
+        add("模式", f"mode == '{i}'", f"目前在模式「{n}」裡")
+    for k, desc in EXPR_FUNCS.items():
+        add("函式", k, desc)
+    return out
+
+
+def check_expr(src: str, template: bool = False) -> str:
+    """即時檢查：語法錯誤或不認得的最上層名稱回傳錯誤訊息，沒問題回傳空字串。
+    template＝文字（只檢查 {…} 裡面的運算式）。"""
+    parts = [m.group(1) for m in _TEMPLATE_RE.finditer(src or "")] if template else [src]
+    for part in parts:
+        if not str(part).strip():
+            continue
+        try:
+            tree = compile_expr(part)
+        except ExprError as e:
+            return str(e)
+        calls = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Name) and id(n) not in calls and n.id not in EXPR_ROOTS and n.id not in _CONSTS:
+                hint = "（字串要加引號，例如 '莉莉絲'）" if n.id not in _FUNC_NAMES else "（函式要加括號）"
+                return f"不認得的名稱「{n.id}」{hint}"
+    return ""
 
 
 # === 世界管理（工坊首頁）===

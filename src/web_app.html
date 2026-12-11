@@ -304,6 +304,24 @@
     </form>
   </dialog>
 
+  <dialog id="dlg-names" class="names">
+    <form method="dialog">
+      <h3>可用的名稱</h3>
+      <p class="small"><span id="names-kind"></span>欄位名稱的意思見說明書的「運算式」。</p>
+      <input type="search" id="names-filter" placeholder="搜尋名稱或說明，例如：魅力、天氣" autocomplete="off">
+      <div id="names-list"></div>
+      <div class="btns"><button value="cancel">關閉</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-long" class="long">
+    <form method="dialog">
+      <h3 id="long-title"></h3>
+      <textarea id="long-text" rows="18"></textarea>
+      <div class="btns"><button value="cancel" formnovalidate>取消</button><button value="ok" class="primary">確定</button></div>
+    </form>
+  </dialog>
+
   <footer id="validation" hidden>
     <button type="button" id="val-summary">驗證中…</button>
     <button type="button" id="btn-validate" class="mini">重新驗證</button>

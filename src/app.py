@@ -52,6 +52,8 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   GET  /api/workshop/file?world=&path=            讀檔 {path, exists, data}
   GET  /api/workshop/validate?world=              用遊戲載入器驗證每個劇本 {ok, scenarios, errors: [{file, path, field_path, msg, scenarios}]}
   GET  /api/workshop/refs?world=&path=            哪些檔案提到這個人物或地點（刪除前提示）
+  GET  /api/workshop/names?world=                 運算式可用的名稱 [{name, desc, group}]（提示與自動完成）
+  GET  /api/workshop/check_expr?src=&template=1   即時檢查運算式（template＝含 {運算式} 的文字）{error}
   POST /api/workshop/file {world, path, data}     寫檔，回傳驗證結果
   POST /api/workshop/create {world, kind, name, scenario, id}  新增人物（character）／地點（location），id 省略時從名稱產生
   POST /api/workshop/delete {world, path}         刪除人物／地點
@@ -1015,6 +1017,10 @@ class Handler(BaseHTTPRequestHandler):
     # --- 工坊 ---
 
     def workshop_get(self, name: str, q: dict):
+        if name == "names":
+            return self.send_json(workshop.expr_names(DATA, q.get("world", "")))
+        if name == "check_expr":
+            return self.send_json({"error": workshop.check_expr(q.get("src", ""), q.get("template") == "1")})
         if name == "home":
             return self.send_json({"worlds": workshop.world_list(DATA), "trash": workshop.trash_list(DATA)})
         if name == "worlds":

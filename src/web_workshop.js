@@ -14,6 +14,8 @@ const $ = (sel) => root.querySelector(sel);
 //         counts（{ID: 數量}，例如起始物品；min 是數量下限，預設 1）、stances（陣營之間的立場表）、
 //         weights（{名稱: 權重}，例如天氣權重；名稱自由輸入，權重是 0 以上的數字）
 //   multi 的 ordered：保留勾選的先後，第一個標「主要」（人物的陣營）
+//   expr／tpl：可以寫運算式／含 {運算式} 的文字（有自動完成與即時檢查；type value 預設是 expr，expr: false 取消）；
+//   exprCheck: false：只自動完成、不檢查（例如效果的值也可以是「+標籤」、狀態選項）
 //   note：短的顯示在欄位下方，長的放在標題旁的 ⓘ
 //   每個欄位、表格的每一列與每一格都有 data-fp（欄位位置，例如 exits.1.when），驗證錯誤據此標紅
 //   optional：清空時刪除這個鍵（int、text、select、json 預設都是 optional）
@@ -24,6 +26,20 @@ const $ = (sel) => root.querySelector(sel);
 
 const Forms = (() => {
   const el = LB.el;
+  // 外部掛上的輔助：expr(input, kind) 運算式自動完成與即時檢查、names(getInput, kind) 「{…}」可用名稱按鈕、
+  // long(getInput, title, kind) 長文字的「⤢」按鈕（在大視窗裡編輯）
+  const hooks = {};
+
+  // 哪些欄位可以寫運算式（expr）或含 {運算式} 的文字（tpl）：type value，或依鍵名判斷；欄位也可以自己標 expr、tpl
+  const EXPR_KEY = /(^|\.)(when|requires|exit_when|chance|dc|bonus|grow|time_mult)$/;
+  const TPL_KEY = /(^|\.)(fact|deny_text|reveal_text)$/;
+  function exprKind(f) {
+    if (f.expr === false) return null;
+    const plain = !f.type || f.type === "text" || f.type === "textarea";
+    if (f.expr || f.type === "value" || (EXPR_KEY.test(f.key || "") && plain)) return "expr";
+    if (f.tpl || (TPL_KEY.test(f.key || "") && plain)) return "tpl";
+    return null;
+  }
 
   function getPath(obj, key) {
     let n = obj;
@@ -205,7 +221,7 @@ const Forms = (() => {
           del.type = "button";
           del.title = "移除";
           del.onclick = () => { rows.splice(i, 1); draw(); fire(); };
-          line.append(sel, n, del);
+          line.append(del, sel, n);
           return line;
         }));
         const add = el("button", "mini add", "＋ " + (f.addLabel || "物品"));
@@ -246,7 +262,7 @@ const Forms = (() => {
           del.type = "button";
           del.title = "移除";
           del.onclick = () => { rows.splice(i, 1); draw(); fire(); };
-          line.append(name, n, del);
+          line.append(del, name, n);
           return line;
         }));
         const add = el("button", "mini add", "＋ " + (f.addLabel || "項目"));
@@ -273,6 +289,8 @@ const Forms = (() => {
       get = () => (input.value === "" && f.optional !== false ? undefined : input.value);
     }
     if (f.readonly) input.disabled = true;
+    const kind = exprKind(f);
+    if (kind && hooks.expr && !f.readonly) hooks.expr(input, kind, f.exprCheck !== false);
     const handler = () => {
       try {
         const v = get();
@@ -330,17 +348,30 @@ const Forms = (() => {
       const tbl = el("table");
       const head = el("tr");
       const allCols = keyed ? [{ ...keyed, key: "$key" }, ...cols] : cols;
+      head.append(el("th", "ops"));   // 刪除、上移、下移放在每一列的最左邊
       for (const c of allCols) {
         const th = el("th", null, c.label);
         if (c.width) th.style.width = c.width;
         if (c.title) th.title = c.title;
         head.append(th);
       }
-      head.append(el("th", "ops"));
       tbl.append(head);
       rows.forEach((row, i) => {
         const tr = el("tr");
         tr.dataset.fp = `${f.key}.${keyed ? row.$key ?? "" : i}`;
+        const ops = el("td", "ops");
+        const mkOp = (text, cls, title, disabled, fn) => {
+          const b = el("button", "mini" + (cls ? " " + cls : ""), text);
+          b.type = "button";
+          b.title = title;
+          b.disabled = disabled;
+          b.onclick = () => { fn(); commit(); render(); };
+          ops.append(b);
+        };
+        mkOp("✕", "del", "刪除這一列", false, () => rows.splice(i, 1));
+        mkOp("↑", "", "上移", i === 0, () => { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; });
+        mkOp("↓", "", "下移", i === rows.length - 1, () => { [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]]; });
+        tr.append(ops);
         for (const c of allCols) {
           const td = el("td");
           td.dataset.fp = `${tr.dataset.fp}.${c.key}`;
@@ -352,18 +383,6 @@ const Forms = (() => {
           td.append(ctl.input);
           tr.append(td);
         }
-        const ops = el("td", "ops");
-        const up = el("button", "mini", "↑");
-        up.type = "button";
-        up.title = "上移";
-        up.disabled = i === 0;
-        up.onclick = () => { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; commit(); render(); };
-        const del = el("button", "mini del", "✕");
-        del.type = "button";
-        del.title = "刪除這一列";
-        del.onclick = () => { rows.splice(i, 1); commit(); render(); };
-        ops.append(up, del);
-        tr.append(ops);
         tbl.append(tr);
       });
       const add = el("button", "mini add", "＋ 新增一列");
@@ -463,6 +482,9 @@ const Forms = (() => {
       const label = el("label", null, f.label);
       const longNote = f.note && f.note.length > 24;
       if (longNote) label.append(" ", LB.info(f.note));
+      let input = null;
+      const kind = exprKind(f);
+      if (kind && hooks.names) label.append(" ", hooks.names(() => input, kind));
       row.append(label);
       if (wide) {
         const t = (f.type === "table" ? table : stances)(f, work, changed);
@@ -472,8 +494,13 @@ const Forms = (() => {
       } else {
         const c = control(f, getPath(work, f.key), (v) => { setPath(work, f.key, v); changed(); });
         c.input.name = f.key;
+        input = c.input;
         checks.push(c.check);
         row.append(c.input);
+        if (f.type === "textarea" && hooks.long && !f.readonly) {   // 長文字：旁邊的「⤢」在大視窗裡編輯
+          row.classList.add("has-long");
+          row.append(hooks.long(() => input, f.label, kind));
+        }
       }
       if (f.note && !longNote) row.append(el("div", "small note", f.note));
       group.append(row);
@@ -481,7 +508,7 @@ const Forms = (() => {
     return { node: root, errors: () => checks.map((c) => c()).filter(Boolean) };
   }
 
-  return { build, getPath, setPath };
+  return { build, getPath, setPath, hooks };
 })();
 
 
@@ -558,7 +585,7 @@ const Editors = (() => {
       { key: "type", label: "類型", type: "select", options: [["tag", "標籤型"]], empty: "數值", width: "70px" },
       { key: "min", label: "最小", type: "int", width: "56px", init: 0 },
       { key: "max", label: "最大", type: "value", width: "64px", init: 100, title: "可以寫運算式，self 代表人物本身" },
-      { key: "init", label: "預設", type: "value", width: "64px", init: 0, title: "標籤型狀態寫選項名稱" },
+      { key: "init", label: "預設", type: "value", width: "64px", init: 0, title: "標籤型狀態寫選項名稱", expr: false },
       { key: "hidden", label: "隱藏", type: "bool", width: "40px", title: "不在畫面上顯示" },
       { key: "chronicle", label: "大事記", type: "bool", width: "50px", title: "分級變化寫進大事記（預設不寫：狀態變化太頻繁）" },
       { key: "tiers", label: "分級", type: "json", title: "[[門檻, 名稱], …]" },
@@ -789,7 +816,7 @@ const Editors = (() => {
     key, label, type: "table",
     note: note || "效果路徑例如 npc.信任、player.status.生命、player.skills.劍術、inv.治療藥水、flags.相識、rel.甲.乙.tags、npc.factions、mode、weather。值：數字＝加減；=運算式＝直接設定；其他文字＝加上運算式的結果；true／false＝設定旗標。mode 的值寫 {\"enter\": \"模式ID\"} 或 \"exit\"；weather 寫 {\"set\": \"暴風雪\", \"until\": {\"day\": \"time.day + 1\", \"slot\": 0}}（until 沒寫時只到下一個時段）或 null（解除）。",
     keyed: { label: "效果路徑", width: "45%", mono: true },
-    columns: [{ key: "$value", label: "值", type: "value" }],
+    columns: [{ key: "$value", label: "值", type: "value", exprCheck: false }],
   });
   const fx = (key, label, note) => {
     const t = effectsTable(key, label, note);
@@ -851,8 +878,8 @@ const Editors = (() => {
       { key: "check.dice", label: "骰型", placeholder: ctx.world.dice?.default || "2d6" },
       { key: "check.bonus", label: "加值", type: "value", placeholder: "例如 player.魅力 // 20" },
       { key: "check.dc", label: "難度", type: "value", placeholder: "例如 9" },
-      { key: "check.crit", label: "大成功規則", type: "value", placeholder: "沿用世界設定" },
-      { key: "check.fumble", label: "大失敗規則", type: "value", placeholder: "沿用世界設定" },
+      { key: "check.crit", label: "大成功規則", type: "value", placeholder: "沿用世界設定", expr: false },
+      { key: "check.fumble", label: "大失敗規則", type: "value", placeholder: "沿用世界設定", expr: false },
       ...outcome("success.", "成功"),
       ...outcome("failure.", "失敗"),
       ...outcome("crit.", "大成功", "整區留空時沿用「成功」"),
@@ -939,7 +966,7 @@ const Editors = (() => {
       { key: "kind", label: "類型", type: "select", options: [["good", "圓滿"], ["normal", "一般"], ["bad", "遺憾"]], required: true },
       { key: "for", label: "只適用這些主角", type: "multi", options: ctx.characters, note: "都不勾表示所有主角" },
       { key: "when", label: "條件", mono: true, optional: false },
-      { key: "text", label: "結局方向（給說書人）", type: "textarea", rows: 4, optional: false },
+      { key: "text", label: "結局方向（給說書人）", type: "textarea", rows: 4, optional: false, tpl: true },
     ],
   };
 
@@ -977,6 +1004,225 @@ const S = {
 const enc = encodeURIComponent;
 const curWorld = () => S.worlds.find((w) => w.id === S.world);
 const saver = LB.saver(1000);
+
+// === 運算式輔助：可用名稱、自動完成、即時檢查；長文字的大視窗 ===
+// 名稱清單（/api/workshop/names）在進入編輯某個世界時讀一次。kind：expr＝整格是運算式；tpl＝文字裡的 {運算式}
+
+const ExprHelp = (() => {
+  let names = [];
+  const checked = new Map();   // 「kind|原始碼」→ 錯誤訊息（"" 表示沒問題），避免重複詢問伺服器
+  let pop = null;              // 自動完成選單 {box, input, kind, list, at, from}
+
+  async function load(world) {
+    names = await api(`/api/workshop/names?world=${enc(world)}`).catch(() => []);
+  }
+
+  // 游標前正在打的名稱；tpl 只在還沒關上的 { 裡面才算
+  function tokenAt(input, kind) {
+    const before = input.value.slice(0, input.selectionStart ?? input.value.length);
+    if (kind === "tpl" && before.lastIndexOf("{") <= before.lastIndexOf("}")) return null;
+    const m = before.match(/[\p{L}\p{N}_.]*$/u);
+    return { text: m[0], from: before.length - m[0].length };
+  }
+
+  function candidates(tok) {
+    if (!tok) return [];
+    const low = tok.toLowerCase();
+    const starts = names.filter((n) => n.name.toLowerCase().startsWith(low) && n.name !== tok);
+    const rest = names.filter((n) => !starts.includes(n) && n.name !== tok
+      && (n.name.toLowerCase().includes(low) || n.desc.includes(tok)));
+    return [...starts, ...rest].slice(0, 10);
+  }
+
+  function close() {
+    if (pop) pop.box.remove();
+    pop = null;
+  }
+
+  function insert(input, from, to, text) {
+    const v = input.value;
+    input.value = v.slice(0, from) + text + v.slice(to);
+    const caret = from + text.length;
+    input.focus();
+    input.setSelectionRange(caret, caret);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  // 函式插入到左括號為止；以「.」結尾的名稱（flags.）留給玩家接著打
+  const insertText = (n) => (n.group === "函式" ? n.name.replace(/\(.*$/, "(") : n.name);
+
+  function accept(i) {
+    const { input, list, from } = pop;
+    const n = list[i];
+    close();
+    insert(input, from, input.selectionStart, insertText(n));
+  }
+
+  function show(input, kind) {
+    const tok = tokenAt(input, kind);
+    const list = tok ? candidates(tok.text) : [];
+    if (!list.length) return close();
+    if (!pop || pop.input !== input) {
+      close();
+      const box = el("div", "ac-pop");
+      box.addEventListener("mousedown", (e) => e.preventDefault());   // 點選項時輸入框不要失去焦點
+      document.body.append(box);
+      pop = { box, input, kind };
+    }
+    Object.assign(pop, { list, at: 0, from: tok.from });
+    draw();
+    const r = input.getBoundingClientRect();
+    Object.assign(pop.box.style, { left: `${Math.round(r.left)}px`, top: `${Math.round(r.bottom + 2)}px`,
+      minWidth: `${Math.round(Math.min(Math.max(r.width, 260), 480))}px` });
+  }
+
+  function draw() {
+    pop.box.replaceChildren(...pop.list.map((n, i) => {
+      const row = el("div", "ac-item" + (i === pop.at ? " active" : ""));
+      row.append(el("span", "mono", n.name), el("span", "small", n.desc));
+      row.onclick = () => accept(i);
+      return row;
+    }));
+  }
+
+  function onKey(e) {
+    if (!pop || pop.input !== e.target) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      pop.at = (pop.at + (e.key === "ArrowDown" ? 1 : pop.list.length - 1)) % pop.list.length;
+      draw();
+    } else if (e.key === "Enter" || e.key === "Tab") {
+      accept(pop.at);
+    } else if (e.key === "Escape") {
+      close();
+      e.stopPropagation();
+    } else {
+      return;
+    }
+    e.preventDefault();
+  }
+
+  // 即時檢查：停止打字半秒後問伺服器；有錯時輸入框標紅，訊息放在輸入框下方（滑過也看得到）
+  async function check(input, kind) {
+    const src = input.value.trim();
+    let err = "";
+    // value 欄位也可以是數字、true/false 或 JSON（例如天氣效果）：不是運算式就不檢查
+    const literal = kind === "expr" && /^(-?\d+(\.\d+)?|true|false|null|[[{].*)$/s.test(src);
+    if (src && !literal && (kind === "expr" || src.includes("{"))) {
+      const key = `${kind}|${src}`;
+      if (!checked.has(key)) {
+        const r = await api(`/api/workshop/check_expr?src=${enc(src)}${kind === "tpl" ? "&template=1" : ""}`).catch(() => ({ error: "" }));
+        checked.set(key, r.error);
+      }
+      err = checked.get(key);
+    }
+    if (input.value.trim() !== src) return;   // 檢查期間又改了：等下一次
+    input.classList.toggle("expr-bad", !!err);
+    input.title = err;
+    let msg = input.nextElementSibling;
+    if (!msg || !msg.classList.contains("expr-msg")) {
+      if (!err || !input.parentNode) return;
+      msg = el("div", "expr-msg");
+      input.after(msg);
+    }
+    msg.textContent = err;
+    msg.hidden = !err;
+  }
+
+  function attach(input, kind, checking = true) {
+    input.spellcheck = false;
+    input.setAttribute("autocomplete", "off");
+    let timer = null;
+    input.addEventListener("input", () => {
+      show(input, kind);
+      if (!checking) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => check(input, kind), 500);
+    });
+    input.addEventListener("keydown", onKey);
+    input.addEventListener("blur", () => { if (pop && pop.input === input) close(); });
+    if (checking && input.value.trim()) setTimeout(() => check(input, kind), 0);   // 打開表單時檢查既有的內容
+  }
+
+  // 欄位名稱旁的「{…}」：列出可用的名稱（可搜尋），點一下插入到游標位置（tpl 自動加上大括號）
+  function namesButton(getInput, kind) {
+    const b = el("button", "mini names-btn", "{…}");
+    b.type = "button";
+    const sample = names.filter((n) => n.group === "主角").slice(2, 4).map((n) => n.name);
+    b.title = kind === "tpl" ? `文字裡可以用 {運算式} 插入數值，例如 {player.name}。點一下看可用的名稱`
+      : `可以寫運算式，例如 ${sample.join("、") || "player.name"}。點一下看可用的名稱`;
+    b.onclick = (e) => { e.preventDefault(); openPanel(b, getInput(), kind); };
+    return b;
+  }
+
+  function openPanel(anchor, input, kind) {
+    const dlg = $("#dlg-names");
+    const filter = $("#names-filter");
+    const list = $("#names-list");
+    const caret = input ? [input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length] : null;
+    $("#names-kind").textContent = kind === "tpl" ? "點一下名稱插入成 {名稱}。" : "點一下名稱插入到游標位置。";
+    const draw = () => {
+      const q = filter.value.trim().toLowerCase();
+      const groups = new Map();
+      for (const n of names) {
+        if (q && !n.name.toLowerCase().includes(q) && !n.desc.includes(filter.value.trim())) continue;
+        if (!groups.has(n.group)) groups.set(n.group, []);
+        groups.get(n.group).push(n);
+      }
+      list.replaceChildren(...[...groups].map(([g, ns]) => {
+        const box = el("div", "ngroup");
+        box.append(el("h4", null, g));
+        for (const n of ns) {
+          const row = el("button", "nitem");
+          row.type = "button";
+          row.append(el("span", "mono", n.name), el("span", "small", n.desc));
+          row.onclick = () => {
+            dlg.close();
+            if (!input) return;
+            const text = kind === "tpl" ? `{${insertText(n)}}` : insertText(n);
+            insert(input, caret[0], caret[1], text);
+          };
+          box.append(row);
+        }
+        return box;
+      }));
+      if (!groups.size) list.append(el("p", "small", "（沒有符合的名稱）"));
+    };
+    filter.value = "";
+    filter.oninput = draw;
+    draw();
+    dlg.showModal();
+    filter.focus();
+  }
+
+  // 長文字的「⤢」：在大視窗裡編輯，確定後寫回原本的欄位
+  function longButton(getInput, title, kind) {
+    const b = el("button", "mini long-btn", "⤢");
+    b.type = "button";
+    b.title = "在大視窗裡編輯";
+    b.onclick = () => {
+      const input = getInput();
+      const dlg = $("#dlg-long");
+      const ta = $("#long-text");
+      $("#long-title").textContent = title;
+      ta.value = input.value;
+      dlg.returnValue = "";
+      dlg.onclose = () => {
+        if (dlg.returnValue === "ok" && ta.value !== input.value) {
+          input.value = ta.value;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      };
+      dlg.showModal();
+      ta.focus();
+    };
+    return b;
+  }
+
+  return { load, attach, namesButton, longButton, close };
+})();
+Forms.hooks.expr = ExprHelp.attach;
+Forms.hooks.names = ExprHelp.namesButton;
+Forms.hooks.long = ExprHelp.longButton;
 
 // === 檔案樹 ===
 
@@ -1188,10 +1434,15 @@ async function loadItems(doc) {
 
 const metaOf = (w) => JSON.stringify([w?.name, w?.minor]);   // 改了會影響檔案樹（名稱、主要人物／配角）
 
+// 連續開檔（例如切分頁時自動打開第一項，同時又點了別項）：只有最後一次生效，前面的讀完就放棄
+let openSeq = 0;
+
 async function openDoc(doc) {
+  const seq = ++openSeq;
   await saver.flush();
   doc.world = S.world;
   const r = await api(`/api/workshop/file?world=${enc(S.world)}&path=${enc(doc.path)}`);
+  if (seq !== openSeq) return;
   const listDef = doc.kind === "list" ? Editors.lists[doc.list] : null;
   if (!r.exists && !(listDef && !listDef.listKey)) {
     alert("檔案不存在：" + doc.path);
@@ -1202,7 +1453,9 @@ async function openDoc(doc) {
   doc.sel = 0;
   doc.entity = entityId(doc.path) !== null;
   if (doc.entity && typeof data === "object" && data) data.id = entityId(doc.path);
-  S.items = doc.kind === "scenario" || (doc.kind === "list" && doc.list === "actions") ? await loadItems(doc) : [];
+  const items = doc.kind === "scenario" || (doc.kind === "list" && doc.list === "actions") ? await loadItems(doc) : [];
+  if (seq !== openSeq) return;
+  S.items = items;
   const text = JSON.stringify(data);
   doc.saved = text;
   doc.savedMeta = metaOf(data);
@@ -1661,6 +1914,7 @@ async function editWorld(id) {
   S.doc = null;
   S.world = null;   // 重新讀 world.json（離開編輯後可能改過，例如重新命名）
   await loadWorlds(id);
+  await ExprHelp.load(id);
   S.view = "edit";
   homeMsg("");
   $("#home").hidden = true;
@@ -1811,6 +2065,7 @@ function bind() {
     }
   };
   $("#val-summary").onclick = () => { $("#validation").classList.toggle("open"); };
+  $("#main").addEventListener("scroll", ExprHelp.close);   // 自動完成選單跟著輸入框定位：捲動時先關掉
   $("#btn-menu").onclick = () => LB.show("menu");
   // 進階：JSON 模式（整個檔案）。和表單互相切換
   $("#btn-json").onclick = () => {

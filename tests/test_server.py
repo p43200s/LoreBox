@@ -294,6 +294,17 @@ class ServerTests(unittest.TestCase):
             self.api("/api/workshop/file", {"world": wid, "path": "world.json", "data": world})
         self.api("/api/workshop/purge_trash", {"entry": entry})
         self.assertEqual(self.api("/api/workshop/home")["trash"], [])
+        # 運算式的可用名稱與即時檢查
+        names = {n["name"]: n for n in self.api(f"/api/workshop/names?world={urllib.parse.quote(_paths.WORLD)}")}
+        self.assertIn("player.魅力", names)
+        self.assertIn("inv.治療藥水", names)
+        self.assertEqual(names["rand(a, b)"]["group"], "函式")
+        q = lambda src, t="": self.api(f"/api/workshop/check_expr?src={urllib.parse.quote(src)}{t}")["error"]  # noqa: E731
+        self.assertEqual(q("player.魅力 >= 3 and '莉莉絲' in party"), "")
+        self.assertIn("莉莉絲", q("莉莉絲 in party"))
+        self.assertIn("語法錯誤", q("npc.好感 >"))
+        self.assertEqual(q("{npc.name}笑了", "&template=1"), "")
+        self.assertIn("foo", q("{npc.name}笑了{foo}", "&template=1"))
 
     def test_b_post_needs_header(self):
         import urllib.error

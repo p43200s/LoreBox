@@ -435,6 +435,28 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-workshop .form .field.wide > label { padding-top: 0; font-weight: bold; }
 #scr-workshop .form .field .note { grid-column: 2; }
 #scr-workshop .form .field.wide .note { grid-column: 1; }
+#scr-workshop .form .field.has-long { grid-template-columns: 170px 1fr auto; }
+#scr-workshop .form .field .expr-msg { grid-column: 2; }
+/* 運算式：即時檢查的錯誤、「{…}」可用名稱、「⤢」大視窗 */
+#scr-workshop .expr-bad { border-color: var(--bad) !important; text-decoration: underline wavy var(--bad); text-underline-offset: 3px; }
+#scr-workshop .expr-msg { color: var(--bad); font-size: 12px; }
+#scr-workshop button.names-btn { font-family: var(--mono); color: var(--accent); padding: 0 4px; font-size: 11px; vertical-align: 1px; }
+#scr-workshop button.long-btn { padding: 2px 6px; }
+#scr-workshop dialog.names { width: 620px; }
+#scr-workshop #names-list { max-height: 55vh; overflow-y: auto; margin-top: 8px; }
+#scr-workshop #names-list h4 { margin: 8px 0 2px; font-size: 12px; color: var(--muted); }
+#scr-workshop .nitem { display: flex; gap: 10px; width: 100%; text-align: left; border-color: transparent; background: none; padding: 2px 6px; }
+#scr-workshop .nitem:hover { background: var(--bg); }
+#scr-workshop .nitem .mono, .ac-pop .mono { min-width: 170px; }
+#scr-workshop dialog.long { width: min(860px, 90vw); }
+#scr-workshop dialog.long textarea { width: 100%; font: inherit; line-height: 1.7; padding: 6px 8px; resize: vertical; }
+/* 自動完成選單（放在 body 底下，跟著輸入框定位） */
+.ac-pop { position: fixed; z-index: 1000; max-width: 560px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .18); padding: 3px 0; font-size: 13px; }
+.ac-pop .ac-item { display: flex; gap: 10px; padding: 2px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-pop .ac-item.active, .ac-pop .ac-item:hover { background: var(--bg); color: var(--accent); }
+.ac-pop .mono { font-family: var(--mono); }
+.ac-pop .small { color: var(--muted); font-size: 12px; }
 #scr-workshop .form input[type=text], #scr-workshop .form input[type=number], #scr-workshop .form select, #scr-workshop .form textarea { width: 100%; padding: 3px 6px;
   border: 1px solid var(--line); border-radius: 3px; background: var(--input-bg); }
 #scr-workshop .form input:disabled { background: var(--bg); color: var(--muted); }
@@ -447,7 +469,8 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-workshop .table td { padding: 2px 3px; vertical-align: top; }
 #scr-workshop .table td input[type=checkbox] { margin: 6px auto 0; display: block; }
 #scr-workshop .table td textarea { min-height: 28px; }
-#scr-workshop .table th.ops, #scr-workshop .table td.ops { width: 62px; white-space: nowrap; }
+#scr-workshop .table th.ops, #scr-workshop .table td.ops { width: 76px; white-space: nowrap; }
+#scr-workshop .table td.ops button { margin-right: 2px; }
 #scr-workshop .table .add { margin-top: 4px; }
 #scr-workshop textarea.json { width: 100%; min-height: 60vh; padding: 8px; border: 1px solid var(--line); border-radius: 4px; resize: vertical; }
 #scr-workshop .listedit { display: flex; gap: 14px; align-items: flex-start; }
