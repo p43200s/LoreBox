@@ -1,5 +1,81 @@
 "use strict";
 
+// 主選單（#mainnav，三個畫面共用）：主選單畫面與工坊首頁固定在左邊（docked）；
+// 遊戲與工坊編輯時收起來（overlay），按左上角的「☰」展開成蓋在畫面上的選單，點外面或按 Esc 收回。
+// 第一項在遊戲畫面是「返回遊戲」（收起選單），其他地方是「繼續遊戲」；「儲存紀錄」只有遊戲中能按。
+const Nav = (() => {
+  const nav = document.getElementById("mainnav");
+  const q = (sel) => nav.querySelector(sel);
+  let docked = true;
+
+  function dock(on) {
+    docked = on;
+    document.body.dataset.nav = on ? "docked" : "overlay";
+    close();
+  }
+  const isOpen = () => nav.classList.contains("open");
+  function open() {
+    if (docked) return;
+    nav.classList.add("open");
+    for (const b of document.querySelectorAll(".nav-btn")) b.classList.add("on");
+  }
+  function close() {
+    nav.classList.remove("open");
+    for (const b of document.querySelectorAll(".nav-btn")) b.classList.remove("on");
+  }
+
+  // 標出目前所在的項目（new、saves、workshop；null＝都不標）
+  function active(name) {
+    for (const b of nav.querySelectorAll(".item")) {
+      b.classList.toggle("active", !!name && (b.dataset.panel === name || (name === "workshop" && b.id === "btn-workshop")));
+    }
+  }
+
+  function sync(screen) {
+    const inGame = screen === "game";
+    q("#btn-continue .label").textContent = inGame ? "返回遊戲" : "繼續遊戲";
+    q("#btn-savegame").disabled = !inGame;
+    if (inGame) { q("#btn-continue").hidden = false; q("#continue-info").textContent = ""; q("#load-problem").hidden = true; }
+    else Menu.refreshCurrent().catch(() => {});
+    if (screen === "game") active(null);
+    if (screen === "workshop") active("workshop");
+    dock(screen === "menu" || (screen === "workshop" && Workshop.atHome()));
+  }
+
+  // 前往主選單畫面的某一頁（開始新局、讀取紀錄）
+  function panel(name) {
+    close();
+    if (LB.current() === "menu") Menu.showPanel(name);
+    else LB.show("menu", { panel: name });
+  }
+
+  function bind() {
+    for (const b of document.querySelectorAll(".nav-btn")) {
+      b.onclick = (e) => { e.stopPropagation(); isOpen() ? close() : open(); };
+    }
+    document.addEventListener("pointerdown", (e) => {
+      if (isOpen() && !nav.contains(e.target) && !e.target.closest(".nav-btn")) close();
+    });
+    // 選單開著時 Esc 只收選單（不要同時取消生成、關掉遊戲的彈出選單）
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && isOpen()) { e.stopImmediatePropagation(); e.preventDefault(); close(); }
+    }, true);
+    q("#btn-continue").onclick = () => {
+      close();
+      if (LB.current() !== "game") LB.show("game");
+    };
+    for (const b of nav.querySelectorAll("[data-panel]")) b.onclick = () => panel(b.dataset.panel);
+    q("#btn-savegame").onclick = () => { close(); if (LB.current() === "game") Game.openSaves(); };
+    q("#btn-workshop").onclick = () => { close(); LB.show("workshop", { home: true }); };
+    q("#btn-env").onclick = () => { close(); Settings.open(LB.current() === "game" ? "game" : undefined); };
+    q("#btn-quit").onclick = () => { close(); Menu.quit(); };
+    LB.on("screen", sync);
+  }
+
+  bind();
+  return { dock, close, active, el: q };
+})();
+
 const Menu = (() => {
 const root = document.getElementById("scr-menu");
 const $ = (sel) => root.querySelector(sel);
@@ -15,14 +91,14 @@ const pick = { world: "", scenario: "", hero: "" };   // 開新局三步各自�
 
 function showPanel(name) {
   for (const p of root.querySelectorAll(".pane")) p.hidden = p.dataset.name !== name;
-  for (const b of root.querySelectorAll("#menu [data-panel]")) b.classList.toggle("active", b.dataset.panel === name);
+  Nav.active(name);
   if (name === "home") fillHome().catch(() => {});
   if (name === "new") fillNew();
   if (name === "saves") fillSaves();
 }
 
 function renderEngine(e) {
-  const n = $("#engine");
+  const n = Nav.el("#nav-engine");
   n.className = "engine " + e.state;
   n.textContent = e.message || e.state;
 }
@@ -31,14 +107,13 @@ async function refreshCurrent() {
   current = await api("/api/current");
   renderEngine(current.engine);
   const has = current.turns > 0;
-  $("#btn-continue").hidden = !has;
-  if (has) {
-    $("#continue-info").textContent =
-      `${current.scenario}・${current.player}・${current.ending ? "已結局：" + current.ending : current.time}`;
-  }
+  const inGame = LB.current() === "game";
+  Nav.el("#btn-continue").hidden = !has && !inGame;
+  Nav.el("#continue-info").textContent = has && !inGame
+    ? `${current.scenario}・${current.player}・${current.ending ? "已結局：" + current.ending : current.time}` : "";
   $("#new-warn").hidden = !has;
-  $("#load-problem").hidden = !current.load_problem;
-  $("#load-problem").textContent = current.load_problem || "";
+  Nav.el("#load-problem").hidden = !current.load_problem || inGame;
+  Nav.el("#load-problem").textContent = current.load_problem || "";
 }
 
 // === 開始新局 ===
@@ -318,30 +393,27 @@ async function skipGuide() {
 // === 其他 ===
 
 async function quit() {
+  if (!LB.canLeave()) return;   // 說書人還在寫：遊戲畫面會先確認
   if (!confirm(`存檔並離開 ${LB.APP.name}？`)) return;
+  await LB.saver.flushAll().catch(() => {});   // 工坊還沒寫出的修改
   await api("/api/shutdown", {}).catch(() => {});
   document.body.innerHTML = "<p style='padding:40px'>已存檔並結束，可以關閉這個視窗。</p>";
   window.close();
 }
 
 function bind() {
-  for (const b of root.querySelectorAll("#menu [data-panel]")) b.onclick = () => showPanel(b.dataset.panel);
-  $("#btn-continue").onclick = () => LB.show("game");
-  $("#btn-workshop").onclick = () => LB.show("workshop");
   $("#btn-new").onclick = startNew;
   for (const b of root.querySelectorAll("#new-steps button")) b.onclick = () => goStep(b.dataset.step);
   $("#btn-legacy-export").onclick = exportLegacy;
-  $("#btn-quit").onclick = quit;
-  $("#btn-env").onclick = () => Settings.open();
   $("#btn-guide-skip").onclick = skipGuide;
   // 關掉環境設定後更新首頁的引導（可能剛裝好引擎、下載了模型）
   LB.on("settings-closed", () => { if (LB.current() === "menu" && !$('[data-name="home"]').hidden) fillHome().catch(() => {}); });
 }
 
-// 每次回到主選單：進度可能變了（玩了幾回合、開了新局）
-function onShow() {
+// 每次回到主選單：進度可能變了（玩了幾回合、開了新局）；從其他畫面的主選單點「開始新局」等，直接打開那一頁
+function onShow(opts = {}) {
   refreshCurrent().catch((e) => renderEngine({ state: "error", message: "無法連線：" + e.message }));
-  showPanel("home");
+  showPanel(opts.panel || "home");
 }
 
 function canLeave() {
@@ -351,5 +423,5 @@ function canLeave() {
 bind();
 LB.onBeat((r) => renderEngine(r.engine), () => renderEngine({ state: "error", message: "已離線" }));
 
-return { show: onShow, canLeave };
+return { show: onShow, canLeave, showPanel, refreshCurrent, quit };
 })();

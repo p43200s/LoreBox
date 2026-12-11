@@ -86,24 +86,29 @@ class WebUITests(unittest.TestCase):
         p.wait(f"!document.querySelector('#scr-{screen}').hidden")
         return p
 
+    def nav(self, p, screen, item):
+        """遊戲或工坊編輯畫面：按左上角的「☰」展開主選單，再按其中一項（item 是選擇器）。"""
+        p.click(f"#scr-{screen} .nav-btn")
+        p.wait("document.querySelector('#mainnav').classList.contains('open')", 5)
+        p.click(f"#mainnav {item}")
+
     def ws_home(self):
-        """工坊首頁（世界清單）；正在編輯某個世界時按「← 世界清單」回去。"""
+        """工坊首頁（世界清單）；正在編輯某個世界時從「☰」的「自訂工坊」回去。"""
         p = self.go("workshop")
         p.wait("!document.querySelector('#scr-workshop #home').hidden || !document.querySelector('#scr-workshop #frame').hidden", 10)
         if p.js("document.querySelector('#scr-workshop #home').hidden"):
-            p.click("#scr-workshop #btn-home")
+            self.nav(p, "workshop", "#btn-workshop")
         p.wait("document.querySelectorAll('#scr-workshop #home-worlds .wcard').length > 0", 10)
         return p
 
     def home_btn(self, p, wid, sel):
-        """首頁：先在左邊清單選世界，再按右邊面板的按鈕。"""
-        p.click(f'#scr-workshop .wcard[data-id="{wid}"]')
-        p.wait(f"document.querySelector('#scr-workshop .wcard[data-id=\"{wid}\"]').classList.contains('active')", 5)
-        p.click(f"#scr-workshop #home-detail .wbtns {sel}")
+        """首頁：按某個世界卡片上的按鈕。"""
+        p.click(f'#scr-workshop .wcard[data-id="{wid}"] .wbtns {sel}')
 
     def ws_edit(self, wid):
         p = self.ws_home()
         self.home_btn(p, wid, "button.primary")
+        p.wait("document.body.dataset.nav === 'overlay'", 10)
         p.wait(f"!document.querySelector('#scr-workshop #frame').hidden && document.querySelector('#scr-workshop #world-title').textContent", 10)
         return p
 
@@ -116,7 +121,7 @@ class WebUITests(unittest.TestCase):
     def open_settings(self, tab):
         """主選單的「環境設定」打開共用視窗，切到 tab。"""
         p = self.go("menu")
-        p.click("#scr-menu #btn-env")
+        p.click("#mainnav #btn-env")
         p.wait("document.querySelector('#dlg-env').open")
         p.click(f'#dlg-env .tabs [data-tab="{tab}"]')
         p.wait(f"!document.querySelector('#dlg-env [data-tabpane=\"{tab}\"]').hidden")
@@ -230,10 +235,10 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(p.js("document.documentElement.style.getPropertyValue('--story-size')"), f"{20 / zoom:.2f}px")   # 立即預覽
         p.set_value('#dlg-env #ui-form .field[data-key="ui.story_font_size"] input[type=range]', "16", "change")
         self.close_settings(p)
-        # 遊戲畫面的「設定」打開同一個視窗的「遊戲」分頁；關掉成功率立即作用（不必重開局）
+        # 遊戲中主選單的「環境設定」打開同一個視窗的「遊戲」分頁；關掉成功率立即作用（不必重開局）
         p = self.go("game")
         p.wait("document.querySelector('#scr-game #story').children.length > 0", 20)
-        p.click("#scr-game #btn-settings")
+        self.nav(p, "game", "#btn-env")
         p.wait("document.querySelector('#dlg-env').open && !document.querySelector('#dlg-env [data-tabpane=\"game\"]').hidden")
         p.js("document.querySelector('#dlg-env #env-saved').textContent = ''")
         p.click('#dlg-env #game-form input[name="game.show_chance"]')
@@ -280,8 +285,19 @@ class WebUITests(unittest.TestCase):
         self.assertTrue(p.js(f"{g}.querySelector('#clock .slots').classList.contains('ticked')"))
         self.assertEqual(p.js(f"{g}.querySelector('#clock .slots i').title"), "清晨・4 刻")
         self.assertRegex(p.js(f"{g}.querySelector('#clock .slots i.now').title"), r"第 \d+／4 刻$")
-        # 模型狀態在右邊，緊鄰「存檔」
-        self.assertEqual(p.js(f"{g}.querySelector('#engine').nextElementSibling.dataset.open"), "dlg-saves")
+        # 右上角不再有存檔、設定、主選單（都在「☰」裡）；「☰」展開主選單：第一項是「返回遊戲」，「儲存紀錄」可以按，Esc 收回
+        self.assertEqual(p.js(f"{g}.querySelectorAll('#topbar button:not(.nav-btn):not(.mode-badge)').length"), 0)
+        self.assertFalse(p.js("document.querySelector('#mainnav').checkVisibility()"))
+        p.click("#scr-game .nav-btn")
+        p.wait("document.querySelector('#mainnav').checkVisibility()", 5)
+        self.assertEqual(p.js("document.querySelector('#mainnav #btn-continue .label').textContent"), "返回遊戲")
+        self.assertFalse(p.js("document.querySelector('#mainnav #btn-savegame').disabled"))
+        p.screenshot(SHOTS / "05_game_nav.png")
+        p.js("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+        p.wait("!document.querySelector('#mainnav').checkVisibility()", 5)
+        self.nav(p, "game", "#btn-continue")   # 返回遊戲：只收起選單
+        p.wait("!document.querySelector('#mainnav').checkVisibility()", 5)
+        self.assertFalse(p.js("document.querySelector('#scr-game').hidden"))
         # 右欄收合再展開（記在瀏覽器）；面板標題可折疊
         p.click('#scr-game .col[data-col="right"] .col-toggle')
         self.assertTrue(p.js(f"{g}.querySelector('#col-right').classList.contains('closed')"))
@@ -301,7 +317,7 @@ class WebUITests(unittest.TestCase):
         self.no_errors(p)
 
     def test_4b_game_features(self):
-        """回合分隔線、彈出選單貼邊不超出視窗（含縮放）、人物池與安排出場、人物資料對話框、匯出分頁。"""
+        """回合分隔線、彈出選單貼邊不超出視窗（含縮放）、未登場角色與安排出場、人物資料對話框、匯出分頁。"""
         p = self.go("game")
         g = "document.querySelector('#scr-game')"
         p.wait(f"{g}.querySelector('#player-name').textContent && {g}.querySelector('#story .turn .sep')", 20)
@@ -323,8 +339,12 @@ class WebUITests(unittest.TestCase):
                         p.screenshot(SHOTS / "07_menu_edge_zoom.png")
                     p.js("document.querySelector('#edge').remove(); document.body.click()")
         p.js("document.documentElement.style.removeProperty('--ui-zoom')")
-        # 人物池：安排出場（排隊顯示在輸入區上方，可以取消）
-        p.wait(f"{g}.querySelector('#pool .pool-row button')")
+        # 未登場角色：預設收合；展開後安排出場（排隊顯示在輸入區上方，可以取消）
+        pool = f"{g}.querySelector('[data-panel=\"pool\"]')"
+        self.assertTrue(p.js(f"{pool}.classList.contains('folded')"))
+        self.assertIn("未登場角色", p.js(f"{pool}.querySelector('h3').textContent"))
+        p.click('#scr-game [data-panel="pool"] h3 .fold')
+        p.wait(f"!{pool}.classList.contains('folded') && {g}.querySelector('#pool .pool-row button')")
         p.click("#scr-game #pool .pool-row button")
         p.wait(f"{g}.querySelector('#dlg-summon').open")
         p.click("#scr-game #summon-quick button")
@@ -361,10 +381,11 @@ class WebUITests(unittest.TestCase):
         p.js(open_card)
         p.wait(f"{g}.querySelector('#dlg-card').open && {g}.querySelector('#card-body').textContent.includes('測試用簡介')")
         p.js(f"{g}.querySelector('#dlg-card').close()")
-        # 存檔對話框的「匯出故事」分頁
-        p.click('#scr-game [data-open="dlg-saves"]')
-        p.click('#scr-game #dlg-saves .tabs [data-tab="export"]')
-        p.wait(f"!{g}.querySelector('#dlg-saves .tab[data-tab=\"export\"]').hidden")
+        # 儲存紀錄視窗下方的「匯出目前的故事」
+        self.nav(p, "game", "#btn-savegame")
+        p.wait(f"{g}.querySelector('#dlg-saves').open", 5)
+        p.click("#scr-game #export-box summary")
+        p.wait(f"{g}.querySelector('#export-box').open")
         p.click("#scr-game #btn-export")
         p.wait(f"{g}.querySelector('#export-result').textContent.includes('已匯出')")
         name = p.js(f"{g}.querySelector('#export-result span').textContent").split("\\")[-1].strip()
@@ -481,25 +502,29 @@ class WebUITests(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual(p.js(turns), 3, p.js(f"JSON.stringify({{active: document.activeElement?.id, value: {g}.querySelector('#input').value}})"))
         p.js(f"{g}.querySelector('#input').value = ''")
-        # Ctrl+S：存檔對話框；存一份、再玩一回合、從對話框讀回來、刪除
+        # Ctrl+S：儲存紀錄視窗；另存一份、再玩一回合、從主選單的「讀取紀錄」讀回來、覆蓋、刪除
         key("s")
         p.wait(f"{g}.querySelector('#dlg-saves').open", 5)
         p.set_value("#scr-game #save-name", "UI測試存檔")
         p.click("#scr-game #btn-save")
-        p.wait(f"[...{g}.querySelectorAll('#save-list .save-item')].some(r => r.textContent.includes('UI測試存檔'))", 10)
+        row = f"[...{g}.querySelectorAll('#save-list .save')].find(r => r.textContent.includes('UI測試存檔'))"
+        p.wait(row, 10)
         p.screenshot(SHOTS / "14_saves.png")
         p.js(f"{g}.querySelector('#dlg-saves').close()")
         api("/api/turn", {"action": "等待", "target": "here"})
         self.go("menu")
         p = self.go("game")
         p.wait(f"{turns} === 4", 20)
-        p.click('#scr-game [data-open="dlg-saves"]')
-        row = f"[...{g}.querySelectorAll('#save-list .save-item')].find(r => r.textContent.includes('UI測試存檔'))"
+        self.nav(p, "game", '[data-panel="saves"]')
+        p.wait("!document.querySelector('#scr-menu').hidden && !document.querySelector('#scr-menu [data-name=\"saves\"]').hidden", 10)
+        mrow = "[...document.querySelectorAll('#scr-menu #save-list .save')].find(r => r.textContent.includes('UI測試存檔'))"
+        p.wait(mrow, 10)
+        p.js(f"{mrow}.querySelector('button.primary').click()")
+        p.wait(f"!document.querySelector('#scr-game').hidden && {turns} === 3", 10)
+        self.nav(p, "game", "#btn-savegame")
         p.wait(row, 10)
-        p.js(f"{row}.querySelector('[data-op=\"load\"]').click()")
-        p.wait(f"!{g}.querySelector('#dlg-saves').open && {turns} === 3", 10)
-        p.click('#scr-game [data-open="dlg-saves"]')
-        p.wait(row, 10)
+        p.js(f"{row}.querySelector('[data-op=\"overwrite\"]').click()")
+        p.wait(f"{g}.querySelector('#status-msg').textContent === '已存檔：UI測試存檔'", 10)
         p.js(f"{row}.querySelector('[data-op=\"delete\"]').click()")
         p.wait(f"!{row}", 10)
         p.js(f"{g}.querySelector('#dlg-saves').close()")
@@ -509,7 +534,7 @@ class WebUITests(unittest.TestCase):
     def test_4c_new_game_steps(self):
         """開新局三步：選世界（只有一個也要顯示）→ 選劇本（卡片）→ 選主角（清單＋預覽）；步驟列可以點回去。"""
         p = self.go("menu")
-        p.click('#scr-menu [data-panel="new"]')
+        p.click('#mainnav [data-panel="new"]')
         step = "document.querySelector('#scr-menu .step:not([hidden])').dataset.step"
         p.wait(f"{step} === 'world' && document.querySelectorAll('#new-worlds .pick').length === 1", 10)
         self.assertTrue(p.js("document.querySelector('#new-steps [data-step=scenario]').disabled"))
@@ -517,6 +542,7 @@ class WebUITests(unittest.TestCase):
         p.wait(f"{step} === 'scenario' && document.querySelectorAll('#new-scens .pick').length === 2", 10)
         self.assertFalse(p.js("document.querySelector('#new-steps [data-step=world]').disabled"))
         self.assertEqual(p.js("document.querySelector('#new-steps [data-step=world] small').textContent"), "赤焰龍谷")
+        self.assertEqual(p.js("getComputedStyle(document.querySelector('#new-steps [data-step=world] b'), '::after').content"), "none")   # 不標「（改）」
         self.assertIn("接續", p.js("document.querySelector('#new-scens').textContent"))
         p.screenshot(SHOTS / "11a_new_scenario.png")
         p.click(f'#new-scens .pick[data-id="{_paths.SID}"]')
@@ -538,7 +564,7 @@ class WebUITests(unittest.TestCase):
         shutil.copytree(_paths.TESTS / "fixtures" / "worlds" / "mini", dst)
         self.addCleanup(shutil.rmtree, dst, True)
         p = self.go("menu")
-        p.click('#scr-menu [data-panel="new"]')
+        p.click('#mainnav [data-panel="new"]')
         step = "document.querySelector('#scr-menu .step:not([hidden])').dataset.step"
         p.wait(f"{step} === 'world' && document.querySelectorAll('#new-worlds .pick').length === 2", 10)
         p.screenshot(SHOTS / "11c_new_world.png")
@@ -920,6 +946,11 @@ class WebUITests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, wdir, True)
         w = "document.querySelector('#scr-workshop')"
         p = self.ws_home()
+        # 工坊首頁：主選單固定在左邊、標出「自訂工坊」；不在遊戲中時「儲存紀錄」不能按
+        self.assertEqual(p.js("document.body.dataset.nav"), "docked")
+        self.assertTrue(p.js("document.querySelector('#mainnav #btn-workshop').classList.contains('active')"))
+        self.assertTrue(p.js("document.querySelector('#mainnav #btn-savegame').disabled"))
+        self.assertEqual(p.js("document.querySelector('#mainnav #btn-continue .label').textContent"), "繼續遊戲")
         self.home_btn(p, _paths.WORLD, "button:nth-child(3)")   # 複製
         p.wait(f"{w}.querySelector('#dlg-new').open")
         self.assertEqual(p.js(f"{w}.querySelector('#new-from').value"), _paths.WORLD)

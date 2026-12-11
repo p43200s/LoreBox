@@ -10,24 +10,26 @@
 </head>
 <body>
 <!-- 單一頁面：主選單、遊戲、工坊三個畫面，網址的 #menu、#game、#workshop 決定顯示哪一個（web_app.js 的 LB.show） -->
+<!-- 主選單（三個畫面共用，web_menu.js 的 Nav）：主選單畫面與工坊首頁固定在左邊；遊戲與工坊編輯時收起來，按左上角的「☰」展開 -->
+<nav id="mainnav">
+  <h1>{{APP_NAME}} <span class="ver">V{{APP_VERSION}}</span></h1>
+  <div class="sub">AI 說書人互動故事</div>
+  <div id="load-problem" class="notice" hidden></div>
+  <button id="btn-continue" class="item" hidden>
+    <span class="label">繼續遊戲</span><small id="continue-info"></small>
+  </button>
+  <button class="item" data-panel="new">開始新局</button>
+  <button class="item" id="btn-savegame" title="進入遊戲後才能存檔（工坊的修改會自動存檔）">儲存紀錄</button>
+  <button class="item" data-panel="saves">讀取紀錄</button>
+  <button class="item" id="btn-workshop">自訂工坊</button>
+  <button class="item" id="btn-env">環境設定</button>
+  <button class="item quit" id="btn-quit">離開遊戲</button>
+  <div class="spacer"></div>
+  <div id="nav-engine" class="engine">連線中…</div>
+</nav>
+
 <section id="scr-menu" class="screen" hidden>
   <div id="frame">
-    <nav id="menu">
-      <h1>{{APP_NAME}} <span class="ver">V{{APP_VERSION}}</span></h1>
-      <div class="sub">AI 說書人互動故事</div>
-      <div id="load-problem" class="notice" hidden></div>
-      <button id="btn-continue" class="item" hidden>
-        繼續遊戲<small id="continue-info"></small>
-      </button>
-      <button class="item" data-panel="new">開始新局</button>
-      <button class="item" data-panel="saves">讀取紀錄</button>
-      <button class="item" id="btn-workshop">自訂工坊</button>
-      <button class="item" id="btn-env">環境設定</button>
-      <button class="item quit" id="btn-quit">離開遊戲</button>
-      <div class="spacer"></div>
-      <div id="engine" class="engine">連線中…</div>
-    </nav>
-
     <section id="panel">
       <div data-name="home" class="pane">
         <section id="guide" class="card guide" hidden>
@@ -38,7 +40,7 @@
           <div class="btns"><button type="button" id="btn-guide-skip" class="link">略過參數設定（沿用目前的數值）</button></div>
         </section>
         <h2>歡迎</h2>
-        <p>從左邊選擇要做的事。遊戲中隨時可以按「主選單」回來，進度每回合都會自動存檔；關掉視窗後程式會自動結束。</p>
+        <p>從左邊選擇要做的事。遊戲中與工坊編輯時，按左上角的「☰」打開這份主選單（存檔、讀取、設定都在裡面）；進度每回合都會自動存檔，關掉視窗後程式會自動結束。</p>
         <p class="small">模型在背景載入，載入完成前也可以先選劇本。</p>
       </div>
 
@@ -85,14 +87,12 @@
 
 <section id="scr-game" class="screen" hidden>
   <header id="topbar">
+    <button type="button" class="nav-btn" title="主選單（存檔、讀取、設定、回到工坊…）">☰</button>
     <strong id="scen-name"></strong>
     <span id="clock" class="clock"></span>
     <button type="button" id="mode-badge" class="mode-badge" data-ref="self" hidden></button>
     <span class="spacer"></span>
     <span id="engine" class="engine"></span>
-    <button type="button" data-open="dlg-saves" title="存檔、讀取、刪除存檔（Ctrl+S）">存檔</button>
-    <button type="button" id="btn-settings">設定</button>
-    <button type="button" id="btn-menu" title="回到主選單（進度已自動存檔）">主選單</button>
   </header>
 
   <main id="game-main">
@@ -151,7 +151,7 @@
     </section>
 
     <div class="splitter" data-col="right" title="拖曳調整寬度（雙擊還原）"></div>
-    <!-- 右欄：敵方（有對手時，0.6.0 起有資料）、在場人物、人物池、墓地（有人死亡時，0.6.0 起有資料） -->
+    <!-- 右欄：敵方（有對手時，0.6.0 起有資料）、在場人物、未登場角色（預設收合）、墓地（有人死亡時，0.6.0 起有資料） -->
     <aside id="col-right" class="col" data-col="right">
       <button type="button" class="col-toggle" title="收合／展開右欄"></button>
       <div class="col-body">
@@ -164,7 +164,7 @@
           <div id="npcs" class="cards"></div>
         </section>
         <section class="panel" data-panel="pool">
-          <h3 class="phead" data-info="不在這裡的人物（不知道在哪裡）。點名字可以看資料；「安排出場」讓對方下一回合來到你身邊，不占回合。">人物池 <small id="pool-info"></small></h3>
+          <h3 class="phead" data-folded data-info="不在這裡的人物（不知道在哪裡）。點名字可以看資料；「安排出場」讓對方下一回合來到你身邊，不占回合。">未登場角色 <small id="pool-info"></small></h3>
           <div id="pool"></div>
         </section>
         <section class="panel" data-panel="graveyard" hidden>
@@ -186,17 +186,17 @@
   </div>
 
 
-  <dialog id="dlg-saves">
-    <div class="tabs"><button type="button" data-tab="save">存檔</button><button type="button" data-tab="export">匯出故事</button></div>
-    <div class="tab" data-tab="save">
-      <p class="small">每回合都會自動存檔（只有一份，玩別的局時會被換掉）；想保留目前的進度，在這裡另存一份有名字的存檔。</p>
-      <div class="row">
-        <input id="save-name" placeholder="存檔名稱（留空則用目前時間）">
-        <button type="button" id="btn-save" class="primary">存檔</button>
-      </div>
-      <div id="save-list"></div>
+  <!-- 儲存紀錄（主選單的「儲存紀錄」、Ctrl+S）：版面和「讀取紀錄」一樣，存完關掉就回到遊戲 -->
+  <dialog id="dlg-saves" class="big">
+    <h2>儲存紀錄</h2>
+    <p class="small">每回合都會自動存檔（只有一份，玩別的局時會被換掉）；想保留目前的進度，在這裡另存一份有名字的存檔，或覆蓋下面的存檔。讀取請用主選單的「讀取紀錄」。</p>
+    <div class="row">
+      <input id="save-name" placeholder="存檔名稱（留空則用目前時間）">
+      <button type="button" id="btn-save" class="primary">另存新檔</button>
     </div>
-    <div class="tab" data-tab="export" hidden>
+    <div id="save-list"></div>
+    <details id="export-box">
+      <summary>匯出目前的故事</summary>
       <p class="small">把目前為止的故事存成文字檔，放在遊戲資料夾的 data\exports。</p>
       <label><input type="radio" name="export-fmt" value="md" checked> Markdown（.md，有標題與分隔）</label>
       <label><input type="radio" name="export-fmt" value="txt"> 純文字（.txt）</label>
@@ -204,7 +204,7 @@
       <label><input type="checkbox" id="export-rolls"> 包含擲骰與數值變化</label>
       <div class="row"><button type="button" id="btn-export" class="primary">匯出</button></div>
       <p id="export-result" class="small"></p>
-    </div>
+    </details>
     <div class="dlg-btns"><button type="button" value="close">關閉</button></div>
   </dialog>
 
@@ -242,7 +242,6 @@
       <span class="spacer"></span>
       <button type="button" id="btn-new-world" class="primary">＋ 新增世界</button>
       <button type="button" id="btn-import-world">匯入世界…</button>
-      <button type="button" id="btn-home-menu">回主選單</button>
     </header>
     <p class="small">世界放「這個世界有什麼、規則是什麼」，劇本放「這次發生什麼故事」。進入編輯後第一次修改前，會自動備份一份到 data\backups（每個世界留最近 10 份）。</p>
     <div id="home-msg" class="notice" hidden></div>
@@ -256,10 +255,9 @@
 
   <!-- 編輯某個世界：上方分頁切換要編輯的部分；角色、地點、劇本分頁左邊另有清單 -->
   <div id="ws-top" hidden>
-    <button type="button" id="btn-home" class="link" title="回到世界清單">← 世界清單</button>
+    <button type="button" class="nav-btn" title="主選單（按「自訂工坊」回到世界清單）">☰</button>
     <h1 id="world-title"></h1>
     <nav id="tabs"></nav>
-    <button type="button" id="btn-menu">回主選單</button>
   </div>
   <div id="frame" hidden>
     <nav id="side">
@@ -271,7 +269,7 @@
         <h2>編輯世界</h2>
         <p>從上方分頁選擇要編輯的部分；角色、地點、劇本再從左邊的清單選一項。世界放「這個世界有什麼、規則是什麼」，劇本放「這次發生什麼故事」。</p>
         <p class="small">修改後約 1 秒自動存檔（Ctrl+Z 撤銷、Ctrl+Y 重做），並用遊戲的載入器檢查所有劇本，有問題的欄位會標紅。修改不會影響正在進行的遊戲；開新局或讀檔時才會載入新的內容。</p>
-        <p class="small">新建劇本按「劇本」旁的「＋」，可以從空白範本開始，或複製現有的劇本。新增、複製、匯出或刪除整個世界，請回到「世界清單」。</p>
+        <p class="small">新建劇本按「劇本」旁的「＋」，可以從空白範本開始，或複製現有的劇本。新增、複製、匯出或刪除整個世界，請按左上角的「☰」→「自訂工坊」回到世界清單。</p>
       </div>
 
       <div id="editor" hidden>

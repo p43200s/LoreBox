@@ -778,7 +778,7 @@ const Editors = (() => {
       { key: "away_text", label: "人物不在任何地點時的說法", placeholder: "不在附近",
         note: "告訴說書人某人不在場、也不在任何地點時用的說法，例如「不在城裡」「出海了」" },
 
-      { type: "section", label: "安排出場", tab: "world", note: "玩家從人物池把不在場的人叫來（不占回合）。劇本可以再覆寫。" },
+      { type: "section", label: "安排出場", tab: "world", note: "玩家從未登場角色把不在場的人叫來（不占回合）。劇本可以再覆寫。" },
       { key: "summon.enabled", label: "可以安排人物出場", type: "tri", yes: "可以", no: "不行",
         note: "沒設定時可以" },
       { key: "summon.when", label: "安排出場的條件", type: "value",
@@ -2524,10 +2524,12 @@ function homeButton(label, cls, onclick, title = "") {
   return b;
 }
 
+// 工坊首頁：主選單固定在左邊，右邊是世界清單（主選單的「自訂工坊」也回到這裡）
 async function showHome() {
   await saver.flush();
   S.view = "home";
   S.doc = null;
+  Nav.dock(true);
   $("#home").hidden = false;
   $("#ws-top").hidden = true;
   $("#frame").hidden = true;
@@ -2538,33 +2540,8 @@ async function showHome() {
 async function fillHome() {
   const h = await api("/api/workshop/home");
   S.worlds = await api("/api/workshop/worlds");   // 複製世界的對話框要用
-  // 左邊世界清單、右邊選中世界的資訊與按鈕（雙擊清單直接進入編輯）
-  if (!h.worlds.some((w) => w.id === S.homeSel)) S.homeSel = h.worlds[0]?.id;
-  const list = el("div", "wlist");
-  const detail = el("div", "wdetail");
-  detail.id = "home-detail";
-  const pick = (w) => {
-    S.homeSel = w.id;
-    for (const c of list.children) c.classList.toggle("active", c.dataset.id === w.id);
-    detail.replaceChildren(...worldDetail(w));
-  };
-  for (const w of h.worlds) {
-    const row = el("div", "wcard");
-    row.dataset.id = w.id;
-    row.tabIndex = 0;
-    row.append(el("div", "title", w.name),
-      el("div", "small meta", `劇本 ${w.scenarios.length}・人物 ${w.characters}・地點 ${w.locations}`));
-    row.onclick = () => pick(w);
-    row.ondblclick = () => editWorld(w.id).catch((e) => alert(e.message));
-    row.onkeydown = (e) => { if (e.key === "Enter") row.ondblclick(); };
-    list.append(row);
-  }
-  if (h.worlds.length) {
-    $("#home-worlds").replaceChildren(list, detail);
-    pick(h.worlds.find((w) => w.id === S.homeSel));
-  } else {
-    $("#home-worlds").replaceChildren(el("p", "small", "（還沒有世界：按「＋ 新增世界」從空白範本開始，或匯入別人分享的世界）"));
-  }
+  $("#home-worlds").replaceChildren(...(h.worlds.length ? h.worlds.map(worldRow)
+    : [el("p", "small", "（還沒有世界：按「＋ 新增世界」從空白範本開始，或匯入別人分享的世界）")]));
   $("#home-trash").hidden = !h.trash.length;
   $("#trash-count").textContent = `（${h.trash.length}）`;
   $("#trash-list").replaceChildren(...h.trash.map((t) => {
@@ -2581,16 +2558,14 @@ async function fillHome() {
   }));
 }
 
-// 右邊面板：世界的說明、內容統計與管理按鈕
-function worldDetail(w) {
-  const out = [el("h2", null, w.name)];
-  out.push(el("p", "desc", w.description || "（沒有說明）"));
-  const meta = el("dl", "meta");
-  for (const [k, v] of [["劇本", w.scenarios.length ? w.scenarios.join("、") : "（還沒有劇本）"],
-                        ["人物", String(w.characters)], ["地點", String(w.locations)], ["最後修改", w.modified], ["資料夾", w.id]]) {
-    meta.append(el("dt", null, k), el("dd", null, v));
-  }
-  out.push(meta);
+function worldRow(w) {
+  const row = el("div", "wcard");
+  row.dataset.id = w.id;
+  const info = el("div", "info");
+  info.append(el("div", "title", w.name));
+  if (w.description) info.append(el("div", "small clamp", w.description));
+  info.append(el("div", "small meta",
+    `劇本 ${w.scenarios.length}${w.scenarios.length ? `（${w.scenarios.join("、")}）` : ""}・人物 ${w.characters}・地點 ${w.locations}・最後修改 ${w.modified}`));
   const btns = el("div", "wbtns");
   btns.append(
     homeButton("編輯", "primary", () => editWorld(w.id).catch((e) => alert(e.message))),
@@ -2600,8 +2575,8 @@ function worldDetail(w) {
     homeButton("備份", null, () => api("/api/workshop/open_backups", { world: w.id }).catch((e) => alert(e.message)),
       "開啟這個世界的自動備份資料夾（data\\backups）"),
     homeButton("刪除", "del", () => deleteWorld(w)));
-  out.push(btns);
-  return out;
+  row.append(info, btns);
+  return row;
 }
 
 async function homeAct(name, body, msg) {
@@ -2658,6 +2633,7 @@ async function editWorld(id) {
   await loadWorlds(id);
   await ExprHelp.load(id);
   S.view = "edit";
+  Nav.dock(false);   // 全畫面編輯：主選單收到左上角的「☰」
   homeMsg("");
   $("#home").hidden = true;
   $("#ws-top").hidden = false;
@@ -2791,9 +2767,7 @@ function showValidation(v) {
 // === 啟動 ===
 
 function bind() {
-  $("#btn-home").onclick = () => showHome().catch((e) => alert(e.message));
   $("#btn-import-world").onclick = importWorld;
-  $("#btn-home-menu").onclick = () => LB.show("menu");
   $("#btn-undo").onclick = () => step(-1);
   $("#btn-redo").onclick = () => step(1);
   $("#btn-revert").onclick = revertToOpen;
@@ -2821,7 +2795,6 @@ function bind() {
   };
   $("#val-summary").onclick = () => { $("#validation").classList.toggle("open"); };
   $("#main").addEventListener("scroll", ExprHelp.close);   // 自動完成選單跟著輸入框定位：捲動時先關掉
-  $("#btn-menu").onclick = () => LB.show("menu");
   // 進階：JSON 模式（整個檔案）。和表單互相切換
   $("#btn-json").onclick = () => {
     if (!S.doc) return;
@@ -2843,10 +2816,10 @@ function bind() {
   });
 }
 
-// 第一次進入時顯示世界清單；之後回到離開時的畫面：清單就重讀，編輯中的世界就重新驗證
-// （工坊外可能手改了檔案），並重新算一次「進入編輯」（下次修改前再備份一次）
-function onShow() {
-  if (S.view !== "edit") {
+// 第一次進入、或從主選單按「自訂工坊」（opts.home）時顯示世界清單；網址直接回到 #workshop 時回到離開時的畫面：
+// 清單就重讀，編輯中的世界就重新驗證（工坊外可能手改了檔案），並重新算一次「進入編輯」（下次修改前再備份一次）
+function onShow(opts = {}) {
+  if (S.view !== "edit" || opts.home) {
     showHome().catch((e) => homeMsg("無法讀取世界清單：" + e.message));
   } else {
     api("/api/workshop/open_world", { world: S.world }).then(validate)
@@ -2857,5 +2830,5 @@ function onShow() {
 bind();
 
 // 離開工坊時立即存檔（關閉視窗時由 LB.saver 在 pagehide 以 keepalive 送出），不必詢問
-return { show: onShow, canLeave: (silent) => { if (!silent) saver.flush(); return true; } };
+return { show: onShow, canLeave: (silent) => { if (!silent) saver.flush(); return true; }, atHome: () => S.view !== "edit" };
 })();

@@ -588,11 +588,11 @@ function renderSide() {
   $("#chronicle").replaceChildren(...(m.chronicle.length ? m.chronicle : [{ when: "", text: "（尚無）" }])
     .map((c) => el("li", null, `${c.when ? c.when + "　" : ""}${c.text}`)));
 
-  // 右欄：在場人物（同行者在左欄）、人物池。敵方與墓地 0.6.0 起才有資料
+  // 右欄：在場人物（同行者在左欄）、未登場角色。敵方與墓地 0.6.0 起才有資料
   const here = v.npcs.filter((n) => n.present && !n.party);
   $("#npcs").replaceChildren(...(here.length ? here.map((n) => npcCard(n, "left"))
     : [el("div", "small", party.length ? "（除了同行者，這裡沒有別人）" : "（這裡沒有別人）")]));
-  // 人物池：不在場的人物（不顯示位置，保留巧遇感），可以安排出場
+  // 未登場角色：不在場的人物（不顯示位置，保留巧遇感），可以安排出場
   const away = v.npcs.filter((n) => !n.present);
   $("#pool-info").textContent = away.length ? `${away.length} 人` : "";
   $("#pool").replaceChildren(...(away.length ? away.map((n) => {
@@ -901,15 +901,10 @@ function openDialog(id) {
   const d = $("#" + id);
   if (id === "dlg-saves") {
     loadSaveList();
-    saveTab("save");
     $("#export-result").replaceChildren();
+    $("#export-box").open = false;
   }
-  d.showModal();
-}
-
-function saveTab(name) {
-  for (const b of root.querySelectorAll("#dlg-saves .tabs button")) b.classList.toggle("on", b.dataset.tab === name);
-  for (const p of root.querySelectorAll("#dlg-saves .tab")) p.hidden = p.dataset.tab !== name;
+  if (!d.open) d.showModal();
 }
 
 async function exportStory() {
@@ -1206,21 +1201,27 @@ async function nextChapter(n, file) {
   }
 }
 
-// 存檔對話框的清單：每一份都可以讀取或刪除
+// 儲存紀錄的清單（版面同主選單的「讀取紀錄」）：有名字的存檔可以覆蓋或刪除；自動存檔只列出來看
 async function loadSaveList() {
   const list = await api("/api/saves");
   $("#save-list").replaceChildren(...list.map((s) => {
-    const row = el("div", "save-item");
+    const row = el("div", "save");
     const title = s.name === "autosave" ? "自動存檔" : s.name;
     const info = el("div", "info");
-    info.append(el("div", null, title), el("small", null, s.broken ? "（存檔損毀或格式不明）"
-      : `${s.scenario_name}・${s.player}・${s.turns} 回合${s.ending ? "・已結局" : ""}　${s.time}`));
-    const load = el("button", "mini", "讀取");
-    load.type = "button";
-    load.dataset.op = "load";
-    load.disabled = !!s.broken;
-    load.onclick = () => loadSave(s, title);
-    const del = el("button", "mini del", "刪除");
+    info.append(el("div", "title", title), el("div", "small", (s.broken ? "（存檔損毀或格式不明）"
+      : `${s.scenario_name}・${s.player}・${s.turns} 回合${s.ending ? "・已結局：" + s.ending : ""}`) + `　${s.time}`));
+    row.append(info);
+    if (s.name === "autosave") {
+      row.append(el("span", "small", "每回合自動更新"));
+      return row;
+    }
+    const over = el("button", "primary", "覆蓋");
+    over.type = "button";
+    over.dataset.op = "overwrite";
+    over.onclick = () => {
+      if (confirm(`用目前的進度覆蓋「${title}」？原本的內容會被取代。`)) saveAs(s.name, true);
+    };
+    const del = el("button", "del", "刪除");
     del.type = "button";
     del.dataset.op = "delete";
     del.onclick = async () => {
@@ -1230,24 +1231,26 @@ async function loadSaveList() {
         loadSaveList();
       } catch (e) { alert(e.message); }
     };
-    row.append(info, load, del);
+    row.append(over, del);
     return row;
   }));
   if (!list.length) $("#save-list").append(el("div", "small", "（沒有存檔）"));
 }
 
-async function loadSave(s, title) {
-  if (busy) return;
-  const playing = view && view.turns_total > 1 && !view.ending && s.name !== "autosave";
-  if (playing && !confirm(`讀取「${title}」？\n\n目前的進度在自動存檔裡；讀取後再玩一回合，自動存檔就會換成讀取的這一局。`
-    + "想保留目前的進度，請先按「存檔」另存一份。")) return;
+// 另存（name 空白時用目前時間）；同名時先問要不要覆蓋
+async function saveAs(name, overwrite = false) {
   try {
-    await api("/api/load", { scenario: s.scenario, name: s.name });
-    $("#dlg-saves").close();
-    setPending(null);
-    await refresh();
-    $("#status-msg").textContent = `已讀取：${title}`;
-  } catch (e) { alert(e.message); }
+    let r;
+    try {
+      r = await api("/api/save", { name, overwrite });
+    } catch (e) {
+      if (e.status !== 409 || !confirm(`已經有名為「${e.data.name}」的存檔，要覆蓋嗎？`)) throw e;
+      r = await api("/api/save", { name, overwrite: true });
+    }
+    $("#save-name").value = "";
+    $("#status-msg").textContent = `已存檔：${r.name}`;
+    loadSaveList();
+  } catch (e) { if (e.status !== 409) alert(e.message); }
 }
 
 // 環境設定寫入後（顯示數值、成功率、劇情建議、除錯資訊）立即更新畫面，不必重新整理或重開局
@@ -1340,25 +1343,11 @@ function bind() {
   for (const d of root.querySelectorAll("dialog")) {
     for (const b of d.querySelectorAll('button[value="close"]')) b.onclick = () => d.close();
   }
-  $("#btn-settings").onclick = () => Settings.open("game");
   LB.on("config", () => { onConfig().catch(() => {}); });
-  $("#btn-save").onclick = async () => {
-    const name = $("#save-name").value.trim();
-    try {
-      let r;
-      try {
-        r = await api("/api/save", { name });
-      } catch (e) {
-        if (e.status !== 409 || !confirm(`已經有名為「${e.data.name}」的存檔，要覆蓋嗎？`)) throw e;
-        r = await api("/api/save", { name, overwrite: true });
-      }
-      $("#save-name").value = "";
-      $("#status-msg").textContent = `已存檔：${r.name}`;
-      loadSaveList();
-    } catch (e) { if (e.status !== 409) alert(e.message); }
-  };
-  $("#btn-menu").onclick = () => LB.show("menu");   // 進度每回合都已自動存檔
-  for (const b of root.querySelectorAll("#dlg-saves .tabs button")) b.onclick = () => saveTab(b.dataset.tab);
+  $("#btn-save").onclick = () => saveAs($("#save-name").value.trim());
+  $("#save-name").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("#btn-save").click(); }
+  });
   $("#btn-export").onclick = exportStory;
   $("#summon-ok").onclick = summonNow;
   $("#summon-reason").addEventListener("keydown", (e) => {
@@ -1386,5 +1375,15 @@ function onShow() {
 bind();
 LB.onBeat(onBeat, onBeatFail);
 
-return { show: onShow, canLeave: () => true };
+// 離開遊戲畫面（主選單的開始新局、讀取紀錄、自訂工坊、離開遊戲）：進度每回合都已自動存檔，
+// 只有說書人還在寫時先確認，確定就取消這一回合（整回合還原）
+function canLeave(silent) {
+  if (!busy || $("#btn-stop").hidden) return true;
+  if (silent) return false;
+  if (!confirm("說書人還在寫這一回合，離開會取消這一回合（回到這回合開始前）。確定要離開嗎？")) return false;
+  api("/api/stop", {}).catch(() => {});
+  return true;
+}
+
+return { show: onShow, canLeave, openSaves: () => { if (view) openDialog("dlg-saves"); } };
 })();

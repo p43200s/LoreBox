@@ -118,6 +118,7 @@ const LB = (() => {
     savers.push(s);
     return s;
   }
+  saver.flushAll = () => Promise.all(savers.map((s) => s.flush()));   // 離開遊戲前
   window.addEventListener("pagehide", () => { for (const s of savers) s.flush({ keepalive: true }); });
 
   // 只採用最後一次請求的結果（同一件事連續送出時，較早的回應晚到也不會蓋掉新的）
@@ -133,7 +134,8 @@ const LB = (() => {
 
   // 折疊標題：點標題右側的按鈕收合整個區塊（section、fieldset），狀態記在瀏覽器（key 相同的區塊共用狀態）。
   // head 是標題元素（h3、legend…），box 是要收合的容器（預設為 head 的父元素）。
-  function foldable(head, key, box = head.parentElement) {
+  // closed：玩家還沒收合／展開過時的預設狀態（標題上寫 data-folded）
+  function foldable(head, key, box = head.parentElement, closed0 = head.hasAttribute("data-folded")) {
     if (head.querySelector(":scope > .fold")) return;
     const b = el("button", "fold", "");
     b.type = "button";
@@ -143,7 +145,7 @@ const LB = (() => {
       box.classList.toggle("folded", closed);
       b.textContent = closed ? "▸" : "▾";
     };
-    set(!!folds[key]);
+    set(folds[key] ?? closed0);
     b.onclick = (e) => {
       e.preventDefault();
       const closed = !box.classList.contains("folded");
@@ -228,9 +230,13 @@ const LB = (() => {
     current = name;
     if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
     document.title = { menu: APP.title, game: APP.title, workshop: `${APP.name} 工坊` }[name];
+    emit("screen", name);
     all[name].show(opts, first);
     return true;
   }
+
+  // 目前的畫面能不能離開（例如說書人還在寫時先確認）；離開遊戲前用
+  function canLeave() { return !current || screens()[current].canLeave(); }
 
   const meta = (n) => document.querySelector(`meta[name="${n}"]`)?.content || "";
   const APP = { name: meta("app-name"), version: meta("app-version"), title: document.title };
@@ -242,7 +248,7 @@ const LB = (() => {
     show(location.hash.slice(1) || "menu");
   }
 
-  const LB = { api, el, APP, applyUi, uiPreview: false, onBeat, store, place, show, start, current: () => current,
+  const LB = { api, el, APP, applyUi, uiPreview: false, onBeat, store, place, show, start, current: () => current, canLeave,
     placeSide, on, emit, saver, latest, foldable, info, decorate };
   return LB;
 })();
