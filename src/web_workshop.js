@@ -1896,7 +1896,16 @@ function commit(d) {
   h.pos = h.stack.length - 1;
 }
 
-async function saveDoc(d, opts = {}) {
+// 同一個檔案的存檔依序執行：上一次還沒回來時又存（例如撤銷後立刻重做），若同時送出，後一次會拿還沒更新的
+// d.saved 比對而以為不用存，檔案就停在前一次的內容。關閉視窗時（keepalive）不排隊，立即送出
+function saveDoc(d, opts = {}) {
+  if (opts.keepalive) return saveDocNow(d, opts);
+  const run = (d.saving || Promise.resolve()).then(() => saveDocNow(d, opts));
+  d.saving = run.catch(() => {});
+  return run;
+}
+
+async function saveDocNow(d, opts = {}) {
   commit(d);
   const text = JSON.stringify(d.work);
   if (text !== d.saved) {

@@ -1331,14 +1331,19 @@ class Handler(BaseHTTPRequestHandler):
     def list_saves(self) -> list[dict]:
         out = []
         names = dict(list_scenarios(DATA))
-        files = [*([AUTOSAVE] if AUTOSAVE.is_file() else []), *SAVES.glob("*__*.json")]
-        for p in sorted(files, key=lambda p: p.stat().st_mtime, reverse=True):
+        files = []
+        for p in [AUTOSAVE, *SAVES.glob("*__*.json")]:
+            try:   # 列清單的同時檔案可能剛被刪掉（另一個請求、玩家在檔案總管刪除）：略過
+                files.append((p, p.stat().st_mtime))
+            except OSError:
+                continue
+        for p, mtime in sorted(files, key=lambda f: f[1], reverse=True):
             if p == AUTOSAVE:
                 sid, name = saves.file_scenario(p) or "", saves.AUTOSAVE_NAME
             else:
                 sid, name = p.stem.split("__", 1)
             item = {"scenario": sid, "name": name, "scenario_name": names.get(sid, sid),
-                    "time": time.strftime("%m-%d %H:%M", time.localtime(p.stat().st_mtime))}
+                    "time": time.strftime("%m-%d %H:%M", time.localtime(mtime))}
             try:   # 讀檔顯示主角與回合數；壞掉的存檔照樣列出，讀取時才報錯
                 data = json.loads(p.read_text(encoding="utf-8"))
                 sm = data.get("summary")
@@ -1347,6 +1352,8 @@ class Handler(BaseHTTPRequestHandler):
                     sm = {"player": last["player"]["name"], "turns": len(data["turns"]) - 1,
                           "ending": (last.get("ending") or {}).get("name")}
                 item.update(player=sm["player"], turns=sm["turns"], version=data.get("version"), ending=sm.get("ending"))
+            except FileNotFoundError:
+                continue
             except Exception:
                 item["broken"] = True
             out.append(item)

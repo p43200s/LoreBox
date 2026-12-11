@@ -13,6 +13,19 @@ import eng_models as models  # noqa: E402
 
 
 class AppInfoTests(unittest.TestCase):
+    def test_replace_file_retries_while_target_open(self):
+        """Windows 上目標檔被別的程式開著時，暫存檔取代會被拒絕：replace_file 短暫重試，對方關檔後就成功。"""
+        import threading
+        d = _paths.temp_dir(self)
+        dest, tmp = d / "a.json", d / "a.json.tmp"
+        dest.write_text("舊", encoding="utf-8")
+        tmp.write_text("新", encoding="utf-8")
+        f = open(dest, encoding="utf-8")   # Python 開檔不允許別人刪除或取代（Windows）
+        threading.Timer(0.3, f.close).start()
+        appinfo.replace_file(tmp, dest)
+        self.assertEqual(appinfo.read_text(dest), "新")
+        self.assertFalse(tmp.exists())
+
     def test_name_and_version_from_app_json(self):
         info = json.loads((_paths.SRC / "app.json").read_text(encoding="utf-8-sig"))
         self.assertEqual((appinfo.NAME, appinfo.VERSION), (info["name"], info["version"]))

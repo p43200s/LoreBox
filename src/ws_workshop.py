@@ -13,6 +13,8 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
+import sys_appinfo as appinfo
+
 import ast
 
 from game_expr import _CONSTS, _FUNC_NAMES, _TEMPLATE_RE, ExprError, compile_expr
@@ -81,7 +83,7 @@ def write_json(path: Path, obj) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_bytes(dumps(obj).encode("utf-8"))
-    tmp.replace(path)
+    appinfo.replace_file(tmp, path)
 
 
 def _read(p: Path):
@@ -752,7 +754,7 @@ def _zip_world(wd: Path, out: Path, folder: str) -> None:
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
         for p in _world_files(wd):
             z.write(p, f"{folder}/{p.name}")
-    tmp.replace(out)
+    appinfo.replace_file(tmp, out)
 
 
 def backup_world(data_dir: Path, world: str) -> Path:

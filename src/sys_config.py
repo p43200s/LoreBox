@@ -11,6 +11,8 @@ import html
 import json
 from pathlib import Path
 
+import sys_appinfo as appinfo
+
 from game_memory import DEFAULT_MEMORY_CFG
 
 # 每個欄位：key 為 config.json 中以點分隔的路徑。type：model / int / bool / choice。
@@ -241,7 +243,7 @@ def save(path: Path, values: dict, bin_dir: Path) -> dict:
     apply(disk, values, bin_dir)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_bytes((json.dumps(disk, ensure_ascii=False, indent=4) + "\n").encode("utf-8"))
-    tmp.replace(path)
+    appinfo.replace_file(tmp, path)
     return disk
 
 

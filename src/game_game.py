@@ -485,7 +485,7 @@ class Game:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(saves.pack(self.to_dict()), ensure_ascii=False, separators=(",", ":")),
                        encoding="utf-8")
-        tmp.replace(path)
+        appinfo.replace_file(tmp, path)
         return path
 
     @classmethod

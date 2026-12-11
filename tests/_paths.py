@@ -60,7 +60,16 @@ def copy_data(test=None) -> Path:
 
 def _protect_player_files() -> None:
     """備份 data\\saves、data\\legacy，程序結束時還原（測試新增的檔案一併清掉）。
-    測試被強制中止時不會還原：備份留在 _cache\\tests\\lbbackup_*，可手動複製回去。"""
+    測試被強制中止時不會還原：備份留在 _cache\\tests\\lbbackup_*，可手動複製回去。
+    同時只能有一個測試程序：兩個重疊時，後開始的會把先開始那個的測試資料當成玩家資料備份、結束時還原回去，
+    玩家真正的存檔就被蓋掉了（2026-12-11 發生過）。所以先鎖住 _cache\\tests\\player_files.lock，鎖不到就結束。"""
+    global _LOCK
+    import sys_appinfo as appinfo
+    TEMP.mkdir(parents=True, exist_ok=True)
+    _LOCK = appinfo.InstanceLock(TEMP / "player_files.json")
+    if not _LOCK.acquire():
+        sys.exit("另一個測試程序正在執行（它會備份並還原 data\\saves 等玩家資料），同時跑會蓋掉玩家的存檔。"
+                 "請等它結束再執行。")
     backup = temp_dir(None, "lbbackup_")
     for name in PROTECTED:
         if (DATA / name).is_dir():
@@ -78,4 +87,5 @@ def _protect_player_files() -> None:
     atexit.register(restore)
 
 
+_LOCK = None
 _protect_player_files()

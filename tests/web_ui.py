@@ -194,7 +194,7 @@ class WebUITests(unittest.TestCase):
 
     def test_3b_settings_instant_save(self):
         """環境設定即時寫入 config.json；遊戲設定立即作用在遊戲畫面；ⓘ 說明與折疊標題。"""
-        disk = lambda: json.loads(self.cfg.read_text(encoding="utf-8"))  # noqa: E731
+        disk = lambda: json.loads(appinfo.read_text(self.cfg))  # noqa: E731
         p = self.open_settings("params")
         self.assertGreater(p.js("document.querySelectorAll('#dlg-env .info').length"), 3)   # 說明改為 ⓘ
         p.screenshot(SHOTS / "07_settings_params.png")
@@ -466,9 +466,10 @@ class WebUITests(unittest.TestCase):
         p.wait(f"{turns} === 3 && {g}.querySelector('#btn-redo').hidden", 10)
         # 輸入框有字時 Ctrl+Z 是輸入框自己的復原
         p.js(f"{g}.querySelector('#input').value = '還沒送出'; {g}.querySelector('#input').focus()")
+        p.wait(f"document.activeElement === {g}.querySelector('#input')", 5)
         key("z")
         time.sleep(0.5)
-        self.assertEqual(p.js(turns), 3)
+        self.assertEqual(p.js(turns), 3, p.js(f"JSON.stringify({{active: document.activeElement?.id, value: {g}.querySelector('#input').value}})"))
         p.js(f"{g}.querySelector('#input').value = ''")
         # Ctrl+S：存檔對話框；存一份、再玩一回合、從對話框讀回來、刪除
         key("s")
@@ -619,7 +620,7 @@ class WebUITests(unittest.TestCase):
         p.js("window.confirm = () => true")
 
         def world_json():
-            return json.loads((wdir / "world.json").read_text(encoding="utf-8"))
+            return json.loads(appinfo.read_text(wdir / "world.json"))
 
         def stance(a, b):
             fs = {f["name"]: f.get("stances", {}) for f in world_json()["factions"]}
@@ -678,7 +679,7 @@ class WebUITests(unittest.TestCase):
                 if attempt == 2:
                     raise
         layout = wdir / "workshop_layout.json"
-        wait_file(lambda: layout.is_file() and len(json.loads(layout.read_text(encoding="utf-8"))["locations"]) == 11, "連接圖位置")
+        wait_file(lambda: layout.is_file() and len(json.loads(appinfo.read_text(layout))["locations"]) == 11, "連接圖位置")
         x, y = center(node)
         mouse("mousePressed", x, y)
         mouse("mouseReleased", x, y)
@@ -698,14 +699,14 @@ class WebUITests(unittest.TestCase):
         i = ids.index("莉莉絲")
         p.set_value(f'#scr-workshop td[data-fp="chars.{i}.age"] input', "120")
         chr_file = wdir / "chr_莉莉絲.json"
-        wait_file(lambda: json.loads(chr_file.read_text(encoding="utf-8"))["age"] == 120, "角色表的年齡")
+        wait_file(lambda: json.loads(appinfo.read_text(chr_file))["age"] == 120, "角色表的年齡")
         p.click(f'#scr-workshop td[data-fp="chars.{i}.factions"] .sub-btn')
         p.wait(f"{w}.querySelector('dialog.sub[open] .multi label.primary')", 5)
         self.assertIn("（主要）", p.js(f"getComputedStyle({w}.querySelector('dialog.sub[open] .multi label.primary'), '::after').content"))
         p.js(f"{w}.querySelector('dialog.sub[open]').close()")
         p.screenshot(SHOTS / "09_characters.png")
         # 驗證錯誤標紅：在工坊外把人物的陣營改成不存在的陣營 → 分頁紅點、列出問題、那一列的「陣營」格標紅
-        orig = chr_file.read_text(encoding="utf-8")
+        orig = appinfo.read_text(chr_file)
         data = json.loads(orig)
         data["factions"] = ["不存在的陣營"]
         chr_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -744,10 +745,10 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(p.js(f"{w}.querySelector('[data-fp=\"start.month\"] select').selectedOptions[0].textContent"), "紅葉月")
         self.assertFalse(p.js(f"!!{w}.querySelector('[data-fp=\"start.day_of_year\"]')"))
         p.set_value('#scr-workshop [data-fp="start.items"] .counts input[type=number]', "3")
-        wait_file(lambda: json.loads((wdir / "scn_集結啟程.json").read_text(encoding="utf-8"))["start"]["items"] == {"治療藥水": 3, "金幣": 30}, "起始物品")
+        wait_file(lambda: json.loads(appinfo.read_text(wdir / "scn_集結啟程.json"))["start"]["items"] == {"治療藥水": 3, "金幣": 30}, "起始物品")
         p.js(f"{w}.querySelector('[data-fp=\"start.month\"]').scrollIntoView({{block: 'center'}})")
         p.screenshot(SHOTS / "06_workshop_scenario.png")
-        scn = lambda sid: json.loads((wdir / f"scn_{sid}.json").read_text(encoding="utf-8"))  # noqa: E731
+        scn = lambda sid: json.loads(appinfo.read_text(wdir / f"scn_{sid}.json"))  # noqa: E731
         # 出場人物的「只在這個劇本改」：不必寫 JSON
         p.click('#scr-workshop #subtabs [data-sub="cast"]')
         p.wait(f"{w}.querySelector('td[data-fp=\"cast.0.override\"] .sub-btn')", 10)
@@ -792,7 +793,7 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(p.js(f"[...{w}.querySelector('.table tr[data-fp] > td.ops').children].map(b => b.textContent).join('')"), "✕↑↓")
         # 物品、關鍵字：一張表格（一筆一列），新增的名稱不重複；關鍵字其他設定在小視窗
         def file_json(name):
-            return json.loads((wdir / name).read_text(encoding="utf-8"))
+            return json.loads(appinfo.read_text(wdir / name))
         p.click('#scr-workshop #tabs [data-tab="items"]')
         p.wait(f"{w}.querySelector('.list-sheet tr[data-fp=\"list.0\"]')", 10)
         n_items = len(file_json("items.json"))

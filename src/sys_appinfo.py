@@ -79,12 +79,38 @@ def default_config() -> dict:
     return copy.deepcopy(_DEFAULT_CONFIG_CACHE)
 
 
+def replace_file(tmp: Path, path: Path, wait: float = 2.0) -> None:
+    """tmp 取代 path（先寫暫存檔再取代的最後一步）。Windows 上別的程式剛好開著 path（防毒軟體掃描、
+    編輯器、另一個請求正在讀）時取代會被拒絕（PermissionError），短暫重試；超過 wait 秒才放棄。"""
+    end = time.monotonic() + wait
+    while True:
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if time.monotonic() > end:
+                raise
+            time.sleep(0.05)
+
+
+def read_text(path: Path, encoding: str = "utf-8", wait: float = 2.0) -> str:
+    """讀文字檔；檔案剛好正在被取代（Windows 的 PermissionError）時短暫重試。"""
+    end = time.monotonic() + wait
+    while True:
+        try:
+            return path.read_text(encoding=encoding)
+        except PermissionError:
+            if time.monotonic() > end:
+                raise
+            time.sleep(0.05)
+
+
 def write_json(path: Path, data) -> None:
     """寫 JSON（UTF-8 無 BOM、縮排 4），先寫暫存檔再取代。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    replace_file(tmp, path)
 
 
 def _merge_defaults(cfg: dict, default: dict) -> dict:

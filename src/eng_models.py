@@ -57,7 +57,7 @@ def save_user(models: list[dict], path: Path | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(text.encode("utf-8"))
-    tmp.replace(path)
+    appinfo.replace_file(tmp, path)
 
 
 def local_files(bin_dir: Path) -> dict[str, float]:
