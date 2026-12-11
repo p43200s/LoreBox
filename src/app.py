@@ -60,6 +60,7 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/workshop/delete {world, path}         刪除人物／地點
   POST /api/workshop/new_world {name, id, copy_from}          新建世界（空白範本或複製），id 省略時從名稱產生
   POST /api/workshop/new_scenario {world, name, id, copy_from} 新建劇本，id 省略時從名稱產生
+  POST /api/workshop/delete_scenario {world, id}  刪除劇本與它的專屬檔案 → {continued_by: [接在它後面的劇本名稱]}
 工坊首頁（世界管理）：
   GET  /api/workshop/home                         {worlds: [{id, name, description, scenarios, characters, locations, modified}], trash}
   POST /api/workshop/open_world {world}           進入編輯這個世界：之後第一次修改前先備份到 data\backups
@@ -1078,7 +1079,7 @@ class Handler(BaseHTTPRequestHandler):
         if home is not None:
             return self.send_json(home)
         world, rel = body.get("world", ""), body.get("path", "")
-        if name in ("file", "create", "delete", "new_scenario") and world not in self.app.ws_backed:
+        if name in ("file", "create", "delete", "new_scenario", "delete_scenario") and world not in self.app.ws_backed:
             workshop.backup_world(DATA, world)   # 進入編輯後第一次修改前先備份（世界不存在時丟出錯誤）
             self.app.ws_backed.add(world)
         if name == "file":
@@ -1094,6 +1095,10 @@ class Handler(BaseHTTPRequestHandler):
         elif name == "new_scenario":
             rel = workshop.create_scenario(DATA, world, str(body.get("name") or ""), str(body.get("id") or ""),
                                            body.get("copy_from") or None)
+        elif name == "delete_scenario":
+            after = workshop.delete_scenario(DATA, world, str(body.get("id") or ""))
+            log(f"工坊：刪除劇本 {world}/{body.get('id')}")
+            return self.send_json({"ok": True, "continued_by": after, "validation": workshop.validate(DATA, world)})
         else:
             return self.error("not found", 404)
         log(f"工坊：{name} {world}/{rel}")

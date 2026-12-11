@@ -184,6 +184,15 @@ class WorkshopTests(unittest.TestCase):
         for bad in ("a__b", "a_", "1a", "a-b"):
             with self.subTest(bad=bad), self.assertRaises(workshop.WorkshopError):
                 workshop.create_scenario(self.data, "龍谷副本", "x", sid=bad)
+        # 刪除劇本：劇本檔與專屬檔案都刪掉，其他劇本（含 ID 開頭相同的）不動；回報接在它後面的劇本
+        wd = self.data / "worlds" / "龍谷副本"
+        workshop.create_scenario(self.data, "龍谷副本", "集結啟程2", copy_from="集結啟程")
+        self.assertEqual(workshop.delete_scenario(self.data, "龍谷副本", "集結啟程"), ["屠龍遠征"])
+        self.assertEqual(sorted(p.name for p in wd.glob("scn_集結啟程_*.json")) + sorted(p.name for p in wd.glob("scn_集結啟程.json")), [])
+        self.assertTrue((wd / "scn_集結啟程2__relations.json").is_file())
+        self.assertTrue((wd / "scn_屠龍遠征.json").is_file())
+        with self.assertRaises(workshop.WorkshopError):
+            workshop.delete_scenario(self.data, "龍谷副本", "集結啟程")
         self.assertEqual(workshop.create_world(self.data, "Dragon Quest!", wid="dragon"), "dragon")
 
     def test_world_management(self):

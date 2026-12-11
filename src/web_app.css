@@ -387,6 +387,18 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
   color: var(--muted); margin-bottom: -1px; }
 #scr-workshop #tabs .tab:hover { color: var(--text); }
 #scr-workshop #tabs .tab.active { background: var(--bg); border-color: var(--line); color: var(--accent); font-weight: bold; }
+/* 劇本的子分頁 */
+#scr-workshop #subtabs { margin: -4px 0 12px; }
+#scr-workshop #subtabs .subrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+#scr-workshop #subtabs .subtab { border-radius: 14px; padding: 2px 12px; background: none; }
+#scr-workshop #subtabs .subtab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+#scr-workshop #subtabs .subtab.invalid::after { content: "●"; color: var(--bad); font-size: 9px; margin-left: 4px; vertical-align: top; }
+#scr-workshop #subtabs .subops { margin-left: auto; display: flex; gap: 4px; }
+#scr-workshop #subtabs .subrow2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+#scr-workshop #subtabs .chip { padding: 1px 10px; font-size: 13px; border-radius: 12px; background: none; }
+#scr-workshop #subtabs .chip.active { border-color: var(--accent); color: var(--accent); font-weight: bold; }
+#scr-workshop #subtabs .sep { color: var(--muted); margin: 0 4px; }
+#scr-workshop .multi label.all { font-weight: bold; margin-right: 10px; }
 #scr-workshop #tabs .tab.invalid::after { content: "●"; color: var(--bad); font-size: 9px; margin-left: 4px; vertical-align: top; }
 #scr-workshop button.adv { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 #scr-workshop button.adv.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }

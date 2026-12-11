@@ -519,6 +519,21 @@ class WebUITests(unittest.TestCase):
                         p.screenshot(SHOTS / f"06_workshop_{tab}.png")
                     opened += 1
                     self.no_errors(p)
+                    if tab != "scenarios":
+                        continue
+                    # 劇本：逐一打開每個子分頁；「劇本專屬」再逐一打開第二排的每個檔案
+                    for sub in p.js("[...document.querySelectorAll('#scr-workshop #subtabs .subtab')].map(b => b.dataset.sub)"):
+                        p.click(f'#scr-workshop #subtabs [data-sub="{sub}"]')
+                        p.wait(f"document.querySelector('#scr-workshop #subtabs [data-sub=\"{sub}\"]')?.classList.contains('active')", 10)
+                        chips = p.js("[...document.querySelectorAll('#scr-workshop #subtabs .chip')].map(b => b.dataset.key)") if sub == "local" else []
+                        for ck in chips:
+                            p.click(f'#scr-workshop #subtabs .chip[data-key="{ck}"]')
+                            p.wait(f"document.querySelector('#scr-workshop #subtabs .chip[data-key=\"{ck}\"]')?.classList.contains('active')", 10)
+                            p.js("document.querySelector('#scr-workshop .litem')?.click()")
+                            self.no_errors(p)
+                        p.js("document.querySelector('#scr-workshop .litem')?.click()")
+                        opened += 1
+                        self.no_errors(p)
         self.assertGreater(opened, 20)
         # 世界設定不顯示行動預設耗時（舊資料仍相容，只是表單不列）
         p.click('#scr-workshop #tabs [data-tab="world"]')
@@ -660,9 +675,12 @@ class WebUITests(unittest.TestCase):
         self.no_errors(p)
         # 劇本：物品數量元件、開局即同行；赤焰龍谷有月份 → 開局日期是「月（下拉，月份物件的名稱）／日」
         p.click('#scr-workshop #tabs [data-tab="scenarios"]')
-        p.wait(f"{w}.querySelector('button.node[data-key=\"scn_集結啟程.json#scenario\"]')", 10)
-        p.click('#scr-workshop button.node[data-key="scn_集結啟程.json#scenario"]')
+        p.wait(f"{w}.querySelector('button.node[data-scen=\"集結啟程\"]')", 10)
+        p.click('#scr-workshop button.node[data-scen="集結啟程"]')
+        p.wait(f"!{w}.querySelector('#subtabs').hidden", 10)
+        p.click('#scr-workshop #subtabs [data-sub="start"]')
         p.wait(f"{w}.querySelector('[data-fp=\"start.items\"] .counts select')")
+        self.assertFalse(p.js(f"!!{w}.querySelector('[data-fp=\"opening\"]')"))   # 開場白在「基本與開場白」
         self.assertEqual(p.js(f"{w}.querySelector('[data-fp=\"start.items\"] .counts select').value"), "治療藥水")
         self.assertTrue(p.js(f"!!{w}.querySelector('[data-fp=\"start.party\"] .multi') && !!{w}.querySelector('[data-fp=\"start.date\"]')"))
         self.assertEqual(p.js(f"{w}.querySelector('[data-fp=\"start.month\"] select').selectedOptions[0].textContent"), "紅葉月")
@@ -671,6 +689,44 @@ class WebUITests(unittest.TestCase):
         wait_file(lambda: json.loads((wdir / "scn_集結啟程.json").read_text(encoding="utf-8"))["start"]["items"] == {"治療藥水": 3, "金幣": 30}, "起始物品")
         p.js(f"{w}.querySelector('[data-fp=\"start.month\"]').scrollIntoView({{block: 'center'}})")
         p.screenshot(SHOTS / "06_workshop_scenario.png")
+        scn = lambda sid: json.loads((wdir / f"scn_{sid}.json").read_text(encoding="utf-8"))  # noqa: E731
+        # 出場人物的「只在這個劇本改」：不必寫 JSON
+        p.click('#scr-workshop #subtabs [data-sub="cast"]')
+        p.wait(f"{w}.querySelector('td[data-fp=\"cast.0.override\"] .sub-btn')", 10)
+        p.click('#scr-workshop td[data-fp="cast.0.override"] .sub-btn')
+        p.wait(f"{w}.querySelector('dialog.sub[open] [data-fp=\"override.age\"] input')", 5)
+        p.set_value('#scr-workshop dialog.sub[open] [data-fp="override.age"] input', "40")
+        p.js(f"{w}.querySelector('dialog.sub[open]').close()")
+        wait_file(lambda: scn("集結啟程")["cast"][0] == {"id": "亞瑟", "age": 40}, "出場人物覆寫")
+        self.assertIn("改了 1 項", p.js(f"{w}.querySelector('td[data-fp=\"cast.0.override\"] .sub-btn').textContent"))
+        # 章節接續：接在哪些劇本之後是勾選；繼承「全部」勾了存成 true，其他選項變灰
+        p.click('#scr-workshop button.node[data-scen="屠龍遠征"]')
+        p.wait(f"{w}.querySelector('button.node[data-scen=\"屠龍遠征\"].active') && {w}.querySelector('#doc-title').textContent.startsWith('屠龍遠征')", 10)
+        p.click('#scr-workshop #subtabs [data-sub="continue"]')
+        p.wait(f"{w}.querySelector('[data-fp=\"inherit.skills\"] input.all')", 10)
+        self.assertTrue(p.js(f"{w}.querySelector('[data-fp=\"continues\"] input[value=\"集結啟程\"]').checked"))
+        self.assertTrue(p.js(f"{w}.querySelector('[data-fp=\"inherit.skills\"] input.all').checked"))
+        self.assertTrue(p.js(f"{w}.querySelector('[data-fp=\"inherit.skills\"] input:not(.all)').disabled"))
+        p.screenshot(SHOTS / "13_scenario_continue.png")
+        p.click('#scr-workshop [data-fp="inherit.skills"] input.all')
+        p.click('#scr-workshop [data-fp="inherit.skills"] input[value="劍術"]')
+        wait_file(lambda: scn("屠龍遠征")["inherit"]["skills"] == ["劍術"], "繼承技能")
+        # 劇本專屬：第二排的檔案；複製與刪除劇本
+        p.click('#scr-workshop #subtabs [data-sub="local"]')
+        p.wait(f"{w}.querySelectorAll('#subtabs .chip').length >= 4", 10)
+        p.screenshot(SHOTS / "13_scenario_local.png")
+        p.click('#scr-workshop #subtabs [data-op="copy"]')
+        p.wait(f"{w}.querySelector('#dlg-new').open && {w}.querySelector('#new-from').value === '屠龍遠征'", 5)
+        p.set_value("#scr-workshop #new-name", "測試副本")
+        p.click("#scr-workshop #new-ok")
+        p.wait(f"{w}.querySelector('button.node[data-scen=\"測試副本\"].active')", 10)
+        self.assertTrue((wdir / "scn_測試副本__chr_馬可.json").is_file())
+        p.js("window.confirm = () => true")
+        p.js("window.alert = () => {}")
+        p.click('#scr-workshop #subtabs [data-op="delete"]')
+        p.wait(f"!{w}.querySelector('button.node[data-scen=\"測試副本\"]')", 10)
+        self.assertEqual(sorted(x.name for x in wdir.glob("scn_測試副本*")), [])
+        self.no_errors(p)
         # 表格每一列的刪除、上移、下移在最左邊
         p.click('#scr-workshop #tabs [data-tab="factions"]')
         p.wait(f"{w}.querySelector('.table tr[data-fp] > td')", 10)

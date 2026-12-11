@@ -101,6 +101,15 @@ def _name_of(p: Path, fallback: str | None = None) -> str:
         return p.stem + "（讀取失敗）"
 
 
+def _read_json_safe(p: Path) -> dict:
+    """讀物件型的 JSON 檔；讀不到或不是物件時回傳 {}。"""
+    try:
+        obj = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return obj if isinstance(obj, dict) else {}
+
+
 def _is_minor(p: Path) -> bool:
     try:
         obj = json.loads(p.read_text(encoding="utf-8-sig"))
@@ -200,6 +209,32 @@ def delete(data_dir: Path, world: str, rel: str) -> None:
     if not p.is_file():
         raise WorkshopError(f"找不到檔案：{rel}")
     p.unlink()
+
+
+def files_of_scenario(data_dir: Path, world: str, sid: str) -> list[Path]:
+    """劇本檔與所有屬於它的 scn_<劇本>__ 檔案。"""
+    _new_id(sid, "劇本")
+    root = world_dir(data_dir, world)
+    return [p for p in sorted(root.glob(f"scn_{sid}*.json"))
+            if (info := classify_file(p.name)) and info.get("scenario") == sid]
+
+
+def delete_scenario(data_dir: Path, world: str, sid: str) -> list[str]:
+    """刪除整個劇本（劇本檔與專屬檔案）。回傳其他劇本中接在它後面（continues 寫了它）的劇本名稱，給畫面提醒。"""
+    files = files_of_scenario(data_dir, world, sid)
+    if not any(p.name == file_name("scenario", sid) for p in files):
+        raise WorkshopError(f"找不到劇本：{sid}")
+    for p in files:
+        p.unlink()
+    after = []
+    for p in sorted(world_dir(data_dir, world).glob("scn_*.json")):
+        info = classify_file(p.name)
+        if info and info["kind"] == "scenario":
+            sc = _read_json_safe(p)
+            cont = sc.get("continues") or []
+            if sid in (cont if isinstance(cont, list) else [cont]):
+                after.append(sc.get("name") or info["scenario"])
+    return after
 
 
 def references(data_dir: Path, world: str, rel: str) -> list[str]:
@@ -450,10 +485,9 @@ def create_scenario(data_dir: Path, world: str, name: str, sid: str = "", copy_f
         _new_id(copy_from, "劇本")
         if not (root / file_name("scenario", copy_from)).is_file():
             raise WorkshopError(f"找不到劇本：{copy_from}")
-        for p in sorted(root.glob(f"scn_{copy_from}*.json")):   # 劇本檔與所有 scn_<劇本>__ 開頭的檔案
+        for p in files_of_scenario(data_dir, world, copy_from):   # 劇本檔與所有 scn_<劇本>__ 開頭的檔案
             info = classify_file(p.name)
-            if info and info.get("scenario") == copy_from:
-                shutil.copy2(p, root / file_name(info["kind"], sid, info.get("id")))
+            shutil.copy2(p, root / file_name(info["kind"], sid, info.get("id")))
         _rename(dst, name)
         return sid
     locs = [e["id"] for e in _entities(root, "location", None)]

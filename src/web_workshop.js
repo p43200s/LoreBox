@@ -182,7 +182,17 @@ const Forms = (() => {
       // 多選（例如可用地點）：值是陣列
       input = el("div", "multi");
       const opts = typeof f.options === "function" ? f.options() : f.options;
-      const cur = (Array.isArray(value) ? value : value == null ? [] : [value]).map(String);
+      // f.all：最前面多一個「全部」，勾了存成 true（例如劇本繼承的 id_list_or_all），其他選項變灰
+      const allBox = f.all ? el("input") : null;
+      if (allBox) {
+        allBox.type = "checkbox";
+        allBox.className = "all";
+        allBox.checked = value === true;
+        const lab = el("label", "all");
+        lab.append(allBox, " " + (f.all === true ? "全部" : f.all));
+        input.append(lab);
+      }
+      const cur = (Array.isArray(value) ? value : value == null || value === true ? [] : [value]).map(String);
       const list = [...opts, ...cur.filter((v) => !opts.some((o) => String(o[0]) === v)).map((v) => [v, `${v}（不存在）`])];
       for (const [v, text] of list) {
         const lab = el("label");
@@ -195,8 +205,12 @@ const Forms = (() => {
       }
       let order = [...cur];
       const mark = () => { for (const lab of input.children) lab.classList.toggle("primary", lab.firstChild.value === order[0]); };
+      const dim = () => { for (const cb of input.querySelectorAll("input:not(.all)")) cb.disabled = !!allBox?.checked; };
+      dim();
       get = () => {
-        const v = [...input.querySelectorAll("input:checked")].map((c) => c.value);
+        dim();
+        if (allBox?.checked) return true;
+        const v = [...input.querySelectorAll("input:not(.all):checked")].map((c) => c.value);
         if (f.ordered) {   // 原有的照原順序，新勾的排在後面
           order = [...order.filter((x) => v.includes(x)), ...v.filter((x) => !order.includes(x))];
           mark();
@@ -914,22 +928,35 @@ const Editors = (() => {
       ? [{ key: "start.month", label: "月", type: "select", num: true, options: months.map((m, i) => [i + 1, m.name || `${i + 1} 月`]) },
         { key: "start.date", label: "日", type: "int" }]
       : [{ key: "start.day_of_year", label: "一年中的第幾天", type: "int" }];
-    return [
-      { type: "section", label: "基本" },
+    const all = [
+      { type: "section", label: "基本", tab: "basic" },
       { key: "name", label: "劇本名稱", optional: false },
       { key: "description", label: "簡介", type: "textarea", rows: 2 },
       { key: "opening", label: "開場白", type: "textarea", rows: 8, optional: false, note: "可用 {player.name} 等寫法" },
 
-      { type: "section", label: "出場人物",
-        note: "列出要出場的世界人物；整個清單留空時，世界的所有人物都出場。劇本專屬人物一律出場。覆寫欄位寫成 JSON，例如 {\"age\": 30}。" },
+      { type: "section", label: "出場人物", tab: "cast",
+        note: "列出要出場的世界人物；整個清單留空時，世界的所有人物都出場。劇本專屬人物一律出場。"
+          + "「只在這個劇本改」可以換掉人物的年齡、簡介、陣營、行程等（例如多年後的續章）；要改更多欄位時，在「劇本專屬」建立同 ID 的人物。" },
       { key: "cast", label: "出場", type: "table",
         columns: [{ key: "id", label: "人物", type: "select", options: ctx.worldCharacters, width: "30%" },
-          { key: "override", label: "覆寫欄位（JSON）", type: "json" }],
+          { key: "override", label: "只在這個劇本改", type: "sub",
+            note: "空白的欄位沿用世界的人物卡；填了就整個取代（例如陣營、行程）。",
+            summary: (r) => { const k = Object.keys(r.override || {}); return k.length ? `改了 ${k.length} 項` : "（沿用人物卡）"; },
+            schema: () => [
+              { key: "override.age", label: "年齡", type: "int" },
+              { key: "override.brief", label: "一行簡介" },
+              { key: "override.minor", label: "配角", type: "tri", yes: "是配角", no: "不是配角" },
+              { key: "override.gender", label: "性別" },
+              { key: "override.factions", label: "陣營", type: "multi", ordered: true, options: factionOpts(ctx), note: "第一個勾的是主要陣營" },
+              { key: "override.schedule", label: "行程", type: "table",
+                keyed: { label: "時段", type: "select", options: [["default", "平時"], ...slots(ctx).map((s) => [s, s])], scalar: true, width: "40%" },
+                columns: [{ key: "$value", label: "地點", type: "select", options: [...locs, ["away", "不在場（away）"]] }] },
+            ] }],
         toRow: (item) => (typeof item === "string" ? { id: item }
           : (({ id, ...rest }) => (Object.keys(rest).length ? { id, override: rest } : { id }))(item)),
         fromRow: (row) => (row.override && Object.keys(row.override).length ? { id: row.id, ...row.override } : row.id) },
 
-      { type: "section", label: "可選主角", note: "開新局時選擇。起始地點、住處、物品、開場白都可以個別指定，空白時用下方「開局」的設定。" },
+      { type: "section", label: "可選主角", tab: "cast", note: "開新局時選擇。起始地點、住處、物品、開場白都可以個別指定，空白時用下方「開局」的設定。" },
       { key: "playable", label: "主角", type: "table",
         columns: [
           { key: "id", label: "人物", type: "select", options: chars, width: "18%" },
@@ -939,7 +966,7 @@ const Editors = (() => {
           { key: "opening", label: "專屬開場白", type: "textarea" },
         ] },
 
-      { type: "section", label: "開局" },
+      { type: "section", label: "開局", tab: "start" },
       { key: "start.location", label: "起始地點", type: "select", options: locs },
       { key: "start.year", label: "年", type: "int" },
       ...date,
@@ -949,11 +976,27 @@ const Editors = (() => {
       { key: "start.items", label: "起始物品", type: "counts", options: ctx.items },
       { key: "start.party", label: "開局即同行", type: "multi", options: chars, note: "這些人物開局就和主角同行" },
 
-      { type: "section", label: "章節接續", note: "這個劇本接在哪些劇本之後。上一章走到結局時會保存傳承，開新局時可以選擇帶入；帶入哪些由「繼承」決定（true＝全部，或寫清單）。旗標寫前綴，例如 [\"月娘\"]。沒繼承的上一章旗標仍可用 legacy.flags.<名稱> 讀取。" },
-      { key: "continues", label: "接續的劇本 ID", type: "csv", placeholder: "例如：屠龍遠征" },
-      { key: "inherit", label: "繼承（JSON）", type: "json", rows: 3,
-        note: "例如 {\"skills\": [\"琵琶\"], \"items\": true, \"rel\": true, \"party\": true, \"flags\": [\"月娘\"]}；可用 attrs、skills、status、items、rel、party（上一章的同行者，取代開局即同行）、flags" },
+      { type: "section", label: "章節接續", tab: "continue",
+        note: "這個劇本接在哪些劇本之後。上一章走到結局時會保存傳承，開新局時可以選擇帶入；帶入哪些由下方「繼承」決定。沒繼承的上一章旗標仍可用 legacy.flags.<名稱> 讀取。" },
+      { key: "continues", label: "接在這些劇本之後", type: "multi", options: ctx.scenarios.filter(([id]) => id !== ctx.scenario),
+        note: "都不勾表示這是獨立的劇本（或第一章）" },
+      { type: "section", label: "繼承", tab: "continue", note: "上一章的主角和這一章相同時，開新局可以帶入這些。都不勾就不帶。" },
+      { key: "inherit.attrs", label: "能力值", type: "multi", all: true, options: sheetDefs(ctx, "attrs").map(([id, sd]) => [id, sd.name || id]) },
+      { key: "inherit.skills", label: "技能", type: "multi", all: true, options: sheetDefs(ctx, "skills").map(([id, sd]) => [id, sd.name || id]) },
+      { key: "inherit.status", label: "狀態", type: "multi", all: true, options: sheetDefs(ctx, "status").map(([id, sd]) => [id, sd.name || id]) },
+      { key: "inherit.items", label: "物品", type: "multi", all: true, options: ctx.items },
+      { key: "inherit.rel", label: "人際關係", type: "multi", all: true, options: chars, note: "牽涉這些人的關係（誰對誰的好感、信任…）帶過來" },
+      { key: "inherit.party", label: "同行者", type: "multi", all: true, options: chars, note: "上一章結束時的同行者；帶入時取代「開局即同行」" },
+      { key: "inherit.flags", label: "旗標（前綴）", type: "csv", placeholder: "例如：月娘, 龍", note: "名稱以這些字開頭的旗標帶過來" },
     ];
+    // ctx.part：basic、cast、start、continue（劇本分頁的子分頁）；沒有時是全部
+    const out = [];
+    let keep = true;
+    for (const f of all) {
+      if (f.type === "section") keep = !ctx.part || f.tab === ctx.part;
+      if (keep) out.push(f);
+    }
+    return out;
   }
 
   // === 清單型檔案：一個檔案裡有很多筆（物品、行動、事件、世界書、關係、結局） ===
@@ -1526,12 +1569,7 @@ function renderTree() {
     return;
   }
   // 左邊清單只列目前分頁的項目。檔名由後端（tree）提供；新增時的檔名是「前綴＋ID」：chr_、loc_，劇本專屬再加 scn_<劇本>__
-  if (S.tab === "characters") {
-    const main = group("主要人物", () => createEntity("character", {}), "chr_");
-    const minor = group("配角", () => createEntity("character", {}, true), "chr_minor");
-    for (const e of w.characters) (e.minor ? minor : main).append(treeItem(e.name, e.path, "character"));
-    box.replaceChildren(main, minor);
-  } else if (S.tab === "locations") {
+  if (S.tab === "locations") {
     const locs = group("地點", () => createEntity("location", {}), "loc_");
     for (const e of w.locations) locs.append(treeItem(e.name, e.path, "location"));
     box.replaceChildren(treeItem("連接圖（全部地點）", "workshop_layout.json", "map", { title: "連接圖" }), locs);
@@ -1543,33 +1581,131 @@ function renderTree() {
   markActive();
 }
 
+// === 劇本分頁：左邊是劇本清單，編輯區上方是子分頁 ===
+const SCN_SUBS = [["basic", "基本與開場白"], ["cast", "出場與主角"], ["start", "開局"], ["endings", "結局"],
+  ["relations", "人際關係"], ["events", "劇本事件"], ["local", "劇本專屬"], ["continue", "章節接續"]];
+
+// 子分頁對應的檔案（劇本專屬預設打開劇本行動，其他專屬檔案在第二排選）
+function scnDoc(s, sub) {
+  const f = s.files;
+  const spec = { endings: { path: s.path, kind: "list", list: "endings" },
+    relations: { path: f.relations, kind: "list", list: "relations" },
+    events: { path: f.events, kind: "list", list: "events" },
+    local: { path: f.actions, kind: "list", list: "actions", title: "劇本行動" } }[sub]
+    || { path: s.path, kind: "scenario", part: sub };
+  return { title: Object.fromEntries(SCN_SUBS)[sub], ...spec, scenario: s.id, tab: "scenarios", sub };
+}
+
+function openScenario(sid, sub) {
+  const s = curWorld().scenarios.find((x) => x.id === sid);
+  if (!s) return;
+  S.scnSub = sub || S.scnSub || "basic";
+  return openDoc(scnDoc(s, S.scnSub));
+}
+
 function scenarioTree(w) {
-  const sg = group("劇本", newScenario, "scenario");
+  const sg = group("劇本", () => newScenario(), "scenario");
   for (const s of w.scenarios) {
-    const f = s.files;
-    const x = { scenario: s.id };
-    const sub = el("div", "sub");
-    sub.append(treeItem("劇本設定", s.path, "scenario", x),
-      listItem("結局", s.path, "endings", x),
-      listItem("人際關係", f.relations, "relations", x),
-      listItem("事件", f.events, "events", x));
-    const more = group("劇本專屬（同 ID 取代世界的）");
-    more.append(listItem("行動", f.actions, "actions", x), listItem("物品", f.items, "items", x),
-      listItem("關鍵字", f.keywords, "keywords", x));
-    sub.append(more);
-    for (const [kind, prefix, folder, title] of [["character", "chr_", "characters", "專屬人物"], ["location", "loc_", "locations", "專屬地點"]]) {
-      const g = group(title, () => createEntity(kind, x), `scn_${s.id}__${prefix}`);
-      for (const e of s[folder]) g.append(treeItem(e.name + (e.minor ? "（配角）" : ""), e.path, kind, { ...x, title: e.name }));
-      sub.append(g);
-    }
-    sg.append(el("div", "sname", s.name), sub);
+    const b = el("button", "node", s.name);
+    b.type = "button";
+    b.dataset.path = s.path;
+    b.dataset.scen = s.id;
+    b.dataset.key = docKey(scnDoc(s, "basic"));
+    b.onclick = () => openScenario(s.id);
+    sg.append(b);
   }
+  if (!w.scenarios.length) sg.append(el("p", "small", "（還沒有劇本，按「＋」新增）"));
   return sg;
+}
+
+// 驗證錯誤屬於劇本的哪個子分頁
+function scnSubOf(e, sid) {
+  if (e.file === `scn_${sid}.json`) {
+    const top = (e.path || "").split(".")[0];
+    return { endings: "endings", cast: "cast", playable: "cast", start: "start", continues: "continue", inherit: "continue" }[top] || "basic";
+  }
+  if (!e.file?.startsWith(`scn_${sid}__`)) return null;
+  return { [`scn_${sid}__relations.json`]: "relations", [`scn_${sid}__events.json`]: "events" }[e.file] || "local";
+}
+
+function renderSubtabs(d) {
+  const nav = $("#subtabs");
+  const s = d.tab === "scenarios" && d.scenario ? curWorld().scenarios.find((x) => x.id === d.scenario) : null;
+  nav.hidden = !s;
+  if (!s) return nav.replaceChildren();
+  const bad = new Set((S.validation?.errors || []).map((e) => scnSubOf(e, s.id)).filter(Boolean));
+  const row = el("div", "subrow");
+  for (const [id, label] of SCN_SUBS) {
+    const b = el("button", "subtab" + (id === d.sub ? " active" : "") + (bad.has(id) ? " invalid" : ""), label);
+    b.type = "button";
+    b.dataset.sub = id;
+    b.onclick = () => openScenario(s.id, id);
+    row.append(b);
+  }
+  const ops = el("span", "subops");
+  const mk = (text, title, fn, cls) => {
+    const b = el("button", "mini" + (cls ? " " + cls : ""), text);
+    b.type = "button";
+    b.title = title;
+    b.onclick = fn;
+    ops.append(b);
+    return b;
+  };
+  mk("重新命名", "改劇本名稱（在「基本與開場白」）", async () => {
+    await openScenario(s.id, "basic");
+    $('#doc-body [data-fp="name"] input')?.select();
+  }).dataset.op = "rename";
+  mk("複製", "複製整個劇本（含專屬檔案）", () => newScenario(s.id)).dataset.op = "copy";
+  mk("刪除劇本", "刪除這個劇本與它的專屬檔案", () => deleteScenario(s), "del").dataset.op = "delete";
+  row.append(ops);
+  nav.replaceChildren(row);
+  if (d.sub !== "local") return;
+  // 劇本專屬：第二排選要改的檔案（同 ID 取代世界的）
+  const row2 = el("div", "subrow2");
+  const chip = (label, spec) => {
+    const b = el("button", "chip" + (docKey(spec) === docKey(d) ? " active" : ""), label);
+    b.type = "button";
+    b.dataset.key = docKey(spec);
+    b.onclick = () => openDoc({ ...spec, scenario: s.id, tab: "scenarios", sub: "local" });
+    row2.append(b);
+  };
+  row2.append(el("span", "small", "同 ID 時取代世界的："));
+  chip("行動", { path: s.files.actions, kind: "list", list: "actions", title: "劇本行動" });
+  chip("物品", { path: s.files.items, kind: "list", list: "items", title: "劇本物品" });
+  chip("關鍵字", { path: s.files.keywords, kind: "list", list: "keywords", title: "劇本關鍵字" });
+  for (const [kind, folder, what] of [["character", "characters", "人物"], ["location", "locations", "地點"]]) {
+    row2.append(el("span", "sep", "｜"));
+    for (const e of s[folder]) chip(e.name, { path: e.path, kind, title: e.name });
+    const add = el("button", "mini add", `＋${what}`);
+    add.type = "button";
+    add.dataset.add = `scn_${s.id}__${kind === "character" ? "chr_" : "loc_"}`;
+    add.onclick = () => createEntity(kind, { scenario: s.id, sub: "local" });
+    row2.append(add);
+  }
+  nav.append(row2);
+}
+
+async function deleteScenario(s) {
+  await saver.flush();
+  if (!confirm(`刪除劇本「${s.name}」與它的所有專屬檔案（結局、人際關係、劇本事件、專屬人物與地點…）？\n\n進入編輯這個世界時已自動備份，需要時可以從備份找回。`)) return;
+  try {
+    const r = await api("/api/workshop/delete_scenario", { world: S.world, id: s.id });
+    for (const k of [...S.hist.keys()]) if (k.startsWith(`${S.world}/scn_${s.id}.`) || k.startsWith(`${S.world}/scn_${s.id}__`)) S.hist.delete(k);
+    S.doc = null;
+    await loadWorlds();
+    showValidation(r.validation);
+    await showTab("scenarios");
+    if (r.continued_by.length) alert(`這些劇本原本接在「${s.name}」之後，請到它們的「章節接續」修改：\n` + r.continued_by.join("\n"));
+  } catch (e) {
+    alert(e.message);
+  }
 }
 
 function markActive() {
   const key = S.doc ? docKey(S.doc) : null;
-  for (const b of root.querySelectorAll("#tree .node")) b.classList.toggle("active", b.dataset.key === key);
+  for (const b of root.querySelectorAll("#tree .node")) {
+    b.classList.toggle("active", b.dataset.key === key || (!!b.dataset.scen && b.dataset.scen === S.doc?.scenario));
+  }
   markInvalid();
 }
 
@@ -1586,10 +1722,16 @@ function markInvalid() {
     const list = e.path.startsWith("endings") ? "endings" : null;
     bad.add(list ? `${e.file}#${list}` : e.file);
   }
+  const errs = S.validation ? S.validation.errors : [];
   for (const b of root.querySelectorAll("#tree .node")) {
+    if (b.dataset.scen) {   // 劇本：劇本檔或任何專屬檔案有錯
+      b.classList.toggle("invalid", errs.some((e) => scnSubOf(e, b.dataset.scen)));
+      continue;
+    }
     const list = b.dataset.key.endsWith("#endings");
     b.classList.toggle("invalid", bad.has(list ? b.dataset.key : b.dataset.path));
   }
+  if (S.doc) renderSubtabs(S.doc);
   const tabs = invalidTabs();
   for (const b of root.querySelectorAll("#tabs .tab")) b.classList.toggle("invalid", tabs.has(b.dataset.tab));
 }
@@ -1608,6 +1750,8 @@ function context(doc) {
     locations: merge(w.locations, scen ? scen.locations : []),
     characters: merge(w.characters, scen ? scen.characters : []),
     worldCharacters: pairs(w.characters),
+    scenarios: w.scenarios.map((s) => [s.id, s.name === s.id ? s.name : `${s.name}（${s.id}）`]),
+    scenario: doc.scenario || "",
     items: S.items,
     self: entityId(doc.path),
   };
@@ -1693,6 +1837,7 @@ function render() {
   $("#editor").hidden = !d;
   if (!d) return;
   renderTitle(d);
+  renderSubtabs(d);
   $("#doc-path").textContent = d.kind === "charsheet" ? `${S.world}/chr_*.json（${d.work.chars.length} 個人物）`
     : `${S.world}/${d.path}` + (d.list === "endings" ? "（endings）" : "");
   $("#btn-delete").hidden = !d.entity;
@@ -2444,16 +2589,18 @@ async function editWorld(id) {
   await validate();
 }
 
-async function newScenario() {
+async function newScenario(copyFrom = "") {
   await saver.flush();
-  const v = await askNew("scenario");
+  const v = await askNew("scenario", copyFrom);
   if (!v) return;
   try {
     const r = await api("/api/workshop/new_scenario", { world: S.world, ...v });
     await loadWorlds();
     showValidation(r.validation);
-    await showTab("scenarios");
-    await openDoc({ path: `scn_${r.path}.json`, kind: "scenario", title: "劇本設定", scenario: r.path, tab: "scenarios" });
+    S.tab = "scenarios";
+    renderTabs();
+    renderTree();
+    await openScenario(r.path, "basic");
   } catch (e) {
     alert(e.message);
   }
