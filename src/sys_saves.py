@@ -191,6 +191,15 @@ def upgrade(scen: Scenario, data: dict, path: Path | None = None) -> list[int]:
 
 # === 世界改過之後讀舊存檔 ===
 
+WORLD_CHANGED_NOTE = "其餘的進度照舊沿用，人物所在位置、數值等可能和新的設定不一致"
+
+
+def world_changed(scen: Scenario, data: dict) -> bool:
+    """存檔記下的世界指紋（上次存檔時的世界）和目前的世界不同。0.7.1 以前的存檔沒有指紋，不判斷。"""
+    saved = data.get("world_fingerprint")
+    return bool(saved) and saved != scen.fingerprint
+
+
 def reconcile(scen: Scenario, state: dict) -> list[str]:
     """把存檔狀態對齊目前的世界（工坊刪改了人物、地點、欄位、時段、物品之後，舊存檔仍讀得進來）。
     就地修改，回傳給玩家看的說明（同一件事只說一次）。主角被刪掉時沒辦法接續，丟出 ValueError。"""

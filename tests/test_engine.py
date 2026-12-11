@@ -375,6 +375,40 @@ class GameTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "主角"):
             Game.load(path, _paths.DATA, None, config())
 
+    def test_world_fingerprint(self):
+        """存檔記下世界指紋：只改內容（結構沒變、reconcile 看不出來）也會提示；只改排版不提示；舊存檔沒有指紋不判斷。"""
+        data = _paths.copy_data(self)
+        wdir = data / "worlds" / _paths.WORLD
+        scen = load_scenario(data, SID)
+        g = Game(scen, None, config())
+        g.play("測試", lambda t: None, forced={"action": available_actions(scen, g.state)[0][0]["id"],
+                                                "target": available_actions(scen, g.state)[0][1][0]})
+        path = g.save(data / "saves" / f"{SID}__fp.json")
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["world_fingerprint"], scen.fingerprint)
+        self.assertEqual(Game.load(path, data, None, config()).load_notes, [])
+
+        chr_file = next(wdir.glob("chr_*.json"))
+        card = json.loads(chr_file.read_text(encoding="utf-8"))
+        chr_file.write_text(json.dumps(card, ensure_ascii=False, indent=1), encoding="utf-8")   # 只改排版
+        self.assertEqual(load_scenario(data, SID).fingerprint, scen.fingerprint)
+        self.assertEqual(Game.load(path, data, None, config()).load_notes, [])
+        (wdir / "workshop_layout.json").write_text('{"x": 1}', encoding="utf-8")   # 工坊的版面檔不算
+        self.assertEqual(load_scenario(data, SID).fingerprint, scen.fingerprint)
+
+        card["brief"] = str(card.get("brief", "")) + "（改過）"   # 內容改了，結構沒變
+        chr_file.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
+        g2 = Game.load(path, data, None, config())
+        self.assertEqual(g2.load_notes, [saves.WORLD_CHANGED_NOTE])
+        g2.save(path)                                    # 用新世界存過一次之後就不再提示
+        self.assertEqual(Game.load(path, data, None, config()).load_notes, [])
+
+        old = json.loads(path.read_text(encoding="utf-8"))
+        old.pop("world_fingerprint")                     # 0.7.1 以前的存檔
+        card["brief"] += "又改"
+        chr_file.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
+        path.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(Game.load(path, data, None, config()).load_notes, [])
+
     def test_broken_autosave_kept(self):
         """啟動時自動存檔讀不進來：原檔改名保留（不會被新局蓋掉），並記下原因給主選單顯示。"""
         from unittest import mock

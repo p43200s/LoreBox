@@ -465,6 +465,7 @@ class Game:
         s = self.state
         return {"version": saves.SAVE_VERSION, "app_version": appinfo.VERSION, "scenario": self.scen.id,
                 "game_id": self.game_id, "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "world_fingerprint": self.scen.fingerprint,   # 讀檔時判斷世界在上次存檔後有沒有改過
                 # 存檔清單顯示用（不必還原整份狀態）
                 "summary": {"player": s["player"]["name"], "turns": len(self.turns) - 1,
                             "ending": (s.get("ending") or {}).get("name")},
@@ -500,6 +501,8 @@ class Game:
         for st in saves.snapshots(data):
             notes = saves.reconcile(scen, st)   # 只留最後一份（目前進度）的說明
             update_ages(scen, st)
+        if saves.world_changed(scen, data):   # 結構對齊之外，內容（行程、數值、事件條件…）也可能改了
+            notes.append(saves.WORLD_CHANGED_NOTE)
         g = cls(scen, llm, cfg, state=data["initial_state"])
         g.turns = data["turns"]
         g.summaries = data.get("summaries", [])

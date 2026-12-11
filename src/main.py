@@ -379,7 +379,7 @@ class CLI:
         if self.game.upgraded_from:
             self.out(f"（舊格式存檔第 {self.game.upgraded_from} 版，已自動升級；原檔備份為 .bak）")
         if self.game.load_notes:
-            self.out("（世界設定改過，存檔已自動調整：" + "；".join(self.game.load_notes) + "）")
+            self.out("（世界設定在這局上次存檔後改過：" + "；".join(self.game.load_notes) + "）")
         self.out(self.status_line())
 
 
@@ -452,7 +452,7 @@ def main() -> int:
         try:
             game = Game.load(AUTOSAVE, DATA, llm, cfg)
             if game.load_notes:
-                print("世界設定改過，存檔已自動調整：" + "；".join(game.load_notes))
+                print("世界設定在這局上次存檔後改過：" + "；".join(game.load_notes))
         except Exception as e:   # 原檔改名保留，不會被新局的自動存檔蓋掉
             kept = SAVES / f"autosave.讀取失敗-{time.strftime('%Y%m%d-%H%M%S')}.json"
             AUTOSAVE.replace(kept)

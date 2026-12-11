@@ -408,8 +408,16 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
         + (f"\n【相關設定】\n{lore}\n" if lore else "")
         + f"\n【玩家輸入】{player_input}\n\n"
         f"【本回合裁定（必須遵守）】\n{verdict}\n{facts}\n\n"
-        + (_ending_instruction(result["ending"]) if result.get("ending") else "請接續故事。")
+        + (_ending_instruction(result["ending"]) if result.get("ending") else _continue_instruction(scen, state))
     )
+
+
+def _continue_instruction(scen: Scenario, state: dict) -> str:
+    """每回合 user 訊息的最後一句：字數與時間緊貼在模型開始寫之前再提醒一次（只寫在系統 Prompt 的寫作規則裡，
+    0.7.1 實測小模型常寫超過上限，也會照玩家說的「休息到晚上」自己把時間寫到深夜）。"""
+    n = narration_settings(scen)["narrate_length"]
+    return (f"請接續故事，約 {n['min']}～{n['max']} 字。此刻是{time_text(scen, state)}：時間只推進到這裡，"
+            "玩家想跳過的時間若沒有出現在裁定裡就還沒過去，天色與作息照此刻描寫。")
 
 
 def environment_text(scen: Scenario, state: dict) -> str:

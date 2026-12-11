@@ -24,6 +24,7 @@ ID 的規則：
 劇本的完整 ID 為「<world_id>.<劇本>」。格式說明見根目錄的 CREATOR_GUIDE.md（JSON Schema 在 CREATOR_SCHEMA.json）。
 """
 import copy
+import hashlib
 import json
 import re
 import unicodedata
@@ -235,6 +236,7 @@ class Scenario:
     modes: dict[str, dict] = field(default_factory=dict)  # 模式：id -> 定義
     fields: dict[str, list[dict]] = field(default_factory=dict)   # 地點、物品的自訂欄位
     factions: dict[str, dict] = field(default_factory=dict)       # 陣營：id -> 定義（依 world.json 的順序）
+    fingerprint: str = ""   # 這個劇本讀到的世界檔內容的雜湊（存檔記下，讀檔時判斷世界有沒有改過）
     _refs_cache: dict = field(default_factory=dict, repr=False)
     _calendar: Calendar | None = field(default=None, repr=False)
 
@@ -401,6 +403,7 @@ class _Reader:
     def __init__(self, base: Path, errors: list[str]):
         self.base = base
         self.errors = errors
+        self.loaded: dict[str, object] = {}   # 相對路徑 -> 讀到的內容（算世界指紋用）
 
     def rel(self, path: Path) -> str:
         try:
@@ -414,10 +417,18 @@ class _Reader:
                 self.errors.append(f"缺少檔案：{self.rel(path)}")
             return default
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.loaded[self.rel(path)] = data
+            return data
         except json.JSONDecodeError as e:
             self.errors.append(f"{self.rel(path)} JSON 格式錯誤：第 {e.lineno} 行 {e.msg}")
             return default
+
+    def fingerprint(self) -> str:
+        """讀到的所有檔案內容的雜湊：只看內容，不受縮排、換行、鍵的順序影響；工坊的 workshop_layout.json
+        與其他劇本的專屬檔案不會讀到，所以不算在內。"""
+        text = json.dumps(self.loaded, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
     def read_entities(self, wroot: Path, kind: str, scenario: str | None) -> dict[str, dict]:
         """一個檔一個實體（人物或地點）；id 等於檔名去掉前綴。"""
@@ -618,7 +629,7 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool) -> Sc
 
     scen = Scenario(scenario_id, wroot, meta, sheet, actions, events, characters, keywords, errors,
                     world_id=world_id, world=world, relations=relations, items=items, modes=modes, fields=fields,
-                    factions=factions)
+                    factions=factions, fingerprint=r.fingerprint())
     _validate(scen, sc)   # 載入階段有錯也照樣檢查，錯誤一次列完
     if scen.errors:
         raise ValueError(f"劇本「{scenario_id}」有 {len(scen.errors)} 個錯誤：\n  - " + "\n  - ".join(scen.errors))
