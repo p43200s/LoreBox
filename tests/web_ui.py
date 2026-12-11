@@ -513,8 +513,8 @@ class WebUITests(unittest.TestCase):
                     if k:
                         p.click(f'#scr-workshop button.node[data-key="{k}"]')
                         p.wait(f"document.querySelector('#scr-workshop button.node[data-key=\"{k}\"]').classList.contains('active')", 10)
-                    if p.js("!!document.querySelector('#scr-workshop .litem')"):   # 清單：打開第一筆的表單
-                        p.click("#scr-workshop .litem")
+                    # 清單：打開第一筆的表單（分頁剛切換時，上一個分頁的清單可能還在畫面上，元素隨時會被換掉）
+                    p.js("document.querySelector('#scr-workshop .litem')?.click()")
                     if tab in ("world", "rules", "calendar", "factions", "actions"):
                         p.screenshot(SHOTS / f"06_workshop_{tab}.png")
                     opened += 1
@@ -591,11 +591,19 @@ class WebUITests(unittest.TestCase):
             p.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "buttons": 1 if kind != "mouseReleased" else 0, "clickCount": 1})
 
         node = '#scr-workshop svg.locmap .mnode[data-id="神殿"]'
-        x, y = center(node)
-        mouse("mousePressed", x, y)
-        for s in range(1, 6):
-            mouse("mouseMoved", x + 12 * s, y + 8 * s)
-        mouse("mouseReleased", x + 60, y + 40)
+        for attempt in range(3):   # 合成的滑鼠事件偶爾沒被當成拖曳（瀏覽器還在處理上一個畫面）：位置沒變就重拖
+            before = p.js(f"document.querySelector('{node}').getAttribute('transform')")
+            x, y = center(node)
+            mouse("mousePressed", x, y)
+            for s in range(1, 6):
+                mouse("mouseMoved", x + 12 * s, y + 8 * s)
+            mouse("mouseReleased", x + 60, y + 40)
+            try:
+                p.wait(f"document.querySelector('{node}').getAttribute('transform') !== {json.dumps(before)}", 2)
+                break
+            except Exception:
+                if attempt == 2:
+                    raise
         layout = wdir / "workshop_layout.json"
         wait_file(lambda: layout.is_file() and len(json.loads(layout.read_text(encoding="utf-8"))["locations"]) == 11, "連接圖位置")
         x, y = center(node)
@@ -691,9 +699,25 @@ class WebUITests(unittest.TestCase):
         p.set_value(f'#scr-workshop td[data-fp="list.{i}.keys"] input', "甲, 乙")
         wait_file(lambda: file_json("keywords.json")[i]["keys"] == ["甲", "乙"], "關鍵字")
         self.no_errors(p)
-        # 運算式：自動完成（Enter 選第一個）、即時檢查、「{…}」可用名稱
+        # 行動：搜尋、篩選；綁定技能是一般欄位（不是 JSON）
         p.click('#scr-workshop #tabs [data-tab="actions"]')
-        p.wait(f"{w}.querySelector('.litem')", 10)
+        p.wait(f"{w}.querySelector('.litem') && {w}.querySelector('.lsearch')", 10)
+        visible = f"[...{w}.querySelectorAll('.litem')].filter(b => !b.hidden).map(b => b.textContent)"
+        p.set_value("#scr-workshop .lsearch", "請教")
+        p.wait(f"{visible}.length === 2", 5)
+        self.assertEqual(p.js(visible), ["請教劍術", "請教元素魔法"])
+        p.set_value("#scr-workshop .lsearch", "")
+        p.set_value("#scr-workshop .lfilter", p.js(f"[...{w}.querySelector('.lfilter').options].find(o => o.text === '綁定技能').value"), "change")
+        p.wait(f"{visible}.includes('自主修練') && !{visible}.includes('邀請同行')", 5)
+        self.assertIn("顯示", p.js(f"{w}.querySelector('.lcount').textContent"))
+        p.js(f"[...{w}.querySelectorAll('.litem')].find(b => b.textContent === '請教劍術').click()")
+        p.wait(f"{w}.querySelector('[data-fp=\"skill.id\"] select')?.value === '劍術'", 5)
+        self.assertTrue(p.js(f"{w}.querySelector('[data-fp=\"skill.teach\"] input').checked"))
+        p.screenshot(SHOTS / "12_action_skill.png")
+        p.set_value("#scr-workshop [data-fp=\"skill.min\"] input", "20")
+        wait_file(lambda: next(a for a in file_json("actions.json") if a["name"] == "請教劍術")["skill"] == {"id": "劍術", "teach": True, "grow": 3, "min": 20}, "綁定技能")
+        p.set_value("#scr-workshop .lfilter", "", "change")
+        # 運算式：自動完成（Enter 選第一個）、即時檢查、「{…}」可用名稱
         p.click("#scr-workshop .litem")
         req = '#scr-workshop [data-fp="requires"] input'
         p.wait(f"document.querySelector('{req}')", 10)

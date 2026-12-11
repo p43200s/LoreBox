@@ -1159,6 +1159,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self._host_ok() or self.headers.get("X-LoreBox") != "1":
+            # 先讀掉（小的）請求內容再拒絕：沒讀完就關連線時，Windows 會送 RST，對方收不到 403
+            n = int(self.headers.get("Content-Length") or 0)
+            if 0 < n <= 1 << 20:
+                self.rfile.read(n)
             return self.error("forbidden", 403)
         path = self.path.split("?")[0]
         app = self.app

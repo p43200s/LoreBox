@@ -1014,6 +1014,13 @@ const Editors = (() => {
 
   const actions = {
     title: "行動", folder: "actions.json",
+    filters: [
+      ["對人物", (a) => [a.target].flat().some((t) => ["npc", "absent", "any"].includes(t))],
+      ["對物品", (a) => [a.target].flat().includes("item") || !!a.with_item],
+      ["對環境物", (a) => [a.target].flat().includes("object")], ["對出口", (a) => [a.target].flat().includes("exit")],
+      ["綁定技能", (a) => !!a.skill], ["有檢定", (a) => !!a.check], ["限定模式", (a) => !!a.modes?.length],
+      ["停用的內建行動", (a) => !!a.disabled],
+    ],
     label: (a) => `${a.name || "（未命名）"}`,
     blank: () => ({ name: "新行動", target: "npc", ticks: 1 }),
     item: (ctx) => [
@@ -1032,13 +1039,19 @@ const Editors = (() => {
       { key: "objects", label: "只對這些環境物", type: "csv", note: "環境物 ID；對象含「環境物」時有效" },
       { key: "modes", label: "只在這些模式中", type: "multi", options: modeOpts(ctx), note: "都不勾表示只在平常（沒有模式）時出現" },
       { key: "for", label: "只有這些主角能用", type: "multi", options: ctx.characters, note: "都不勾表示所有主角；不符合時這個行動完全不出現" },
-      { key: "skill", label: "綁定技能（JSON）", type: "json", inline: true,
-        note: "例如 {\"id\": \"琵琶\", \"min\": 30}：技能不到 min 不能用，檢定加 技能值 // 20，用了會成長。修練寫 {\"grow\": 2}，請教加 \"teach\": true" },
       { key: "where", label: "只能在這些地點", type: "multi", options: ctx.locations, note: "都不勾表示任何地點" },
       { key: "time", label: "耗時（時段）", type: "value", placeholder: ctx.world.default_action_time ?? 1, note: "可以寫運算式" },
       { key: "ticks", label: "耗時（刻）", type: "value", placeholder: ctx.world.default_action_ticks ?? 0, note: "和時段相加；兩個都空白時用世界預設" },
       { key: "requires", label: "可用條件", mono: true, placeholder: "例如 npc.好感 >= 15" },
       fx("cost", "代價（不論成敗）"),
+      { type: "section", label: "綁定技能",
+        note: "綁定後：技能不到最低值時不能用，檢定多加技能加值，用了技能會成長。「修練」（對象勾「技能」）不選技能，用玩家選的技能，填成長倍率即可。全部留空＝不綁定。" },
+      { key: "skill.id", label: "技能", type: "select", options: sheetDefs(ctx, "skills").map(([id, sd]) => [id, sd.name || id]),
+        empty: "（不指定；修練時是玩家選的技能）" },
+      { key: "skill.min", label: "最低技能值", type: "int", placeholder: "0", note: "主角的技能不到這個值時，這個行動不出現" },
+      { key: "skill.bonus", label: "檢定加值", type: "value", placeholder: "v // 20", note: "v 是主角的技能值；空白時是 v // 20" },
+      { key: "skill.grow", label: "成長倍率", type: "value", placeholder: "1", note: "乘上技能本身的成長量；大成功 ×2、大失敗不成長" },
+      { key: "skill.teach", label: "請教", type: "bool", note: "對象的這項技能要比主角高才能用" },
       { type: "section", label: "檢定", note: "不需要擲骰時留空，直接在下方「無檢定時的結果」寫效果。骰型留空時用世界預設。" },
       { key: "check.dice", label: "骰型", placeholder: ctx.world.dice?.default || "2d6" },
       { key: "check.bonus", label: "加值", type: "value", placeholder: "例如 player.魅力 // 20" },
@@ -1055,6 +1068,11 @@ const Editors = (() => {
 
   const events = {
     title: "事件", folder: "events.json",
+    filters: [
+      ["每回合檢查", (e) => !e.check_on || e.check_on === "turn"], ["跨日時", (e) => e.check_on === "day"],
+      ["進入地點時", (e) => e.check_on === "enter"], ["經過時段交界", (e) => e.check_on === "slot"],
+      ["隨機（有機率）", (e) => e.chance !== undefined || e.kind === "random"], ["可重複", (e) => e.once === false],
+    ],
     label: (e) => e.name || e.id || "（未命名）",
     blank: () => ({ name: "新事件", when: "false" }),
     item: (ctx) => [
@@ -2204,6 +2222,16 @@ function renderList(d, body) {
       return b;
     }));
     if (!a.length) ul.append(el("p", "small", "（還沒有任何一筆，按「＋ 新增」）"));
+    const text = (d.q || "").trim().toLowerCase();
+    const pred = def.filters && d.f ? def.filters[Number(d.f)]?.[1] : null;
+    let shown = 0;
+    for (const b of ul.querySelectorAll(".litem")) {
+      const item = a[Number(b.dataset.i)];
+      const ok = (!text || JSON.stringify(item ?? "").toLowerCase().includes(text)) && (!pred || (item && pred(item)));
+      b.hidden = !ok;
+      shown += ok;
+    }
+    count.textContent = text || pred ? `顯示 ${shown}／${a.length} 筆` : `共 ${a.length} 筆`;
     if (a[d.sel] && typeof a[d.sel] === "object") {
       itemForm = Forms.build(def.item(ctx), a[d.sel], () => {
         const cur = ul.querySelector(".litem.active");
@@ -2218,7 +2246,24 @@ function renderList(d, body) {
     $("#doc-error").hidden = true;
     markFields();
   }
-  side.append(tools, ul);
+  // 搜尋（名稱與內容）與篩選（清單定義的 filters）：只影響左邊顯示哪幾筆
+  const find = el("div", "lfind");
+  const q = el("input", "lsearch");
+  q.type = "search";
+  q.placeholder = "搜尋名稱或內容…";
+  q.value = d.q || "";
+  q.oninput = () => { d.q = q.value; draw(); };
+  find.append(q);
+  if (def.filters) {
+    const fsel = el("select", "lfilter");
+    fsel.append(el("option", null, "全部"), ...def.filters.map(([label], i) => Object.assign(el("option", null, label), { value: String(i) })));
+    fsel.options[0].value = "";
+    fsel.value = d.f ?? "";
+    fsel.onchange = () => { d.f = fsel.value; draw(); };
+    find.append(fsel);
+  }
+  const count = el("div", "small lcount");
+  side.append(tools, find, ul, count);
   wrap.append(side, pane);
   body.replaceChildren(wrap);
   S.form = { errors: () => (itemForm ? itemForm.errors() : []) };
