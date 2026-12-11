@@ -18,7 +18,7 @@ from game_scenario import Scenario
 
 SAVE_VERSION = 2
 # 1 V0.4.0 的格式（時間含刻度 time.tick、焦點 focus、模式 mode、已撿走的環境物 taken、上一章傳承 legacy；0.4.0 前的存檔不再支援）
-# 2 V0.6.0：每回合的狀態快照改存「和上一份快照的差異」（turns[i].state_diff，見 pack／unpack），
+# 2 V0.7.0：每回合的狀態快照改存「和上一份快照的差異」（turns[i].state_diff，見 pack／unpack），
 #   檔案最上層加 summary（存檔清單用）與 game_id。快照內容不變，所以 1→2 不必轉換快照。
 
 # 版本 N 升到 N+1 的函式（轉換一份狀態快照）
@@ -50,12 +50,12 @@ def file_scenario(path: Path) -> str | None:
 
 
 def file_game_id(path: Path) -> str | None:
-    """存檔屬於哪一局（0.6.0 以前的存檔沒有，回傳 None）。"""
+    """存檔屬於哪一局（0.7.0 以前的存檔沒有，回傳 None）。"""
     return _file_field(path, "game_id")
 
 
 def migrate_autosaves(saves_dir: Path, autosave: Path) -> list[str]:
-    """0.6.0 以前每個劇本各有一份自動存檔（<劇本>__autosave.json）。改成只有一份 autosave.json：
+    """0.7.0 以前每個劇本各有一份自動存檔（<劇本>__autosave.json）。改成只有一份 autosave.json：
     最新的一份變成自動存檔，其餘改名成一般存檔「舊自動存檔」保留（不刪除玩家的進度）。回傳做了什麼。"""
     old = sorted(saves_dir.glob("*__autosave.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     done = []
