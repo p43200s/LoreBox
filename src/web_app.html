@@ -90,7 +90,7 @@
     <button type="button" id="mode-badge" class="mode-badge" data-ref="self" hidden></button>
     <span id="engine" class="engine"></span>
     <span class="spacer"></span>
-    <button type="button" data-open="dlg-saves">存檔</button>
+    <button type="button" data-open="dlg-saves" title="存檔、讀取、刪除存檔（Ctrl+S）">存檔</button>
     <button type="button" id="btn-settings">設定</button>
     <button type="button" id="btn-menu" title="回到主選單（進度已自動存檔）">主選單</button>
   </header>
@@ -135,12 +135,13 @@
           <textarea id="input" rows="2" placeholder="輸入你的行動或台詞（Enter 送出，Shift+Enter 換行）"></textarea>
           <div class="btns">
             <button type="button" id="btn-send" class="primary">送出</button>
-            <button type="button" id="btn-stop" hidden title="取消這一回合（不保留已經寫出的部分）">取消</button>
+            <button type="button" id="btn-stop" hidden title="取消這一回合（不保留已經寫出的部分；Esc）">取消</button>
           </div>
         </div>
         <div class="row small">
           <button type="button" id="btn-reroll" title="重寫上一回合的敘事，數值結果不變">重寫敘事</button>
-          <button type="button" id="btn-undo" title="撤回上一回合">撤回</button>
+          <button type="button" id="btn-undo" title="撤回上一回合（Ctrl+Z）">撤回</button>
+          <button type="button" id="btn-redo" title="重做剛才撤回的回合（Ctrl+Y）">重做</button>
           <button type="button" id="btn-suggest" title="產生下一步建議">給我建議</button>
           <span id="status-msg"></span>
           <span class="spacer"></span>
@@ -188,7 +189,7 @@
   <dialog id="dlg-saves">
     <div class="tabs"><button type="button" data-tab="save">存檔</button><button type="button" data-tab="export">匯出故事</button></div>
     <div class="tab" data-tab="save">
-      <p class="small">每回合都會自動存檔；這裡可以另存一份有名字的存檔。讀取存檔請到主選單。</p>
+      <p class="small">每回合都會自動存檔（只有一份，玩別的局時會被換掉）；想保留目前的進度，在這裡另存一份有名字的存檔。</p>
       <div class="row">
         <input id="save-name" placeholder="存檔名稱（留空則用目前時間）">
         <button type="button" id="btn-save" class="primary">存檔</button>

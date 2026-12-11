@@ -17,7 +17,7 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
                      item：組合互動（行動有 with_item）時選的物品 id，只有一件可用時可省略
                      target 是對象 ref：self、here、npc:<id>、absent:<id>、item:<id>、object:<id>、exit:<id>、skill:<id>
   POST /api/reroll                    NDJSON 串流
-  POST /api/stop | /api/undo | /api/suggest | /api/settings | /api/save | /api/load
+  POST /api/stop | /api/undo | /api/redo | /api/suggest | /api/settings | /api/save | /api/load
   POST /api/new      {scenario, protagonist, player_name, legacy}   player_name：這一局主角的名字（留空＝人物卡的名字）；
                      legacy：data/legacy 裡的傳承包檔名（劇本有 continues 時可選）
   POST /api/settings {debug}                       除錯資訊（只限這次執行）；遊戲設定一律走 /api/config
@@ -780,6 +780,7 @@ class App:
             "load_notes": g.load_notes,   # 讀檔時因世界改過而做的調整（玩一回合後清空）
             "turns": [turn_view(t) for t in g.turns[-STORY_PAGE:]],
             "turns_from": max(0, len(g.turns) - STORY_PAGE), "turns_total": len(g.turns),
+            "can_redo": len(g.redo_stack),   # 撤回後可以重做的回合數
             "memory": {"window": ms["window"], "summary": ms["summary"], "summary_count": ms["summary_count"],
                        "busy": ms["busy"], "chronicle": ms["chronicle"], "log": ms["log"], "error": ms["error"]},
             "suggestions": g.suggestions,
@@ -1220,10 +1221,10 @@ class Handler(BaseHTTPRequestHandler):
         app = self.app
         # 開新局、讀檔、刪存檔在沒有可玩的劇本時也能用；其他操作需要進行中的遊戲（沒有時回報原因）
         g = app._game if path in ("/api/new", "/api/load", "/api/delete_save") else app.game
-        if path == "/api/undo":
-            rec = g.undo()
+        if path in ("/api/undo", "/api/redo"):
+            rec = g.undo() if path == "/api/undo" else g.redo()
             if rec is None:
-                return self.error("沒有可撤回的回合")
+                return self.error("沒有可撤回的回合" if path == "/api/undo" else "沒有可重做的回合")
             app.autosave()
             return self.send_json(app.view())
         if path == "/api/suggest":

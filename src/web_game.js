@@ -650,6 +650,8 @@ function updateButtons() {
   $("#btn-send").hidden = busy;
   $("#btn-reroll").disabled = busy || !llm || !hasTurns;
   $("#btn-undo").disabled = busy || !hasTurns;
+  $("#btn-redo").disabled = busy || !view?.can_redo;
+  $("#btn-redo").hidden = !view?.can_redo;   // 只有撤回後才出現
   $("#btn-suggest").disabled = busy || !llm || ended;
   $("#btn-suggest").hidden = view?.settings.suggestions === "off";
   for (const b of root.querySelectorAll("#suggestions button")) b.disabled = busy || !ready || ended;
@@ -1197,14 +1199,48 @@ async function nextChapter(n, file) {
   }
 }
 
+// 存檔對話框的清單：每一份都可以讀取或刪除
 async function loadSaveList() {
   const list = await api("/api/saves");
   $("#save-list").replaceChildren(...list.map((s) => {
     const row = el("div", "save-item");
-    row.append(el("span", null, `${s.name}　`), el("small", null, `${s.scenario_name}・${s.time}`));
+    const title = s.name === "autosave" ? "自動存檔" : s.name;
+    const info = el("div", "info");
+    info.append(el("div", null, title), el("small", null, s.broken ? "（存檔損毀或格式不明）"
+      : `${s.scenario_name}・${s.player}・${s.turns} 回合${s.ending ? "・已結局" : ""}　${s.time}`));
+    const load = el("button", "mini", "讀取");
+    load.type = "button";
+    load.dataset.op = "load";
+    load.disabled = !!s.broken;
+    load.onclick = () => loadSave(s, title);
+    const del = el("button", "mini del", "刪除");
+    del.type = "button";
+    del.dataset.op = "delete";
+    del.onclick = async () => {
+      if (!confirm(`刪除存檔「${title}」？這個動作無法復原。`)) return;
+      try {
+        await api("/api/delete_save", { scenario: s.scenario, name: s.name });
+        loadSaveList();
+      } catch (e) { alert(e.message); }
+    };
+    row.append(info, load, del);
     return row;
   }));
   if (!list.length) $("#save-list").append(el("div", "small", "（沒有存檔）"));
+}
+
+async function loadSave(s, title) {
+  if (busy) return;
+  const playing = view && view.turns_total > 1 && !view.ending && s.name !== "autosave";
+  if (playing && !confirm(`讀取「${title}」？\n\n目前的進度在自動存檔裡；讀取後再玩一回合，自動存檔就會換成讀取的這一局。`
+    + "想保留目前的進度，請先按「存檔」另存一份。")) return;
+  try {
+    await api("/api/load", { scenario: s.scenario, name: s.name });
+    $("#dlg-saves").close();
+    setPending(null);
+    await refresh();
+    $("#status-msg").textContent = `已讀取：${title}`;
+  } catch (e) { alert(e.message); }
 }
 
 // 環境設定寫入後（顯示數值、成功率、劇情建議、除錯資訊）立即更新畫面，不必重新整理或重開局
@@ -1231,11 +1267,42 @@ function onBeatFail() {
   $("#engine").textContent = "已離線";
 }
 
+// 快捷鍵（只在遊戲畫面）：Ctrl+Z 撤回、Ctrl+Y／Ctrl+Shift+Z 重做、Ctrl+S 存檔對話框、Esc 關選單／取消待選行動／取消生成。
+// 輸入框裡有字時，Ctrl+Z／Ctrl+Y 留給輸入框自己的復原
+function onKey(e) {
+  if (LB.current() !== "game") return;
+  const dialogOpen = !!root.querySelector("dialog[open]");
+  const k = e.key.toLowerCase();
+  if (e.key === "Escape") {
+    if (dialogOpen) return;   // 對話框自己會關
+    if ($("#menu-pop") && !$("#menu-pop").hidden) return closeMenu();
+    if (pending) return setPending(null);
+    if (busy && !$("#btn-stop").hidden) { e.preventDefault(); api("/api/stop", {}); }
+    return;
+  }
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  if (k === "s") {
+    e.preventDefault();   // 不要跳出瀏覽器的「另存網頁」
+    if (!dialogOpen && view) openDialog("dlg-saves");
+    return;
+  }
+  if (dialogOpen) return;
+  const t = e.target;
+  const editing = t && (t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && !["checkbox", "radio", "button"].includes(t.type)));
+  if (editing && t.value) return;
+  const redo = k === "y" || (k === "z" && e.shiftKey);
+  if (k !== "z" && k !== "y") return;
+  e.preventDefault();
+  const btn = $(redo ? "#btn-redo" : "#btn-undo");
+  if (!btn.disabled && !btn.hidden) btn.click();
+}
+
 function bind() {
   $("#btn-send").onclick = () => submit({});
   $("#btn-stop").onclick = () => api("/api/stop", {});
   $("#btn-reroll").onclick = reroll;
   $("#btn-undo").onclick = () => simple("/api/undo");
+  $("#btn-redo").onclick = () => simple("/api/redo");
   $("#btn-suggest").onclick = suggestNow;
   $("#btn-pending-clear").onclick = () => setPending(null);
   $("#input").addEventListener("keydown", (e) => {
@@ -1256,7 +1323,7 @@ function bind() {
       closeMenu();
     }
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
+  document.addEventListener("keydown", onKey);
   // 玩家自己捲動故事區時關閉選單（滾輪、觸控拖曳、按住捲軸）；版面改變（縮放、側欄重畫）造成的捲動不算，
   // 否則故事很長時，選單一打開就被那次捲動關掉
   const story = $("#story");

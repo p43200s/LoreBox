@@ -398,6 +398,12 @@ class GameFlowTests(unittest.TestCase):
         rec = game.play("x", lambda t: None, forced={"action": "撿起", "target": "object:補給箱"})
         self.assertEqual(len(export.find_legacy(game.legacy_dir, ch2)), 1)
         self.assertTrue((game.legacy_dir / rec["legacy"]).is_file())
+        # 撤回後重做結局回合：傳承包重新寫出，仍然只有一份
+        game.undo()
+        self.assertEqual(export.find_legacy(game.legacy_dir, ch2), [])
+        self.assertIs(game.redo(), rec)
+        self.assertEqual(len(export.find_legacy(game.legacy_dir, ch2)), 1)
+        self.assertIsNone(game.redo())
 
 
 class SummonRuleTests(unittest.TestCase):

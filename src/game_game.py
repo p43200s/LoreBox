@@ -50,6 +50,8 @@ class Game:
         self.last_suggest_info: dict = {}
         self._mem_lock = threading.Lock()
         self._mem_thread: threading.Thread | None = None
+        # 撤回的回合（最近撤回的在最後）與撤回前的摘要，給「重做」用；任何其他改變都會清空。不寫進存檔
+        self.redo_stack: list[dict] = []
 
     def _at(self, state: dict) -> dict:
         """回合開始當下的時間與地點（故事區的分隔線、匯出故事都用它）。day、loc_id 給分隔線判斷跨日與移動。"""
@@ -111,6 +113,7 @@ class Game:
             self.state = snapshot
             raise
         self.turns.append(record)
+        self.redo_stack = []
         if result.get("ending"):
             self.save_legacy(record)
         if not defer_memory:
@@ -212,6 +215,7 @@ class Game:
             self.turns.append(last)
             raise
         self.turns.append(new)
+        self.redo_stack = []
         self.suggestions = []   # 舊建議是照舊敘事產生的
         return new
 
@@ -222,7 +226,7 @@ class Game:
         if len(self.turns) < 2:
             return None
         removed = self.turns.pop()
-        if removed.get("legacy"):   # 撤回結局：這個結局的傳承包一起刪除，下一章不會帶入沒發生的結局
+        if removed.get("legacy"):   # 撤回結局：這個結局的傳承包一起刪除，下一章不會帶入沒發生的結局（重做時重寫）
             try:
                 (self.legacy_dir / removed["legacy"]).unlink(missing_ok=True)
             except OSError:
@@ -230,10 +234,32 @@ class Game:
         overrides = self.state.get("overrides")   # 玩家改的人物卡文字屬於這一局的設定，不跟著撤回
         self.state = copy.deepcopy(self._snapshot())
         self.state["overrides"] = overrides
-        self._commit()
+        redo = self.redo_stack
+        self._commit()   # （會清空重做紀錄：先留著，再把這一步加回去）
         with self._mem_lock:
+            self.redo_stack = redo + [{"turn": removed, "summaries": list(self.summaries)}]
             self.summaries = mem.trim_summaries_after_undo(self.summaries, len(self.turns))
         return removed
+
+    def redo(self) -> dict | None:
+        """重做最近撤回的回合：回合紀錄、狀態與摘要都回到撤回前（結局回合重寫傳承包）。沒有可重做的回合時回傳 None。"""
+        self.wait_memory()
+        if not self.redo_stack:
+            return None
+        step = self.redo_stack.pop()
+        rec = step["turn"]
+        overrides = self.state.get("overrides")
+        self.turns.append(rec)
+        self.state = copy.deepcopy(rec["state"])
+        self.state["overrides"] = overrides
+        rec["state"]["overrides"] = copy.deepcopy(overrides)
+        with self._mem_lock:
+            self.summaries = step["summaries"]
+        self.suggestions = []
+        if rec.get("legacy"):
+            rec.pop("legacy")
+            self.save_legacy(rec)
+        return rec
 
     # === 回合之間的修改（安排出場、送客、修改人物） ===
 
@@ -244,6 +270,7 @@ class Game:
     def _commit(self) -> None:
         """回合之間改了 self.state 後，同步寫進最新快照，存檔再讀檔、撤回別的回合都不會遺失。
         回合之間 self.state 與最新快照本來就相同，所以整份複製即可。"""
+        self.redo_stack = []   # 回合之間改了東西：撤回的回合不能再重做
         snap = self._snapshot()
         snap.clear()
         snap.update(copy.deepcopy(self.state))

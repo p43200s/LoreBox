@@ -437,6 +437,63 @@ class WebUITests(unittest.TestCase):
         self.api_new()
         self.no_errors(p)
 
+    def test_4f_saves_redo_keys(self):
+        """遊戲畫面：Ctrl+Z 撤回、Ctrl+Y 重做（重做鈕只在撤回後出現）；Ctrl+S 開存檔對話框，在對話框裡存檔、讀取、刪除。"""
+        api = self.srv.api
+        api("/api/new", {})
+        for _ in range(2):
+            api("/api/turn", {"action": "等待", "target": "here"})
+        self.go("menu")
+        p = self.go("game")
+        g = "document.querySelector('#scr-game')"
+        turns = f"{g}.querySelectorAll('#story .turn').length"
+        p.wait(f"{turns} === 3", 20)
+
+        def key(k, shift=False):
+            for kind in ("keyDown", "keyUp"):
+                p.call("Input.dispatchKeyEvent", {"type": kind, "key": k, "code": "Key" + k.upper(),
+                                                  "windowsVirtualKeyCode": ord(k.upper()), "modifiers": 2 | (8 if shift else 0)})
+        self.assertTrue(p.js(f"{g}.querySelector('#btn-redo').hidden"))
+        p.js(f"{g}.querySelector('#input').value = ''; document.activeElement.blur()")
+        key("z")
+        p.wait(f"{turns} === 2 && !{g}.querySelector('#btn-redo').hidden", 10)
+        key("z")
+        p.wait(f"{turns} === 1", 10)
+        key("y")
+        p.wait(f"{turns} === 2", 10)
+        key("z", shift=True)
+        p.wait(f"{turns} === 3 && {g}.querySelector('#btn-redo').hidden", 10)
+        # 輸入框有字時 Ctrl+Z 是輸入框自己的復原
+        p.js(f"{g}.querySelector('#input').value = '還沒送出'; {g}.querySelector('#input').focus()")
+        key("z")
+        time.sleep(0.5)
+        self.assertEqual(p.js(turns), 3)
+        p.js(f"{g}.querySelector('#input').value = ''")
+        # Ctrl+S：存檔對話框；存一份、再玩一回合、從對話框讀回來、刪除
+        key("s")
+        p.wait(f"{g}.querySelector('#dlg-saves').open", 5)
+        p.set_value("#scr-game #save-name", "UI測試存檔")
+        p.click("#scr-game #btn-save")
+        p.wait(f"[...{g}.querySelectorAll('#save-list .save-item')].some(r => r.textContent.includes('UI測試存檔'))", 10)
+        p.screenshot(SHOTS / "14_saves.png")
+        p.js(f"{g}.querySelector('#dlg-saves').close()")
+        api("/api/turn", {"action": "等待", "target": "here"})
+        self.go("menu")
+        p = self.go("game")
+        p.wait(f"{turns} === 4", 20)
+        p.click('#scr-game [data-open="dlg-saves"]')
+        row = f"[...{g}.querySelectorAll('#save-list .save-item')].find(r => r.textContent.includes('UI測試存檔'))"
+        p.wait(row, 10)
+        p.js(f"{row}.querySelector('[data-op=\"load\"]').click()")
+        p.wait(f"!{g}.querySelector('#dlg-saves').open && {turns} === 3", 10)
+        p.click('#scr-game [data-open="dlg-saves"]')
+        p.wait(row, 10)
+        p.js(f"{row}.querySelector('[data-op=\"delete\"]').click()")
+        p.wait(f"!{row}", 10)
+        p.js(f"{g}.querySelector('#dlg-saves').close()")
+        self.api_new()
+        self.no_errors(p)
+
     def test_4c_new_game_steps(self):
         """開新局三步：選世界（只有一個也要顯示）→ 選劇本（卡片）→ 選主角（清單＋預覽）；步驟列可以點回去。"""
         p = self.go("menu")

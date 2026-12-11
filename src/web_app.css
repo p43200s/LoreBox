@@ -366,7 +366,9 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-game dialog input:not([type]), #scr-game dialog select { flex: 1; border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
 #scr-game .dlg-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 #scr-game #save-list { max-height: 300px; overflow-y: auto; margin-top: 10px; }
-#scr-game .save-item { display: flex; justify-content: space-between; align-items: center; padding: 3px 0; border-bottom: 1px solid var(--soft); font-size: 13px; }
+#scr-game .save-item { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--soft); font-size: 13px; }
+#scr-game .save-item .info { flex: 1; min-width: 0; }
+#scr-game .save-item .info small { color: var(--muted); }
 #scr-game button.link { border: none; background: none; color: var(--muted); text-decoration: underline; padding: 0; font-size: 12px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

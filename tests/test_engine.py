@@ -224,6 +224,29 @@ class GameTests(unittest.TestCase):
         self.assertEqual(self.game.state, before)
         self.assertEqual(len(self.game.turns), 1)
 
+    def test_redo(self):
+        """撤回後可以依序重做；玩了新回合或回合之間改了東西，重做紀錄就清空。"""
+        g = self.game
+        g.play("一", lambda t: None, forced=self.first_action())
+        after1 = json.loads(json.dumps(g.state))
+        g.play("二", lambda t: None, forced=self.first_action())
+        after2 = json.loads(json.dumps(g.state))
+        g.undo()
+        g.undo()
+        self.assertEqual(len(g.redo_stack), 2)
+        self.assertEqual(g.redo()["input"], "一")
+        self.assertEqual(g.state, after1)
+        self.assertEqual(g.redo()["input"], "二")
+        self.assertEqual(g.state, after2)
+        self.assertIsNone(g.redo())
+        g.undo()
+        g.play("三", lambda t: None, forced=self.first_action())   # 新的回合：舊的那一步不能再重做
+        self.assertIsNone(g.redo())
+        g.undo()
+        npc = next(iter(g.state["npcs"]))
+        g.edit_card(npc, {"brief": "改過的簡介"})                    # 回合之間的修改也一樣
+        self.assertEqual(g.redo_stack, [])
+
     def test_save_and_load(self):
         self.game.play("測試", lambda t: None, forced=self.first_action())
         d = _paths.temp_dir(self)
