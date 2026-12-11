@@ -50,6 +50,7 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
 工坊 API（路徑就是世界資料夾裡的檔名，只能是 game_scenario.classify_file 認得的檔名）：
   GET  /api/workshop/worlds                       世界清單（含人物、地點、劇本）
   GET  /api/workshop/file?world=&path=            讀檔 {path, exists, data}
+  GET  /api/workshop/files?world=&paths=a,b       一次讀多個檔案 [{path, exists, data}]
   GET  /api/workshop/validate?world=              用遊戲載入器驗證每個劇本 {ok, scenarios, errors: [{file, path, field_path, msg, scenarios}]}
   GET  /api/workshop/refs?world=&path=            哪些檔案提到這個人物或地點（刪除前提示）
   GET  /api/workshop/names?world=                 運算式可用的名稱 [{name, desc, group}]（提示與自動完成）
@@ -1027,6 +1028,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(workshop.tree(DATA))
         if name == "file":
             return self.send_json(workshop.read(DATA, q.get("world", ""), q.get("path", "")))
+        if name == "files":   # 一次讀多個檔案（角色表）：paths 用逗號分隔
+            return self.send_json([workshop.read(DATA, q.get("world", ""), p)
+                                   for p in q.get("paths", "").split(",") if p])
         if name == "validate":
             return self.send_json(workshop.validate(DATA, q.get("world", "")))
         if name == "refs":
@@ -1391,6 +1395,11 @@ class Handler(BaseHTTPRequestHandler):
 
 # === 啟動 ===
 
+class Server(ThreadingHTTPServer):
+    """連線佇列加大：預設 5，網頁同時發出多個請求（例如工坊一次檢查很多個運算式）時，Windows 會直接拒絕多出來的連線。"""
+    request_queue_size = 64
+
+
 def find_app_browser() -> Path | None:
     """找支援 --app 模式的 Chromium 系瀏覽器（Edge、Chrome、Brave）：先查系統登錄的 App Paths，再查常見安裝路徑。"""
     names = {"msedge.exe": r"Microsoft\Edge\Application", "chrome.exe": r"Google\Chrome\Application",
@@ -1470,7 +1479,7 @@ def main() -> int:
     base_port = args.port or int(cfg.get("web", {}).get("port", 8765))
     for port in range(base_port, base_port + 20):
         try:
-            app.httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            app.httpd = Server(("127.0.0.1", port), Handler)
             break
         except OSError:
             continue

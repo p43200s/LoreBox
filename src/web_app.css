@@ -472,6 +472,20 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-workshop .table th.ops, #scr-workshop .table td.ops { width: 76px; white-space: nowrap; }
 #scr-workshop .table td.ops button { margin-right: 2px; }
 #scr-workshop .table .add { margin-top: 4px; }
+/* 角色表：一列一個人物，欄位多時左右捲動；刪除鈕與名稱固定在左邊 */
+#scr-workshop .sheet-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+#scr-workshop .sheet-wrap { overflow-x: auto; padding-bottom: 6px; }
+#scr-workshop .sheet-wrap .form > .field.wide > label { display: none; }
+#scr-workshop .table.sheet table { table-layout: auto; width: max-content; min-width: 100%; }
+#scr-workshop .table.sheet td { min-width: 40px; }
+#scr-workshop .table.sheet tr > :nth-child(1) { position: sticky; left: 0; width: 34px; min-width: 34px; background: var(--panel); z-index: 1; }
+#scr-workshop .table.sheet tr > :nth-child(2) { position: sticky; left: 34px; background: var(--panel); z-index: 1; }
+#scr-workshop .table.sheet th { white-space: nowrap; border-bottom: 2px solid var(--line); }
+#scr-workshop .table.sheet th.g-attrs { border-bottom-color: #c9a46b; }
+#scr-workshop .table.sheet th.g-skills { border-bottom-color: #7fa6c9; }
+#scr-workshop .table.sheet th.g-status { border-bottom-color: #c98a7f; }
+#scr-workshop .table.sheet input[type=number] { width: 100%; }
+#scr-workshop .table.sheet input::placeholder { color: var(--placeholder); }
 #scr-workshop textarea.json { width: 100%; min-height: 60vh; padding: 8px; border: 1px solid var(--line); border-radius: 4px; resize: vertical; }
 #scr-workshop .listedit { display: flex; gap: 14px; align-items: flex-start; }
 #scr-workshop .listedit .items { width: 230px; flex: none; position: sticky; top: 46px; max-height: calc(100vh - 150px); display: flex; flex-direction: column;
@@ -637,6 +651,7 @@ fieldset.folded { padding-bottom: 2px !important; }
 #scr-workshop .form .field.invalid > label { color: var(--bad); }
 #scr-workshop .form .field.invalid > :is(input, select, textarea, .multi, .counts, .table, .stances) { outline: 2px solid var(--bad); outline-offset: 2px; border-radius: 3px; }
 #scr-workshop .table tr.invalid > td { background: var(--soft-bad); }
+#scr-workshop .table td.invalid button.sub-btn { border-color: var(--bad); color: var(--bad); background: var(--bad-bg); }
 #scr-workshop .table td.invalid :is(input, select, textarea) { border-color: var(--bad) !important; background: var(--bad-bg) !important; }
 #scr-workshop .listedit .litem.invalid::after { content: "●"; color: var(--bad); font-size: 10px; margin-left: 6px; vertical-align: middle; }
 #scr-workshop .form .multi label.primary::after { content: "（主要）"; color: var(--accent); font-size: 12px; }
