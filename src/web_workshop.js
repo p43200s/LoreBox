@@ -22,7 +22,9 @@ const $ = (sel) => root.querySelector(sel);
 //   table：columns: [{key, label, type, options, width, default}]；
 //          keyed: {label, type, options} 表示資料是物件（每列的鍵是物件的鍵）；
 //          array: true 表示每列是陣列（columns 的 key 是索引）；
-//          toRow / fromRow：自訂資料與列物件的轉換
+//          toRow / fromRow：自訂資料與列物件的轉換；
+//          欄位 type sub：格子裡是按鈕，點開小視窗用 schema(row) 編輯這一列的其他欄位（分級、效果、選項…，
+//          不必手打 JSON），按鈕上顯示已填的項目（summary(row) 可自訂）
 
 const Forms = (() => {
   const el = LB.el;
@@ -375,10 +377,19 @@ const Forms = (() => {
         for (const c of allCols) {
           const td = el("td");
           td.dataset.fp = `${tr.dataset.fp}.${c.key}`;
-          const ctl = control({ rows: 1, ...c, label: `${f.label} 第 ${i + 1} 列的${c.label}`, inline: true }, row[c.key], (v) => {
-            if (v === undefined) delete row[c.key]; else row[c.key] = v;
-            commit();
-          });
+          if (c.type === "sub") {
+            td.append(subButton(c, row, `${f.label}「${row.name || row.$key || `第 ${i + 1} 列`}」`, commit));
+            tr.append(td);
+            continue;
+          }
+          // 欄位的 key 可以有「.」（例如模式的 exit.name）：讀寫這一列裡的下一層
+          const dotted = typeof c.key === "string" && c.key.includes(".");
+          const ctl = control({ rows: 1, ...c, label: `${f.label} 第 ${i + 1} 列的${c.label}`, inline: true },
+            dotted ? getPath(row, c.key) : row[c.key], (v) => {
+              if (dotted) setPath(row, c.key, v);
+              else if (v === undefined) delete row[c.key]; else row[c.key] = v;
+              commit();
+            });
           checks.push(ctl.check);
           td.append(ctl.input);
           tr.append(td);
@@ -389,7 +400,7 @@ const Forms = (() => {
       add.type = "button";
       add.onclick = () => {
         const r = {};
-        for (const c of cols) if (c.init !== undefined) r[c.key] = c.init;
+        for (const c of cols) if (c.init !== undefined) setPath(r, String(c.key), c.init);
         if (keyed && keyed.init !== undefined) r.$key = keyed.init;
         rows.push(r);
         commit();
@@ -401,6 +412,43 @@ const Forms = (() => {
     }
     render();
     return { node: box, check: () => checks.map((c) => c()).find(Boolean) || null };
+  }
+
+  // 表格裡的子表單：按鈕顯示已填的項目，點開小視窗編輯同一列（obj）的其他欄位，改了立即寫回（onChange）
+  function subSummary(c, obj) {
+    if (c.summary) return c.summary(obj);
+    const done = c.schema(obj).filter((f) => f.key && f.type !== "section").filter((f) => {
+      const v = getPath(obj, f.key);
+      return v !== undefined && v !== "" && !(Array.isArray(v) && !v.length);
+    }).map((f) => f.short || f.label);
+    return done.length ? done.join("、") : "（未設定）";
+  }
+
+  function subButton(c, obj, title, onChange) {
+    const b = el("button", "mini sub-btn", subSummary(c, obj));
+    b.type = "button";
+    b.title = `${c.label}：點一下編輯`;
+    b.onclick = () => openSub(`${title}：${c.label}`, c.schema(obj), obj, () => {
+      onChange();
+      b.textContent = subSummary(c, obj);
+    }, c.note);
+    return b;
+  }
+
+  function openSub(title, schema, obj, onChange, note) {
+    const dlg = el("dialog", "sub");
+    const form = build(schema, obj, onChange, "sub");
+    const done = el("button", "primary", "完成");
+    done.type = "button";
+    done.onclick = () => dlg.close();
+    const btns = el("div", "btns");
+    btns.append(done);
+    dlg.append(el("h3", null, title));
+    if (note) dlg.append(el("p", "small", note));
+    dlg.append(form.node, btns);
+    dlg.onclose = () => dlg.remove();
+    root.append(dlg);
+    dlg.showModal();
   }
 
   // 陣營之間的立場表（world.json 的 factions[].stances）：只列上半部，每一對寫在前面那個陣營；改成中立時兩邊都刪掉。
@@ -558,6 +606,19 @@ const Editors = (() => {
     ],
   });
 
+  // 分級：數值達到門檻時顯示的文字（例如好感 0「陌生」、15「友善」），由低到高
+  const tiersTable = (key = "tiers") => ({
+    key, label: "分級", short: "分級", type: "table", array: true,
+    note: "數值達到門檻時畫面上顯示的文字（也是告訴說書人的說法），由低到高排列。",
+    columns: [{ key: 0, label: "門檻（數值達到）", type: "int", width: "150px", init: 0 }, { key: 1, label: "名稱" }],
+  });
+  const selfNote = "效果路徑用 self. 代表帶著這個狀態的人，例如 self.status.傷勢；不能用 npc.。";
+  // 子表單按鈕上的摘要：分級名稱、選項名稱等，不用點開也看得到
+  const joinNames = (list, pick) => (Array.isArray(list) ? list.map(pick).filter(Boolean).join("・") : "");
+  const has = (o) => o && typeof o === "object" && Object.keys(o).length > 0;
+  const summaryOf = (parts) => parts.filter(Boolean).join("；") || "（未設定）";
+
+  // 能力值、技能、關係值：一列一項；分級（和技能的成長）在「分級…」小視窗
   const statTable = (key, label) => ({
     key, label, type: "table",
     columns: [
@@ -568,30 +629,53 @@ const Editors = (() => {
       { key: "init", label: "預設", type: "int", width: "70px", init: 0 },
       { key: "hidden", label: "隱藏", type: "bool", width: "44px", title: "不在畫面上顯示" },
       { key: "chronicle", label: "大事記", type: "bool", default: true, width: "50px", title: "分級變化寫進大事記（說書人長期記得）" },
-      { key: "tiers", label: "分級 [[門檻, 名稱], …]", type: "json" },
+      { key: "$more", label: key === "sheet.skills" ? "分級與成長" : "分級", type: "sub",
+        summary: (r) => summaryOf([joinNames(r.tiers, (t) => Array.isArray(t) && t[1]), r.grow !== undefined && `成長 ${r.grow}`]),
+        schema: () => [tiersTable(), ...(key === "sheet.skills" ? [{ key: "grow", label: "成長量", short: "成長", type: "value",
+          note: "每次使用、修練時的成長量（v 是目前的技能值），例如 rand(1, 3) 或 max(1, 5 - v // 20)；空白＝1" }] : [])] },
     ],
   });
 
-  // 狀態：數值狀態可設上下限效果；標籤型狀態的選項（含持續時間 lasts、per_slot、on_expire）寫在 options（JSON）
+  // 標籤型狀態的選項：名稱、檢定修正、耗時倍率；持續時間與效果在「持續與效果…」小視窗
+  const tagOptions = {
+    key: "options", label: "選項", short: "選項", type: "table",
+    note: "只能是其中一個（單選），第一個是平常的狀態：持續時間到了會回到第一個。條件寫 player.status.<狀態> == '<選項>'。",
+    columns: [
+      { key: "name", label: "選項名稱", width: "22%" },
+      { key: "check", label: "檢定修正", type: "int", width: "80px", title: "主角所有檢定的加值，例如 -2" },
+      { key: "time", label: "耗時倍率", type: "value", width: "80px", expr: false, title: "主角行動的耗時乘上這個數，例如 0.5、2" },
+      { key: "$more", label: "持續與效果", type: "sub", note: selfNote, schema: () => [
+        { key: "lasts.time", label: "持續（時段）", short: "持續", type: "value", note: "可以寫運算式，例如 rand(1, 3)；時間到回到第一個選項" },
+        { key: "lasts.ticks", label: "持續（刻）", short: "持續", type: "value" },
+        effectsTable("per_slot", "每個時段的效果", "每跨一個時段套用一次，例如 self.status.生命 寫 -5（中毒扣血）。"),
+        effectsTable("on_expire", "時間到的效果", "持續時間到時套用（先回到第一個選項）。"),
+        { key: "disables", label: "停用的行動", short: "停用行動", type: "csv", placeholder: "行動 ID，用逗號分隔，例如 破甲斬擊",
+          note: "這些行動暫時不能用（列在「尚未解鎖」）" },
+      ] },
+    ],
+  };
+
+  // 狀態：數值狀態有上下限效果，標籤型狀態有選項；都在「更多…」小視窗
   const statusTable = () => ({
     key: "sheet.status", label: "狀態", type: "table",
-    note: "數值狀態可寫觸及下限／上限時的效果（例如生命歸零 → {\"self.status.傷勢\": \"瀕死\"}），效果路徑用 self. 代表帶著這個狀態的人。"
-      + "標籤型狀態的選項寫成 JSON，例如 [{\"name\": \"正常\"}, {\"name\": \"龍炎灼傷\", \"check\": -2, \"lasts\": {\"time\": 2}, "
-      + "\"per_slot\": {\"self.status.生命\": -5}, \"on_expire\": {}}]：lasts 是持續時間（time 時段、ticks 刻度），per_slot 是每跨一個時段的效果，"
-      + "on_expire 是時間到的效果（時間到先回到第一個選項）。",
+    note: "數值狀態例如生命、體力；標籤型狀態例如「異常狀態：正常／中毒／灼傷」，在「分級與效果」裡列選項。",
     columns: [
-      { key: "name", label: "名稱", width: "10%" },
-      { ...idCol, width: "9%" },
-      { key: "type", label: "類型", type: "select", options: [["tag", "標籤型"]], empty: "數值", width: "70px" },
-      { key: "min", label: "最小", type: "int", width: "56px", init: 0 },
-      { key: "max", label: "最大", type: "value", width: "64px", init: 100, title: "可以寫運算式，self 代表人物本身" },
-      { key: "init", label: "預設", type: "value", width: "64px", init: 0, title: "標籤型狀態寫選項名稱", expr: false },
+      { key: "name", label: "名稱", width: "12%" },
+      { ...idCol, width: "11%" },
+      { key: "type", label: "類型", type: "select", options: [["tag", "標籤型"]], empty: "數值", width: "80px" },
+      { key: "min", label: "最小", type: "int", width: "60px", init: 0 },
+      { key: "max", label: "最大", type: "value", width: "80px", init: 100, title: "可以寫運算式，self 代表人物本身" },
+      { key: "init", label: "預設", type: "value", width: "80px", init: 0, title: "標籤型狀態寫選項名稱", expr: false },
       { key: "hidden", label: "隱藏", type: "bool", width: "40px", title: "不在畫面上顯示" },
       { key: "chronicle", label: "大事記", type: "bool", width: "50px", title: "分級變化寫進大事記（預設不寫：狀態變化太頻繁）" },
-      { key: "tiers", label: "分級", type: "json", title: "[[門檻, 名稱], …]" },
-      { key: "options", label: "選項（標籤型，JSON）", type: "json" },
-      { key: "on_min", label: "觸及下限", type: "json", title: "效果 JSON，例如 {\"self.status.傷勢\": \"瀕死\"}" },
-      { key: "on_max", label: "觸及上限", type: "json", title: "效果 JSON" },
+      { key: "$more", label: "分級與效果", type: "sub", note: selfNote,
+        summary: (r) => (r.type === "tag" ? summaryOf([joinNames(r.options, (o) => o && o.name)])
+          : summaryOf([joinNames(r.tiers, (t) => Array.isArray(t) && t[1]), has(r.on_min) && "下限效果", has(r.on_max) && "上限效果"])),
+        schema: (row) => (row.type === "tag" ? [tagOptions] : [
+        tiersTable(),
+        effectsTable("on_min", "觸及下限的效果", "例如生命歸零：路徑 self.status.傷勢、值 瀕死（標籤型狀態直接寫選項名稱）。"),
+        effectsTable("on_max", "觸及上限的效果"),
+      ]) },
     ],
   });
 
@@ -613,6 +697,8 @@ const Editors = (() => {
       { key: "name", label: "世界名稱", optional: false },
       { key: "description", label: "簡介", type: "textarea", rows: 2, note: "顯示在劇本清單，不給說書人" },
       { key: "world", label: "世界觀", type: "textarea", rows: 6, optional: false, note: "每回合都會給說書人" },
+
+      { type: "section", label: "說書人", tab: "world", note: "說書人（AI）寫故事的方式。劇本可以再覆寫。" },
       { key: "narrator_style", label: "說書人口氣", type: "textarea", rows: 3 },
       { key: "narrator_person", label: "敘事人稱", type: "select", options: [["second", "第二人稱（用「你」稱呼主角）"]],
         empty: "第三人稱（預設）" },
@@ -622,17 +708,23 @@ const Editors = (() => {
         note: "接在內建的寫作規則後面，例如「人物說話帶點古風」「不要描寫血腥細節」" },
       { key: "away_text", label: "人物不在任何地點時的說法", placeholder: "不在附近",
         note: "告訴說書人某人不在場、也不在任何地點時用的說法，例如「不在城裡」「出海了」" },
+
+      { type: "section", label: "安排出場", tab: "world", note: "玩家從人物池把不在場的人叫來（不占回合）。劇本可以再覆寫。" },
       { key: "summon.enabled", label: "可以安排人物出場", type: "tri", yes: "可以", no: "不行",
-        note: "玩家從人物池把不在場的人叫來（不占回合）。沒設定時可以" },
+        note: "沒設定時可以" },
       { key: "summon.when", label: "安排出場的條件", type: "value",
         note: "運算式，npc 是要安排的人物，例如 npc.信任 >= 25；留空＝不限制" },
       { key: "summon.deny_text", label: "條件不成立時的說明", placeholder: "{npc.name}現在不會應你的安排而來" },
 
-      { type: "section", label: "曆法", tab: "calendar", note: "時段是一天切成的段落；有月份時一年天數＝各月天數相加。每個時段可以再分成幾個刻度（0＝不分）。" },
+      { type: "section", label: "時段與刻度", tab: "calendar", note: "時段是一天切成的段落（例如清晨、正午、黃昏、深夜），每個時段可以再分成幾個刻度（0＝不分）。" },
       { key: "calendar.time_slots", label: "時段（每行一個）", type: "lines", rows: 7, optional: false },
+      { key: "calendar.day_start", label: "第一個時段從幾點開始", type: "int", placeholder: "不對應真實時刻",
+        note: "0～23；時段平均分配一天 24 小時（畫面會顯示約略的時刻）。空白＝不對應時刻" },
       { key: "calendar.ticks", label: "每個時段的刻度數", type: "int", placeholder: 0, note: "0～999；例如 8，社交行動就能寫「耗時 2 刻」" },
       { key: "calendar.tick_unit", label: "刻度的單位", placeholder: "刻" },
-      { key: "calendar.time_mult", label: "耗時倍率（運算式）", type: "value", note: "所有行動的耗時再乘上這個值，例如 1.5 或依狀態計算" },
+      { key: "calendar.time_mult", label: "耗時倍率", type: "value", note: "所有行動的耗時再乘上這個值，例如 1.5 或依狀態計算" },
+
+      { type: "section", label: "曆法", tab: "calendar", note: "有月份時一年天數＝各月天數相加。" },
       { key: "calendar.era", label: "紀元名稱", placeholder: "例如：永寧" },
       { key: "calendar.months", label: "月份", type: "table",
         note: "季節從下方「季節與天氣」挑選。天氣權重可以覆寫這個月所屬季節的權重（通常留空）。",
@@ -657,14 +749,14 @@ const Editors = (() => {
       { key: "dice.fumble", label: "大失敗", placeholder: "min" },
       { key: "dice.show_chance", label: "顯示行動成功率", type: "bool", default: true },
 
-      { type: "section", label: "人物卡欄位", tab: "rules", note: "能力值、技能、狀態每個人物都有一套；關係值存在任兩人之間、有方向。分級是畫面上顯示的文字，例如 [[0, \"陌生\"], [15, \"友善\"]]。技能的成長公式（grow）請用 JSON 模式編輯。" },
+      { type: "section", label: "人物卡欄位", tab: "rules", note: "能力值、技能、狀態每個人物都有一套；關係值存在任兩人之間、有方向。分級是畫面上顯示的文字（例如好感 15 以上「友善」），在每一列最右邊的按鈕裡設定。" },
       statTable("sheet.attrs", "能力值"),
       statTable("sheet.skills", "技能"),
       statusTable(),
       statTable("sheet.relation", "關係值"),
       fieldTable("sheet.desc", "描述"),
 
-      { type: "section", label: "自訂欄位", tab: "rules", note: "地點、物品的文字欄位。" },
+      { type: "section", label: "地點與物品的自訂欄位", tab: "rules", note: "地點、物品除了名稱、描述以外的文字欄位，例如「氣味」「價格說明」。" },
       fieldTable("fields.location", "地點欄位"),
       fieldTable("fields.item", "物品欄位"),
 
@@ -678,7 +770,12 @@ const Editors = (() => {
         columns: [
           { key: "name", label: "名稱", width: "14%" },
           idCol,
-          { key: "exit", label: "退出行動（JSON）", type: "json", init: { name: "退出" }, title: "{\"name\": \"撤退\", \"cost\": {…}, \"fact\": \"…\"}" },
+          { key: "exit.name", label: "退出行動的名稱", width: "14%", init: "退出", title: "模式中一定會出現、一定成功的退出行動，例如「撤退」" },
+          { key: "$exit", label: "退出的代價與效果", type: "sub", schema: () => [
+            effectsTable("exit.cost", "代價", "退出時一定付出的代價，例如 player.status.體力 寫 -10。"),
+            effectsTable("exit.effects", "效果"),
+            { key: "exit.fact", label: "事實（給說書人）", short: "事實", type: "textarea", rows: 2, note: "例如「{player.name}狼狽地退出了戰鬥」" },
+          ] },
           { key: "exit_when", label: "自動退出條件", width: "20%" },
           { key: "time", label: "耗時（時段）", type: "int", width: "70px" },
           { key: "ticks", label: "耗時（刻）", type: "int", width: "70px" },
@@ -815,7 +912,7 @@ const Editors = (() => {
   const effectsTable = (key, label, note) => ({
     key, label, type: "table",
     note: note || "效果路徑例如 npc.信任、player.status.生命、player.skills.劍術、inv.治療藥水、flags.相識、rel.甲.乙.tags、npc.factions、mode、weather。值：數字＝加減；=運算式＝直接設定；其他文字＝加上運算式的結果；true／false＝設定旗標。mode 的值寫 {\"enter\": \"模式ID\"} 或 \"exit\"；weather 寫 {\"set\": \"暴風雪\", \"until\": {\"day\": \"time.day + 1\", \"slot\": 0}}（until 沒寫時只到下一個時段）或 null（解除）。",
-    keyed: { label: "效果路徑", width: "45%", mono: true },
+    keyed: { label: "效果路徑", width: "45%", mono: true, expr: true, exprCheck: false },
     columns: [{ key: "$value", label: "值", type: "value", exprCheck: false }],
   });
   const fx = (key, label, note) => {

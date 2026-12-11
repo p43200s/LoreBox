@@ -648,6 +648,31 @@ class WebUITests(unittest.TestCase):
         p.click('#scr-workshop #dlg-long button[value="ok"]')
         wait_file(lambda: world_json()["world"] == "大視窗寫的世界觀", "大視窗")
         self.no_errors(p)
+        # 規則：分級、標籤型狀態的選項與效果、模式的退出行動都在表格與小視窗裡編輯，不用手打 JSON
+        p.click('#scr-workshop #tabs [data-tab="rules"]')
+        attr = '#scr-workshop tr[data-fp="sheet.attrs.0"]'
+        p.wait(f"document.querySelector('{attr} .sub-btn')", 10)
+        self.assertEqual(p.js(f"document.querySelector('{attr} .sub-btn').textContent"), "孱弱・精悍・英勇・無雙")
+        self.assertEqual(p.js(f"[...{w}.querySelectorAll('#doc-body :is(textarea, input)')].filter(e => /^\s*[[{{]/.test(e.value)).length"), 0)
+        p.click(f"{attr} .sub-btn")
+        sub = "#scr-workshop dialog.sub[open]"
+        p.wait(f"document.querySelector('{sub} td[data-fp=\"tiers.1.1\"] input')", 5)
+        p.set_value(f'{sub} td[data-fp="tiers.1.1"] input', "強壯")
+        p.screenshot(SHOTS / "08_rules_tiers.png")
+        p.click(f"{sub} .btns button")
+        wait_file(lambda: world_json()["sheet"]["attrs"][0]["tiers"][1] == [35, "強壯"], "分級")
+        self.assertEqual(p.js(f"document.querySelector('{attr} .sub-btn').textContent"), "孱弱・強壯・英勇・無雙")
+        p.click('#scr-workshop tr[data-fp="sheet.status.2"] .sub-btn')            # 異常狀態（標籤型）
+        p.wait(f"document.querySelectorAll('{sub} tr[data-fp^=\"options.\"]').length === 3", 5)
+        p.click(f'{sub} tr[data-fp="options.1"] .sub-btn')                         # 龍炎灼傷：持續與效果
+        p.wait(f"document.querySelectorAll('{sub}').length === 2", 5)
+        self.assertEqual(p.js(f"document.querySelectorAll('{sub}')[1].querySelector('tr[data-fp^=\"per_slot.\"] input').value"), "self.status.生命")
+        p.screenshot(SHOTS / "08_rules_status_option.png")
+        p.js(f"document.querySelectorAll('{sub}')[1].close(); document.querySelector('{sub}').close()")
+        self.assertEqual(p.js(f"{w}.querySelector('td[data-fp=\"modes.0.exit.name\"] input').value"), "撤出龍巢")
+        self.assertIn("下限效果", p.js("document.querySelector('#scr-workshop tr[data-fp=\"sheet.status.0\"] .sub-btn').textContent")
+                      + "下限效果" * (not world_json()["sheet"]["status"][0].get("on_min")))
+        self.no_errors(p)
         # 換回赤焰龍谷
         p = self.ws_edit(_paths.WORLD)
         p.wait(f"{w}.querySelector('#val-summary').textContent.startsWith('驗證通過')", 10)

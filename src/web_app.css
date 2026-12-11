@@ -489,8 +489,12 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-workshop dialog { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 16px 20px; width: 380px; }
 #scr-workshop dialog::backdrop { background: var(--backdrop); }
 #scr-workshop dialog h3 { margin: 0 0 10px; color: var(--accent); font-size: 16px; }
-#scr-workshop dialog label { display: block; margin: 8px 0; font-size: 13px; }
-#scr-workshop dialog input, #scr-workshop dialog select { display: block; width: 100%; margin-top: 3px; padding: 3px 6px; }
+#scr-workshop dialog:not(.sub) label { display: block; margin: 8px 0; font-size: 13px; }
+#scr-workshop dialog:not(.sub) :is(input, select) { display: block; width: 100%; margin-top: 3px; padding: 3px 6px; }
+/* 表格裡的子表單（分級、效果、選項…） */
+#scr-workshop dialog.sub { width: min(900px, 92vw); max-height: 86vh; overflow-y: auto; background: var(--bg); }
+#scr-workshop dialog.sub > .small { margin: -4px 0 10px; }
+#scr-workshop button.sub-btn { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 #scr-workshop dialog .btns { text-align: right; margin-top: 12px; }
 #scr-workshop dialog .btns button { margin-left: 6px; }
 #scr-workshop #validation { border-top: 1px solid var(--line); background: var(--panel); padding: 5px 14px; display: flex; flex-wrap: wrap;
