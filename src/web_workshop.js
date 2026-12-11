@@ -114,6 +114,43 @@ const Forms = (() => {
         if (!Number.isInteger(n)) throw new Error(`${f.label || f.key}：必須是整數`);
         return n;
       };
+    } else if (t === "monthday" && f.months?.length) {
+      // [月, 日]（例如生日）：月份下拉＋日；舊的「一年中的第幾天」讀進來時換算成月／日
+      input = el("span", "monthday");
+      const sel = el("select");
+      const day = el("input");
+      day.type = "number";
+      day.min = 1;
+      let m = "", d = "";
+      if (Array.isArray(value)) [m, d] = value;
+      else if (Number.isInteger(value)) {
+        let rest = value;
+        m = 1;
+        while (m < f.months.length && rest > (f.months[m - 1].days || 0)) rest -= f.months[m - 1].days || 0, m++;
+        d = rest;
+      }
+      options(sel, [["", "（未設定）"], ...f.months.map((x, i) => [String(i + 1), x.name || `${i + 1} 月`])], String(m ?? ""));
+      day.value = d ?? "";
+      day.placeholder = "日";
+      input.append(sel, day);
+      get = () => {
+        if (sel.value === "" && day.value.trim() === "") return undefined;
+        const n = Number(day.value);
+        if (sel.value === "" || !Number.isInteger(n) || n < 1) throw new Error(`${f.label || f.key}：請選月份並填日（從 1 起）`);
+        const max = f.months[Number(sel.value) - 1].days;
+        if (Number.isInteger(max) && n > max) throw new Error(`${f.label || f.key}：${f.months[Number(sel.value) - 1].name || sel.value + " 月"}只有 ${max} 天`);
+        return [Number(sel.value), n];
+      };
+    } else if (t === "monthday") {   // 沒有月份：一年中的第幾天
+      input = el("input");
+      input.type = "number";
+      input.value = Array.isArray(value) ? "" : value ?? "";
+      get = () => {
+        if (input.value.trim() === "") return undefined;
+        const n = Number(input.value);
+        if (!Number.isInteger(n)) throw new Error(`${f.label || f.key}：必須是整數`);
+        return n;
+      };
     } else if (t === "bool") {
       input = el("input");
       input.type = "checkbox";
@@ -594,6 +631,10 @@ const Forms = (() => {
 
 const Editors = (() => {
   const slots = (ctx) => (ctx.world.calendar?.time_slots || []);
+  const monthsOf = (ctx) => (ctx.world.calendar?.months || []).filter((m) => m && typeof m === "object" && !Array.isArray(m));
+  // 生日：有月份時選月＋填日（存成 [月, 日]），沒有月份時填一年中的第幾天
+  const birthdayField = (ctx, extra) => ({ key: "birthday", type: "monthday", months: monthsOf(ctx), ...extra,
+    ...(monthsOf(ctx).length ? {} : { title: "世界沒有設定月份，填一年中的第幾天" }) });
   // 人物的描述欄位在 sheet.desc，地點與物品的自訂欄位在 fields.location／fields.item
   const idOf = (x) => (x && (x.id || makeId(x.name))) || "";
   const fieldDefs = (ctx, kind) => ((kind === "character" ? ctx.world.sheet?.desc : ctx.world.fields?.[kind]) || [])
@@ -615,7 +656,7 @@ const Editors = (() => {
     const defs = fieldDefs(ctx, kind);
     const key = kind === "character" ? "desc" : "fields";
     const out = [{ type: "section", label: title,
-      note: defs.length ? "欄位由世界設定的「" + (kind === "character" ? "人物卡欄位・描述" : "自訂欄位") + "」定義。"
+      note: defs.length ? "欄位由世界設定的「" + (kind === "character" ? "人物卡欄位・描述" : kind === "location" ? "地點的自訂欄位" : "物品的自訂欄位") + "」定義。"
         : "世界設定還沒有定義這類欄位。" }];
     for (const f of defs) {
       out.push({ key: `${key}.${idOf(f)}`, label: f.name || idOf(f), type: f.multiline ? "textarea" : "text",
@@ -784,8 +825,10 @@ const Editors = (() => {
       statTable("sheet.relation", "關係值"),
       fieldTable("sheet.desc", "描述"),
 
-      { type: "section", label: "地點與物品的自訂欄位", tab: "rules", note: "地點、物品除了名稱、描述以外的文字欄位，例如「氣味」「價格說明」。" },
+      { type: "section", label: "地點的自訂欄位", tab: "rules", note: "地點除了名稱、描述以外的文字欄位，例如「氣味」「危險程度」。" },
       fieldTable("fields.location", "地點欄位"),
+
+      { type: "section", label: "物品的自訂欄位", tab: "rules", note: "物品除了名稱、描述以外的文字欄位，例如「價格說明」「來歷」。" },
       fieldTable("fields.item", "物品欄位"),
 
       { type: "section", label: "陣營", tab: "factions", note: "人物可以加入多個陣營，第一個是主要陣營（戰鬥分邊、顯示用）。立場只要寫一邊，沒寫的是中立，同陣營一律是盟友；兩人的陣營之間同時有盟友與敵對時是「立場矛盾」。運算式可用 npc.stance 判斷人物對主角的立場。" },
@@ -819,7 +862,7 @@ const Editors = (() => {
       { key: "name", label: "名稱", optional: false },
       { key: "gender", label: "性別" },
       { key: "age", label: "開場年齡", type: "int", note: "會隨遊戲中的年份增長" },
-      { key: "birthday", label: "生日（一年中的第幾天）", type: "int" },
+      birthdayField(ctx, { label: "生日", note: "用來在遊戲中增長年齡；沒寫時算新年第一天" }),
       { key: "brief", label: "一行簡介", note: "人物多時，不在場或超過上限的人物只給說書人這一行" },
       { key: "minor", label: "配角", type: "bool", note: "不能當主角；不在場時不告訴說書人，在場時只給簡介與描述" },
       { key: "factions", label: "陣營", type: "multi", ordered: true, options: factionOpts(ctx),
@@ -860,7 +903,7 @@ const Editors = (() => {
       { key: "minor", label: "配角", type: "bool", width: "40px", title: "不能當主角；不在場時不告訴說書人，在場時只給簡介與描述" },
       { key: "gender", label: "性別", width: "52px" },
       { key: "age", label: "年齡", type: "int", width: "60px", title: "開場年齡，會隨遊戲中的年份增長" },
-      { key: "birthday", label: "生日", type: "int", width: "60px", title: "一年中的第幾天" },
+      birthdayField(ctx, { label: "生日", width: monthsOf(ctx).length ? "130px" : "60px" }),
       { key: "brief", label: "一行簡介", width: "220px", title: "人物多時，不在場或超過上限的人物只給說書人這一行" },
       { key: "factions", label: "陣營", type: "sub", summary: (r) => (r.factions || []).map((x) => factName[x] || x).join("、") || "（無）",
         schema: () => [{ key: "factions", label: "陣營", type: "multi", ordered: true, options: facts,
@@ -923,7 +966,7 @@ const Editors = (() => {
     const locs = ctx.locations;
     const slotOpts = slots(ctx).map((s, i) => [i, s]);
     // 有月份時用「月／日」（月份下拉），沒有月份時用「一年中的第幾天」
-    const months = (ctx.world.calendar?.months || []).filter((m) => m && typeof m === "object" && !Array.isArray(m));
+    const months = monthsOf(ctx);
     const date = months.length
       ? [{ key: "start.month", label: "月", type: "select", num: true, options: months.map((m, i) => [i + 1, m.name || `${i + 1} 月`]) },
         { key: "start.date", label: "日", type: "int" }]
@@ -936,7 +979,7 @@ const Editors = (() => {
 
       { type: "section", label: "出場人物", tab: "cast",
         note: "列出要出場的世界人物；整個清單留空時，世界的所有人物都出場。劇本專屬人物一律出場。"
-          + "「只在這個劇本改」可以換掉人物的年齡、簡介、陣營、行程等（例如多年後的續章）；要改更多欄位時，在「劇本專屬」建立同 ID 的人物。" },
+          + "「只在這個劇本改」可以換掉人物的年齡、簡介、陣營、行程等（例如多年後的續章）；要改更多欄位時，在「劇本專屬行動」分頁第二排建立同 ID 的人物。" },
       { key: "cast", label: "出場", type: "table",
         columns: [{ key: "id", label: "人物", type: "select", options: ctx.worldCharacters, width: "30%" },
           { key: "override", label: "只在這個劇本改", type: "sub",
@@ -1119,7 +1162,7 @@ const Editors = (() => {
     label: (e) => e.name || e.id || "（未命名）",
     blank: () => ({ name: "新事件", when: "false" }),
     item: (ctx) => [
-      { type: "section", label: "觸發", note: "每回合裁定後依序檢查。劇本事件與世界事件同 ID 時取代世界的。" },
+      { type: "section", label: "觸發", note: "每回合裁定後依序檢查。劇本專屬事件與世界事件同 ID 時取代世界的（工坊會提醒）。" },
       { key: "name", label: "名稱", optional: false },
       { key: "id", label: "ID（選填）", placeholder: "空白時從名稱產生" },
       { key: "kind", label: "類型", type: "select", options: [["forced", "必定觸發（forced）"], ["random", "隨機（random，需要機率）"]], empty: "依有沒有機率判斷" },
@@ -1583,7 +1626,7 @@ function renderTree() {
 
 // === 劇本分頁：左邊是劇本清單，編輯區上方是子分頁 ===
 const SCN_SUBS = [["basic", "基本與開場白"], ["cast", "出場與主角"], ["start", "開局"], ["endings", "結局"],
-  ["relations", "人際關係"], ["events", "劇本事件"], ["local", "劇本專屬"], ["continue", "章節接續"]];
+  ["relations", "人際關係"], ["local", "劇本專屬行動"], ["events", "劇本專屬事件"], ["continue", "章節接續"]];
 
 // 子分頁對應的檔案（劇本專屬預設打開劇本行動，其他專屬檔案在第二排選）
 function scnDoc(s, sub) {
@@ -1687,7 +1730,7 @@ function renderSubtabs(d) {
 
 async function deleteScenario(s) {
   await saver.flush();
-  if (!confirm(`刪除劇本「${s.name}」與它的所有專屬檔案（結局、人際關係、劇本事件、專屬人物與地點…）？\n\n進入編輯這個世界時已自動備份，需要時可以從備份找回。`)) return;
+  if (!confirm(`刪除劇本「${s.name}」與它的所有專屬檔案（結局、人際關係、劇本專屬事件、專屬人物與地點…）？\n\n進入編輯這個世界時已自動備份，需要時可以從備份找回。`)) return;
   try {
     const r = await api("/api/workshop/delete_scenario", { world: S.world, id: s.id });
     for (const k of [...S.hist.keys()]) if (k.startsWith(`${S.world}/scn_${s.id}.`) || k.startsWith(`${S.world}/scn_${s.id}__`)) S.hist.delete(k);
@@ -2495,8 +2538,33 @@ async function showHome() {
 async function fillHome() {
   const h = await api("/api/workshop/home");
   S.worlds = await api("/api/workshop/worlds");   // 複製世界的對話框要用
-  $("#home-worlds").replaceChildren(...(h.worlds.length ? h.worlds.map(worldRow)
-    : [el("p", "small", "（還沒有世界：按「＋ 新增世界」從空白範本開始，或匯入別人分享的世界）")]));
+  // 左邊世界清單、右邊選中世界的資訊與按鈕（雙擊清單直接進入編輯）
+  if (!h.worlds.some((w) => w.id === S.homeSel)) S.homeSel = h.worlds[0]?.id;
+  const list = el("div", "wlist");
+  const detail = el("div", "wdetail");
+  detail.id = "home-detail";
+  const pick = (w) => {
+    S.homeSel = w.id;
+    for (const c of list.children) c.classList.toggle("active", c.dataset.id === w.id);
+    detail.replaceChildren(...worldDetail(w));
+  };
+  for (const w of h.worlds) {
+    const row = el("div", "wcard");
+    row.dataset.id = w.id;
+    row.tabIndex = 0;
+    row.append(el("div", "title", w.name),
+      el("div", "small meta", `劇本 ${w.scenarios.length}・人物 ${w.characters}・地點 ${w.locations}`));
+    row.onclick = () => pick(w);
+    row.ondblclick = () => editWorld(w.id).catch((e) => alert(e.message));
+    row.onkeydown = (e) => { if (e.key === "Enter") row.ondblclick(); };
+    list.append(row);
+  }
+  if (h.worlds.length) {
+    $("#home-worlds").replaceChildren(list, detail);
+    pick(h.worlds.find((w) => w.id === S.homeSel));
+  } else {
+    $("#home-worlds").replaceChildren(el("p", "small", "（還沒有世界：按「＋ 新增世界」從空白範本開始，或匯入別人分享的世界）"));
+  }
   $("#home-trash").hidden = !h.trash.length;
   $("#trash-count").textContent = `（${h.trash.length}）`;
   $("#trash-list").replaceChildren(...h.trash.map((t) => {
@@ -2513,14 +2581,16 @@ async function fillHome() {
   }));
 }
 
-function worldRow(w) {
-  const row = el("div", "wcard");
-  row.dataset.id = w.id;
-  const info = el("div", "info");
-  info.append(el("div", "title", w.name));
-  if (w.description) info.append(el("div", "small clamp", w.description));
-  info.append(el("div", "small meta",
-    `劇本 ${w.scenarios.length}${w.scenarios.length ? `（${w.scenarios.join("、")}）` : ""}・人物 ${w.characters}・地點 ${w.locations}・最後修改 ${w.modified}`));
+// 右邊面板：世界的說明、內容統計與管理按鈕
+function worldDetail(w) {
+  const out = [el("h2", null, w.name)];
+  out.push(el("p", "desc", w.description || "（沒有說明）"));
+  const meta = el("dl", "meta");
+  for (const [k, v] of [["劇本", w.scenarios.length ? w.scenarios.join("、") : "（還沒有劇本）"],
+                        ["人物", String(w.characters)], ["地點", String(w.locations)], ["最後修改", w.modified], ["資料夾", w.id]]) {
+    meta.append(el("dt", null, k), el("dd", null, v));
+  }
+  out.push(meta);
   const btns = el("div", "wbtns");
   btns.append(
     homeButton("編輯", "primary", () => editWorld(w.id).catch((e) => alert(e.message))),
@@ -2530,8 +2600,8 @@ function worldRow(w) {
     homeButton("備份", null, () => api("/api/workshop/open_backups", { world: w.id }).catch((e) => alert(e.message)),
       "開啟這個世界的自動備份資料夾（data\\backups）"),
     homeButton("刪除", "del", () => deleteWorld(w)));
-  row.append(info, btns);
-  return row;
+  out.push(btns);
+  return out;
 }
 
 async function homeAct(name, body, msg) {

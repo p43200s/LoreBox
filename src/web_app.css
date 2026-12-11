@@ -258,6 +258,10 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-game .slots i.past { background: var(--line); }
 #scr-game .slots i.now { background: var(--soft-warn); outline: 1px solid var(--accent); }
 #scr-game .slots i b { position: absolute; left: 0; bottom: 0; top: 0; background: var(--accent); opacity: .55; }
+/* 有刻度時每格依刻度數加寬，並畫出刻度分隔線 */
+#scr-game .slots.ticked i { width: clamp(9px, calc(var(--ticks) * 3px + 2px), 40px); }
+#scr-game .slots.ticked i::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(to right, transparent 0 calc(100% / var(--ticks) - 1px), var(--tick-line, rgba(0,0,0,.28)) calc(100% / var(--ticks) - 1px) calc(100% / var(--ticks))); }
 #scr-game .ref-btn { border-color: transparent; background: none; color: var(--muted); padding: 1px 6px; }
 #scr-game .ref-btn:hover { color: var(--accent); }
 #scr-game .mode-badge { background: var(--soft-bad); color: var(--bad); border-color: var(--bad); border-radius: 10px; padding: 0 10px; font-size: 13px; }
@@ -413,12 +417,21 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-workshop #home .spacer { flex: 1; }
 #scr-workshop #home > p { max-width: 760px; }
 #scr-workshop #home .notice { background: var(--soft-warn); color: var(--accent); border-radius: 4px; padding: 6px 10px; font-size: 13px; margin: 0 0 12px; overflow-wrap: anywhere; }
-#scr-workshop .wcard { display: flex; align-items: center; gap: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
-  padding: 10px 14px; margin-bottom: 10px; }
-#scr-workshop .wcard .info { flex: 1; min-width: 0; }
-#scr-workshop .wcard .title { font-weight: bold; font-size: 15px; color: var(--accent); }
-#scr-workshop .wcard .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-#scr-workshop .wcard .wbtns { display: flex; gap: 6px; flex: none; }
+/* 工坊首頁：左邊世界清單，右邊選中世界的資訊 */
+#scr-workshop #home-worlds { display: flex; gap: 18px; align-items: flex-start; }
+#scr-workshop .wlist { width: 280px; flex: none; display: flex; flex-direction: column; gap: 6px; }
+#scr-workshop .wcard { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 8px 12px; cursor: pointer; }
+#scr-workshop .wcard:hover { border-color: var(--muted); }
+#scr-workshop .wcard.active { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+#scr-workshop .wcard .title { font-weight: bold; font-size: 15px; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#scr-workshop .wdetail { flex: 1; min-width: 0; max-width: 760px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 14px 18px;
+  position: sticky; top: 0; }
+#scr-workshop .wdetail h2 { margin: 0 0 8px; font-size: 18px; color: var(--accent); }
+#scr-workshop .wdetail .desc { white-space: pre-wrap; line-height: 1.6; max-height: 40vh; overflow-y: auto; margin: 0 0 12px; }
+#scr-workshop .wdetail .meta { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 0 0 14px; font-size: 13px; }
+#scr-workshop .wdetail .meta dt { color: var(--muted); }
+#scr-workshop .wdetail .meta dd { margin: 0; overflow-wrap: anywhere; }
+#scr-workshop .wdetail .wbtns { display: flex; flex-wrap: wrap; gap: 6px; }
 #scr-workshop #home-trash { margin-top: 18px; }
 #scr-workshop #home-trash summary { cursor: pointer; color: var(--muted); }
 #scr-workshop .trow { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
@@ -449,7 +462,7 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-workshop .form .field.wide > label { padding-top: 0; font-weight: bold; }
 #scr-workshop .form .field .note { grid-column: 2; }
 #scr-workshop .form .field.wide .note { grid-column: 1; }
-#scr-workshop .form .field.has-long { grid-template-columns: 170px 1fr auto; }
+#scr-workshop .form .field.has-long { grid-template-columns: 170px minmax(0, 860px) auto; justify-content: start; }
 #scr-workshop .form .field .expr-msg { grid-column: 2; }
 /* 運算式：即時檢查的錯誤、「{…}」可用名稱、「⤢」大視窗 */
 #scr-workshop .expr-bad { border-color: var(--bad) !important; text-decoration: underline wavy var(--bad); text-underline-offset: 3px; }
@@ -473,6 +486,10 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 .ac-pop .small { color: var(--muted); font-size: 12px; }
 #scr-workshop .form input[type=text], #scr-workshop .form input[type=number], #scr-workshop .form select, #scr-workshop .form textarea { width: 100%; padding: 3px 6px;
   border: 1px solid var(--line); border-radius: 3px; background: var(--input-bg); }
+/* 單獨一欄的輸入框不要拉到整個畫面寬：數字、下拉短一點，文字、多行文字到閱讀寬度為止（表格裡的格子不受影響） */
+#scr-workshop .form .field > :is(input[type=number], select) { max-width: 320px; }
+#scr-workshop .form .field > input[type=text] { max-width: 640px; }
+#scr-workshop .form .field > textarea { max-width: 860px; }
 #scr-workshop .form input:disabled { background: var(--bg); color: var(--muted); }
 #scr-workshop .form input[type=checkbox] { width: 16px; height: 16px; margin: 5px 0 0; }
 #scr-workshop .form textarea { resize: vertical; line-height: 1.5; }
@@ -529,6 +546,9 @@ input, select, textarea { background-color: var(--input-bg); color: var(--text);
 #scr-workshop .listedit .litem.active { background: var(--bg); border-color: var(--accent); }
 #scr-workshop .listedit .itemform { flex: 1; min-width: 0; }
 #scr-workshop .form .multi { display: flex; flex-wrap: wrap; gap: 2px 14px; padding-top: 3px; }
+#scr-workshop .monthday { display: inline-flex; gap: 4px; max-width: 100%; }
+#scr-workshop .monthday select { width: auto; flex: 1 1 auto; min-width: 0; }
+#scr-workshop .form .monthday > input[type=number] { width: 4.5em; flex: 0 0 auto; }
 #scr-workshop .form .multi label { font-size: 13px; white-space: nowrap; }
 #scr-workshop .form .multi input { margin: 0; vertical-align: -2px; }
 #scr-workshop dialog { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 16px 20px; width: 380px; }

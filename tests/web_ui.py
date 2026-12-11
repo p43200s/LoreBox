@@ -95,9 +95,15 @@ class WebUITests(unittest.TestCase):
         p.wait("document.querySelectorAll('#scr-workshop #home-worlds .wcard').length > 0", 10)
         return p
 
+    def home_btn(self, p, wid, sel):
+        """首頁：先在左邊清單選世界，再按右邊面板的按鈕。"""
+        p.click(f'#scr-workshop .wcard[data-id="{wid}"]')
+        p.wait(f"document.querySelector('#scr-workshop .wcard[data-id=\"{wid}\"]').classList.contains('active')", 5)
+        p.click(f"#scr-workshop #home-detail .wbtns {sel}")
+
     def ws_edit(self, wid):
         p = self.ws_home()
-        p.click(f'#scr-workshop .wcard[data-id="{wid}"] button.primary')
+        self.home_btn(p, wid, "button.primary")
         p.wait(f"!document.querySelector('#scr-workshop #frame').hidden && document.querySelector('#scr-workshop #world-title').textContent", 10)
         return p
 
@@ -269,9 +275,13 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(p.js(f"getComputedStyle({g}.querySelector('#rel-tip')).pointerEvents"), "none")
         p.screenshot(SHOTS / "05_game_reltip.png")
         p.js(f"{g}.querySelector('#npcs .ccard').dispatchEvent(new MouseEvent('mouseleave'))")
-        # 時段格子依天色上色（赤焰龍谷有 day_start），滑鼠提示有約略時刻
+        # 時段格子依天色上色（赤焰龍谷有 day_start），依刻度數畫分隔線，滑鼠提示是時段與刻度
         self.assertTrue(p.js(f"{g}.querySelector('#clock .slots i').className.includes('sky-')"))
-        self.assertIn("約 05:00", p.js(f"{g}.querySelector('#clock .slots i').title"))
+        self.assertTrue(p.js(f"{g}.querySelector('#clock .slots').classList.contains('ticked')"))
+        self.assertEqual(p.js(f"{g}.querySelector('#clock .slots i').title"), "清晨・4 刻")
+        self.assertRegex(p.js(f"{g}.querySelector('#clock .slots i.now').title"), r"第 \d+／4 刻$")
+        # 模型狀態在右邊，緊鄰「存檔」
+        self.assertEqual(p.js(f"{g}.querySelector('#engine').nextElementSibling.dataset.open"), "dlg-saves")
         # 右欄收合再展開（記在瀏覽器）；面板標題可折疊
         p.click('#scr-game .col[data-col="right"] .col-toggle')
         self.assertTrue(p.js(f"{g}.querySelector('#col-right').classList.contains('closed')"))
@@ -700,6 +710,11 @@ class WebUITests(unittest.TestCase):
         p.set_value(f'#scr-workshop td[data-fp="chars.{i}.age"] input', "120")
         chr_file = wdir / "chr_莉莉絲.json"
         wait_file(lambda: json.loads(appinfo.read_text(chr_file))["age"] == 120, "角色表的年齡")
+        # 生日：世界有月份時選月＋填日，存成 [月, 日]
+        bd = f'#scr-workshop td[data-fp="chars.{i}.birthday"] .monthday'
+        p.set_value(f"{bd} input", "15")
+        p.set_value(f"{bd} select", "3", "change")
+        wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("birthday") == [3, 15], "角色表的生日")
         p.click(f'#scr-workshop td[data-fp="chars.{i}.factions"] .sub-btn')
         p.wait(f"{w}.querySelector('dialog.sub[open] .multi label.primary')", 5)
         self.assertIn("（主要）", p.js(f"getComputedStyle({w}.querySelector('dialog.sub[open] .multi label.primary'), '::after').content"))
@@ -905,7 +920,7 @@ class WebUITests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, wdir, True)
         w = "document.querySelector('#scr-workshop')"
         p = self.ws_home()
-        p.click(f'#scr-workshop .wcard[data-id="{_paths.WORLD}"] .wbtns button:nth-child(3)')   # 複製
+        self.home_btn(p, _paths.WORLD, "button:nth-child(3)")   # 複製
         p.wait(f"{w}.querySelector('#dlg-new').open")
         self.assertEqual(p.js(f"{w}.querySelector('#new-from').value"), _paths.WORLD)
         self.assertEqual(p.js(f"{w}.querySelector('#new-name').value"), "赤焰龍谷的副本")
@@ -916,16 +931,16 @@ class WebUITests(unittest.TestCase):
         card = f'#scr-workshop .wcard[data-id="{wid}"]'
         p.wait(f"!!document.querySelector('{card}')", 10)
         p.js("window.prompt = () => '改名後'")
-        p.click(f"{card} .wbtns button:nth-child(2)")
+        self.home_btn(p, wid, "button:nth-child(2)")
         p.wait(f"document.querySelector('{card} .title').textContent === '改名後'", 10)
-        p.click(f"{card} .wbtns button:nth-child(4)")   # 匯出
+        self.home_btn(p, wid, "button:nth-child(4)")   # 匯出
         p.wait(f"{w}.querySelector('#home-msg').textContent.startsWith('已匯出')", 10)
         exported = _paths.DATA / "exports" / "改名後.zip"
         self.addCleanup(exported.unlink, True)
         self.assertTrue(exported.is_file())
         p.screenshot(SHOTS / "05_workshop_home_export.png")
         p.js("window.confirm = () => true")
-        p.click(f"{card} .wbtns button.del")
+        self.home_btn(p, wid, "button.del")
         p.wait(f"!document.querySelector('{card}') && !{w}.querySelector('#home-trash').hidden", 10)
         self.assertFalse(wdir.exists())
         p.js(f"{w}.querySelector('#home-trash').open = true")
@@ -933,7 +948,7 @@ class WebUITests(unittest.TestCase):
         p.click("#scr-workshop #trash-list .trow button")   # 還原
         p.wait(f"!!document.querySelector('{card}')", 10)
         self.assertTrue((wdir / "world.json").is_file())
-        p.click(f"{card} .wbtns button.del")
+        self.home_btn(p, wid, "button.del")
         p.wait(f"!document.querySelector('{card}')", 10)
         p.click("#scr-workshop #trash-list .trow button.del")
         p.wait(f"{w}.querySelector('#home-trash').hidden", 10)

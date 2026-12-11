@@ -494,7 +494,8 @@ function showRelTip(anchor, n, side) {
 
 function hideRelTip() { $("#rel-tip").hidden = true; }
 
-// 時段格子：世界有寫 day_start 時依每格的時刻上色（深夜 → 黎明 → 白天 → 黃昏），滑鼠移上去顯示約略時刻
+// 時段格子：世界有寫 day_start 時依每格的時刻上色（深夜 → 黎明 → 白天 → 黃昏）；
+// 每格依刻度數畫出分隔線，滑鼠移上去顯示時段與刻度
 function sky(hours) {
   const len = (hours.end - hours.start + 24) % 24 || 24;
   const mid = (hours.start + len / 2) % 24;
@@ -505,11 +506,16 @@ function renderClock(c) {
   const box = $("#clock");
   box.replaceChildren(el("span", "clock-text", view.time));
   const strip = el("span", "slots" + (c.slot_hours ? " sky" : ""));
+  const marks = c.ticks > 1 && c.ticks <= 24;   // 刻度太多時分隔線會糊成一片，只畫進度
+  if (marks) strip.style.setProperty("--ticks", c.ticks);
+  if (marks) strip.classList.add("ticked");
   c.slots.forEach((s, i) => {
     const cell = el("i", i < c.slot_index ? "past" : i === c.slot_index ? "now" : "");
     const h = c.slot_hours?.[i];
     if (h) cell.classList.add("sky-" + sky(h));
-    cell.title = h ? `${s}・約 ${h.text}` : s;
+    cell.title = !c.ticks ? s
+      : i === c.slot_index ? `${s}・第 ${c.tick}／${c.ticks} ${c.tick_unit}`
+      : `${s}・${c.ticks} ${c.tick_unit}`;
     if (i === c.slot_index && c.ticks) {   // 目前的時段：刻度畫成進度
       const fill = el("b");
       fill.style.width = Math.round((c.tick / c.ticks) * 100) + "%";

@@ -236,6 +236,7 @@ class Scenario:
     modes: dict[str, dict] = field(default_factory=dict)  # 模式：id -> 定義
     fields: dict[str, list[dict]] = field(default_factory=dict)   # 地點、物品的自訂欄位
     factions: dict[str, dict] = field(default_factory=dict)       # 陣營：id -> 定義（依 world.json 的順序）
+    overrides: list[str] = field(default_factory=list)   # 劇本取代了世界同名的項目（「事件「新事件」」），給工坊提醒
     fingerprint: str = ""   # 這個劇本讀到的世界檔內容的雜湊（存檔記下，讀檔時判斷世界有沒有改過）
     _refs_cache: dict = field(default_factory=dict, repr=False)
     _calendar: Calendar | None = field(default=None, repr=False)
@@ -567,12 +568,19 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool) -> Sc
     modes = {m["id"]: m for m in _named(assign_ids(world.get("modes", []), "world.json modes", errors))}
     factions = {f["id"]: f for f in _named(assign_ids(world.get("factions", []), "world.json factions", errors))}
 
+    overrides: list[str] = []
+    list_label = {"events": "事件", "actions": "行動", "items": "物品", "keywords": "關鍵字"}
+
     def lst(kind: str) -> list:
         base = r.read(wroot / file_name(kind), [], optional=True) if kind in WORLD_LISTS else []
         extra = r.read(wroot / file_name(kind, sub), [], optional=True)
         if kind != "relations":
             assign_ids(base, file_name(kind), errors)
             assign_ids(extra, file_name(kind, sub), errors)
+            if isinstance(base, list) and isinstance(extra, list):
+                ids = {b.get("id") for b in base if isinstance(b, dict)}
+                overrides.extend(f"{list_label[kind]}「{e.get('name') or e.get('id')}」" for e in extra
+                                 if isinstance(e, dict) and e.get("id") in ids)
         return _merge_by_id(base, extra, errors, f"{kind}.json")
 
     relations = lst("relations")
@@ -629,7 +637,7 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool) -> Sc
 
     scen = Scenario(scenario_id, wroot, meta, sheet, actions, events, characters, keywords, errors,
                     world_id=world_id, world=world, relations=relations, items=items, modes=modes, fields=fields,
-                    factions=factions, fingerprint=r.fingerprint())
+                    factions=factions, fingerprint=r.fingerprint(), overrides=overrides)
     _validate(scen, sc)   # 載入階段有錯也照樣檢查，錯誤一次列完
     if scen.errors:
         raise ValueError(f"劇本「{scenario_id}」有 {len(scen.errors)} 個錯誤：\n  - " + "\n  - ".join(scen.errors))
@@ -1337,9 +1345,10 @@ def _check_keyword(scen: Scenario, entry: dict, e: list[str]) -> None:
 # === 提醒（不影響遊玩，但可能是創作者沒注意到的問題）===
 
 def scenario_warnings(scen: Scenario) -> list[str]:
-    """劇本能載入，但可能不是創作者想要的：走不到的地點、下一章會無聲消失的同行者。"""
+    """劇本能載入，但可能不是創作者想要的：走不到的地點、下一章會無聲消失的同行者、取代了世界同名項目的劇本專屬項目。"""
     import game_geo as geo
-    out: list[str] = []
+    out: list[str] = [f"劇本專屬的{o}和世界的同名，會取代世界的那一個（刻意的話可以不理會，否則請改名）"
+                      for o in scen.overrides]
     if geo.has_map(scen):
         starts = {scen.meta["start"]["location"], *(p.get("location") for p in scen.playable if p.get("location"))}
         table = geo.edges(scen)

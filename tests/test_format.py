@@ -94,6 +94,12 @@ class ValidationRobustnessTest(unittest.TestCase):
         edit(self.data, "scn_屠龍遠征.json", lambda m: {**m, "cast": [c for c in m["cast"] if c != "艾德蒙"]})
         ch2 = load_scenario(self.data, f"{W}.屠龍遠征")
         self.assertTrue(any("集結啟程" in w and "艾德蒙" in w for w in scenario_warnings(ch2)))
+        # 劇本專屬事件和世界事件同名：會無聲取代世界的，提醒創作者
+        world_event = json.loads((self.data / "worlds" / W / "events.json").read_text(encoding="utf-8"))[0]
+        (self.data / "worlds" / W / "scn_集結啟程__events.json").write_text(json.dumps(
+            [{"name": world_event["name"], "when": "false"}], ensure_ascii=False), encoding="utf-8")
+        scen = load_scenario(self.data, SID)
+        self.assertTrue(any(f"事件「{world_event['name']}」" in w and "取代" in w for w in scenario_warnings(scen)))
 
 
 class CardRefsTest(unittest.TestCase):
