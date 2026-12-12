@@ -234,7 +234,7 @@ def delete(data_dir: Path, world: str, rel: str) -> None:
         raise WorkshopError(f"這種檔案不能刪除：{rel}")
     if not p.is_file():
         raise WorkshopError(f"找不到檔案：{rel}")
-    p.unlink()
+    appinfo.remove_file(p)
     if info["kind"] == "character" and not (world_dir(data_dir, world) / file_name("character", None, info["id"])).exists() \
             and not any(world_dir(data_dir, world).glob(f"scn_*__chr_{info['id']}.json")):
         _drop_from_order(data_dir, world, "characters", info["id"])
@@ -254,7 +254,7 @@ def delete_scenario(data_dir: Path, world: str, sid: str) -> list[str]:
     if not any(p.name == file_name("scenario", sid) for p in files):
         raise WorkshopError(f"找不到劇本：{sid}")
     for p in files:
-        p.unlink()
+        appinfo.remove_file(p)
     _drop_from_order(data_dir, world, "scenarios", sid)
     after = []
     for p in sorted(world_dir(data_dir, world).glob("scn_*.json")):

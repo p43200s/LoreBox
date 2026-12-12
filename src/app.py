@@ -1350,7 +1350,7 @@ class Handler(BaseHTTPRequestHandler):
             p = self.save_path(body)
             if p is None:
                 return self.error("找不到存檔")
-            p.unlink()
+            appinfo.remove_file(p)
             return self.send_json({"ok": True})
         if path == "/api/new":
             sid = body.get("scenario") or (g.scen.id if g else "")

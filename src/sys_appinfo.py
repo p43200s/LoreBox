@@ -93,6 +93,19 @@ def replace_file(tmp: Path, path: Path, wait: float = 2.0) -> None:
             time.sleep(0.05)
 
 
+def remove_file(path: Path, wait: float = 2.0) -> None:
+    """刪檔；檔案剛好被別的程式開著（防毒軟體掃描、剛寫完的存檔還沒放開）時短暫重試，同 replace_file。"""
+    end = time.monotonic() + wait
+    while True:
+        try:
+            path.unlink()
+            return
+        except PermissionError:
+            if time.monotonic() > end:
+                raise
+            time.sleep(0.05)
+
+
 def read_text(path: Path, encoding: str = "utf-8", wait: float = 2.0) -> str:
     """讀文字檔；檔案剛好正在被取代（Windows 的 PermissionError）時短暫重試。"""
     end = time.monotonic() + wait
