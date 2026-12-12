@@ -15,7 +15,7 @@
                             "description": "天氣權重 {天氣名稱: 相對比例}；天氣名稱就是這裡出現過的名字（權重 0＝不會骰到，但可用於地點固定天氣與天氣覆寫）"},
         "effects": {
             "type": "object",
-            "description": "效果：鍵是效果路徑（player.<能力值>、player.skills.<技能>、player.status.<狀態>、npc.…、npcs.<人物>.…、rel.<甲>.<乙>.<關係值或 tags>、inv.<物品>、flags.<名稱>、mode、weather、spawn）。spawn 的值是 {敵人: 數量}（生成雜兵並進入戰鬥）。weather 的值是 {\"set\": 天氣, \"until\": {\"day\", \"slot\"}} 或 null。狀態本身的效果（per_slot、on_expire、on_min、on_max）另可用 self.<能力值>、self.skills.<技能>、self.status.<狀態>、self.factions，但不能用 npc.",
+            "description": "效果：鍵是效果路徑（player.<能力值>、player.skills.<技能>、player.status.<狀態>、npc.…、npcs.<人物>.…、rel.<甲>.<乙>.<關係值或 tags>、inv.<物品>、flags.<名稱>、mode、weather、spawn、ambush）。spawn 的值是 {敵人: 數量}（生成雜兵並進入戰鬥）；ambush 是 true 時敵方在進入戰鬥的這一回合立刻出手（偷襲）。weather 的值是 {\"set\": 天氣, \"until\": {\"day\", \"slot\"}} 或 null。狀態本身的效果（per_slot、on_expire、on_min、on_max）另可用 self.<能力值>、self.skills.<技能>、self.status.<狀態>、self.factions，但不能用 npc.",
             "additionalProperties": {
                 "anyOf": [
                     {"type": ["number", "string", "boolean", "null"]},

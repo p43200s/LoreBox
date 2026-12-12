@@ -439,22 +439,29 @@ def choose(scen: Scenario, state: dict, uid: str, rng: random.Random) -> tuple[s
     return None
 
 
+def _order(scen: Scenario, state: dict, us: list[str], rng) -> list[str]:
+    return sorted(us, key=lambda u: -_initiative(scen, state, u, rng))
+
+
 def round_(scen: Scenario, state: dict, rng: random.Random, deltas: list[dict]) -> None:
-    """主角出手之後：同行者出招（有指揮照指揮，否則自動），再換敵方；同一順位依先攻排序。
-    敵方超過 enemy_actions 的照樣結算，事實合併成一句。用過的指揮清除。"""
-    t = tmp(state)
-    order = lambda us: sorted(us, key=lambda u: -_initiative(scen, state, u, rng))  # noqa: E731
+    """主角出手之後：同行者出招（有指揮照指揮，否則自動），再換敵方；同一順位依先攻排序。用過的指揮清除。"""
     pid = state["player"]["id"]
-    allies = order([u for u in sides(scen, state)["ally"] if u != pid])
-    for uid in allies:
+    for uid in _order(scen, state, [u for u in sides(scen, state)["ally"] if u != pid], rng):
         if active(scen, state) and standing(scen, state, uid) and uid in units(scen, state):
             pick = choose(scen, state, uid, rng)
             if pick:
                 use_move(scen, state, uid, pick[0], pick[1], rng, deltas)
     state["orders"] = {}
+    enemies_act(scen, state, rng, deltas)
+
+
+def enemies_act(scen: Scenario, state: dict, rng: random.Random, deltas: list[dict]) -> None:
+    """敵方依先攻出手（回合結算的後半；偷襲時在進入戰鬥的那一回合單獨執行）。
+    超過 enemy_actions 的照樣結算，事實合併成一句。"""
+    t = tmp(state)
     limit = scen.combat["enemy_actions"]
     acted, extra = 0, {"n": 0, "damage": {}}
-    for uid in order(sides(scen, state)["enemy"]):
+    for uid in _order(scen, state, sides(scen, state)["enemy"], rng):
         if not (active(scen, state) and standing(scen, state, uid) and uid in units(scen, state)):
             continue
         pick = choose(scen, state, uid, rng)

@@ -400,6 +400,9 @@ def apply_effects(scen: Scenario, state: dict, ctx: dict, effects: dict, rng: ra
         if path == "spawn":
             combat.spawn(scen, state, ctx, value, rng, where)
             continue
+        if path == "ambush":   # 偷襲：這一回合（剛進入戰鬥）敵方立刻出手，在回合結尾結算
+            combat.tmp(state)["ambush"] = bool(value)
+            continue
         container, key, owner, full, who, whom, cid = _resolve_path(scen, state, ctx, path, where)
 
         if owner == "override":
@@ -1102,8 +1105,6 @@ def _builtin_before(scen: Scenario, state: dict, action: dict, kind: str, rid: s
         chronicle(scen, state, text)
     elif b == "exit":
         state["mode"] = None
-    elif b == "cover":
-        facts.append(combat.cover(state, state["player"]["id"], rid))
     return None
 
 
@@ -1183,14 +1184,16 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
     elif action.get("check"):
         check = run_check(scen, state, action, target, ctx, rng, where)
         oc = check["outcome"]
-        block = action.get(oc) or action["success" if oc in ("crit", "success") else "failure"]
+        block = action.get(oc) or action.get("success" if oc in ("crit", "success") else "failure") or {}
     else:
         block = action
-    if action.get("builtin") == "retreat":   # 撤退：沒有檢定或檢定成功時把同伴拖離戰場
-        if check is None or check["outcome"] in ("crit", "success"):
-            facts.append(combat.withdraw(scen, state, rid))
-        else:
-            facts.append(f"{state['player']['name']}沒能把{state['npcs'][rid]['name']}拖離戰場")
+    ok = check is None or check["outcome"] in ("crit", "success")
+    if action.get("builtin") == "retreat":   # 撤退、掩護：沒有檢定或檢定成功時才生效（世界可以替它們加上檢定）
+        facts.append(combat.withdraw(scen, state, rid) if ok
+                     else f"{state['player']['name']}沒能把{state['npcs'][rid]['name']}拖離戰場")
+    elif action.get("builtin") == "cover":
+        facts.append(combat.cover(state, state["player"]["id"], rid) if ok
+                     else f"{state['player']['name']}沒能趕到{state['npcs'][rid]['name']}身前")
     apply_effects(scen, state, ctx, block.get("effects", {}), rng, deltas, where)
     grow_skill(scen, state, action, target, check["outcome"] if check else None, ctx, rng, deltas)
     if block.get("fact"):
@@ -1231,6 +1234,8 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
     if weather_now != weather_before and weather_now:
         facts.append(f"天氣由「{weather_before}」轉為「{weather_now}」" if weather_before else f"天氣：{weather_now}")
 
+    if tmp.pop("ambush", False) and not fighting and combat.active(scen, state):   # 偷襲：敵方先出手
+        combat.enemies_act(scen, state, rng, deltas)
     flush_combat()
     _update_focus(state, kind, rid, action.get("builtin"))
     _mode_auto_exit(scen, state, rng)

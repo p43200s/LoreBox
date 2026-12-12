@@ -784,7 +784,7 @@ def _check_id_list(value, valid, label: str, where: str, errors: list[str]) -> N
 
 def effect_target(scen: Scenario, path: str) -> tuple[str, str] | None:
     """效果路徑 → (分組, 欄位)；分組：attrs、skills、status、relation、tags、inv、flags、override、mode、weather。
-    無效時回傳 None。
+    無效時回傳 None。spawn（生成敵人）、ambush（偷襲：敵方立刻出手）也是一個分組。
     player.<能力值>  player.skills.<技能>  player.status.<狀態>
     npc.<能力值或關係值>  npc.skills.<技能>  npc.status.<狀態>（npc 換成 npcs.<人物> 同理；npcs.<人物>.override 為位置覆寫）
     player.factions  npc.factions  npcs.<人物>.factions（加入、退出陣營）
@@ -793,7 +793,7 @@ def effect_target(scen: Scenario, path: str) -> tuple[str, str] | None:
     只能用在狀態本身的效果（per_slot、on_expire、on_min、on_max），由 _check_effects 的 own 把關"""
     parts = path.split(".")
     root, rest = parts[0], parts[1:]
-    if root in ("mode", "weather", "spawn"):
+    if root in ("mode", "weather", "spawn", "ambush"):
         return (root, root) if not rest else None
     if root == "flags":
         return ("flags", rest[0]) if len(rest) == 1 else None
@@ -866,6 +866,11 @@ def _check_effects(scen: Scenario, effects: dict, where: str, errors: list[str],
             _check_weather_effect(scen, value, f"{where} 的 weather", errors)
         elif group == "spawn":
             _check_spawn_effect(scen, value, f"{where} 的 spawn", errors)
+        elif group == "ambush":
+            if scen.combat is None:
+                errors.append(f"{where} 的 ambush：world.json 沒有 combat（戰鬥設定）")
+            elif not isinstance(value, bool):
+                errors.append(f"{where} 的 ambush（偷襲）：必須是 true 或 false")
         elif group == "status" and is_tag(scen.status_defs[key]):
             if not tag_option(scen.status_defs[key], value):
                 errors.append(f"{where}：「{path}」的值必須是狀態「{key}」的選項之一")
@@ -1301,8 +1306,8 @@ def _check_action(scen: Scenario, a: dict, default_dice: str, e: list[str]) -> N
             if oc in a:
                 check_keys(a[oc], OUTCOME_KEYS, f"{where} 的 {oc}", e)
                 _check_outcome(scen, a[oc], f"{where} 的 {oc}", e)
-        if "success" not in a or "failure" not in a:
-            e.append(f"{where}：有 check 時必須同時定義 success 與 failure")
+        if ("success" not in a or "failure" not in a) and a.get("builtin") not in ("cover", "retreat"):
+            e.append(f"{where}：有 check 時必須同時定義 success 與 failure")   # 掩護、撤退：成敗由程式處理，結果區塊選填
         if "effects" in a or "fact" in a:
             e.append(f"{where}：有 check 時，effects 與 fact 要寫在 success、failure 等結果裡")
     else:

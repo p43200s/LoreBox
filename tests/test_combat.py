@@ -54,6 +54,7 @@ def setup_world(data, **combat_extra):
     edit(data, "actions.json", lambda a: a + [
         {"name": "吹哨", "target": "here", "time": 0, "effects": {"spawn": {"山賊": "2 + 1"}}},
         {"name": "叫傭兵", "target": "here", "time": 0, "effects": {"spawn": {"傭兵": 1}}},
+        {"name": "中埋伏", "target": "here", "time": 0, "effects": {"spawn": {"山賊": 2}, "ambush": True}},
         {"name": "喝藥", "target": "self", "time": 0, "modes": ["龍巢決戰"], "effects": {"player.status.生命": 10}},
     ])
 
@@ -183,6 +184,25 @@ class CombatTests(unittest.TestCase):
         self.assertIn("亞瑟把莉莉絲拖離了戰場", res["facts"])
         self.assertNotIn(ALLY, combat.units(self.scen, self.st))
         self.assertTrue(self.st["npcs"][ALLY]["alive"])
+
+    def test_ambush(self):
+        """偷襲：進入戰鬥的這一回合敵人就出手（沒寫 ambush 時這一回合敵人不出手，見 test_spawn_enters_combat）。"""
+        ally0 = self.hp(ALLY)
+        res = self.act("中埋伏", "here")
+        self.assertEqual(sum(f.count("使出「短刀」") for f in res["facts"]), 2)
+        self.assertEqual((100 - self.hp(P)) + (ally0 - self.hp(ALLY)), 2 * 4)
+        self.assertNotIn("ambush", combat.tmp(self.st))
+        res = self.act("_招式_斬擊", "foe:山賊#1")                           # 之後照常：主角、同行者、敵方
+        self.assertEqual(res["facts"][0], "亞瑟對山賊甲使出「斬擊」，造成 30 點傷害")
+
+    def test_cover_with_check(self):
+        """世界替內建的掩護加上檢定：失敗時沒有掩護。"""
+        edit(self.data, "actions.json", lambda a: a + [{"name": "掩護", "check": {"dc": 99, "crit": "none"}}])
+        self.scen = load_scenario(self.data, SID)
+        self.spawn()
+        res = self.act("掩護", f"npc:{ALLY}")
+        self.assertIn("亞瑟沒能趕到莉莉絲身前", res["facts"])
+        self.assertFalse(any("挺身擋在" in f for f in res["facts"]))
 
     def test_on_defeat_captured(self):
         edit(self.data, f"chr_{ALLY}.json", lambda c: c.update(on_defeat="captured"))
