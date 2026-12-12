@@ -16,7 +16,8 @@ state = {
     "fired_events": [...],
     "chronicle": [{"turn", "when", "text"}],   # 大事記（規則產生，永不遺失）
     "focus": ["<人物id>"],                      # 焦點：正在和誰說話（對人物行動時自動設定）
-    "mode": {"id", "with": [{"id", "side"}], "since"} 或 None,   # 目前的模式；None＝探索
+    "mode": {"id", "with": [{"id", "side"}], "since", "combat"?, "withdrawn"?} 或 None,   # 目前的模式；None＝探索
+    "foes": {"<範本>#<n>": {...}},              # 戰鬥中的雜兵、"orders" 指揮、"graveyard" 墓地：見 game_combat.py
     "summons": [{"npc", "reason"}],            # 安排出場：下一回合開始時人物來到主角所在地（送出前可取消）
     "send_offs": [{"npc", "reason"}],          # 手動送客：下一回合開始時臨時出場的人物離開（送出前可取消）
     "weather": {"<區域>": {"id": "晴", "until": {"day", "slot"} 或 None}},
@@ -48,7 +49,7 @@ def _values(scen: Scenario, card: dict, group: str) -> dict:
 def _holder(scen: Scenario, cid: str, card: dict) -> dict:
     return {"id": cid, "name": card.get("name", cid), **_values(scen, card, "attrs"),
             "skills": _values(scen, card, "skills"), "status": _values(scen, card, "status"),
-            "factions": list(card.get("factions") or [])}
+            "factions": list(card.get("factions") or []), "alive": True}
 
 
 def empty_legacy() -> dict:
@@ -89,6 +90,7 @@ def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", lega
         "focus": [],
         "mode": None,
         "summons": [],
+        "foes": {}, "orders": {}, "graveyard": [],
         "send_offs": [],
         "weather": {WORLD_AREA: {"id": "", "until": None}},
         "timers": {},
@@ -345,6 +347,9 @@ def refresh_npc_locations(scen: Scenario, state: dict) -> None:
     sname = slot_name(scen, state)
     party = set(state.get("party", []))
     for cid, npc in state["npcs"].items():
+        if not npc.get("alive", True):   # 死者不再出現在任何地方
+            npc["location"] = "away"
+            continue
         if cid in party:
             npc.pop("override", None)
             npc["location"] = state["location"]
@@ -375,8 +380,8 @@ def release_on_leave(scen: Scenario, state: dict, left: str) -> list[str]:
 
 
 def present_npcs(state: dict) -> list[str]:
-    """在場人物：人在主角所在地（同行者由 refresh_npc_locations 保證和主角同地）。"""
-    return [cid for cid, n in state["npcs"].items() if n["location"] == state["location"]]
+    """在場人物：人在主角所在地（同行者由 refresh_npc_locations 保證和主角同地）。死者不算。"""
+    return [cid for cid, n in state["npcs"].items() if n["location"] == state["location"] and n.get("alive", True)]
 
 
 # === 同行 ===
@@ -396,9 +401,9 @@ def leave_party(scen: Scenario, state: dict, cid: str) -> None:
 
 
 def absent_npcs(state: dict) -> list[str]:
-    """不在場的出場人物（「不在場人物」選單）。"""
+    """不在場的出場人物（「不在場人物」選單）。死者不算（在墓地）。"""
     here = set(present_npcs(state))
-    return [cid for cid in state["npcs"] if cid not in here]
+    return [cid for cid, n in state["npcs"].items() if cid not in here and n.get("alive", True)]
 
 
 # === 運算式 ===
@@ -436,6 +441,7 @@ def build_ctx(scen: Scenario, state: dict, target: str | None = None, new_day: b
         "target": target or "",
         "party": list(state.get("party", [])),   # 同行者的 id：'莉莉絲' in party
         "mode": mode["id"] if mode else "",
+        "foes": {"count": sum(1 for f in state.get("foes", {}).values() if f.get("out") is None)},   # 還在場上的雜兵
         "legacy": {"ending": leg.get("ending", ""), "flags": Flags(leg.get("flags") or {})},
         "turn": state["turn"],
     }

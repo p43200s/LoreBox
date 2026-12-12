@@ -19,7 +19,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 用 -I 執行時也找得到 _paths
 import _paths  # noqa: E402
 
-UNIT = ["test_format", "test_rules", "test_engine", "test_sheet", "test_memory_workshop", "test_config", "test_models", "test_server"]
+UNIT = ["test_format", "test_rules", "test_engine", "test_combat", "test_sheet", "test_memory_workshop", "test_config", "test_models", "test_server"]
 
 
 def run_unittests(names: list[str], failfast: bool = False) -> bool:

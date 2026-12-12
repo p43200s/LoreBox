@@ -37,10 +37,11 @@ from game_chrono import Calendar
 from game_expr import ExprError, compile_expr, parse_dice, _TEMPLATE_RE
 
 # 行動的對象類別（決定出現在哪個選單）。target 也可以寫成清單，例如內建的「檢視」適用多種對象
-TARGET_KINDS = ("self", "skill", "here", "npc", "absent", "item", "object", "exit", "any")
+# enemy、ally 只在戰鬥中有對象：參戰的敵方（雜兵與對手）、主角身邊參戰的同伴
+TARGET_KINDS = ("self", "skill", "here", "npc", "absent", "item", "object", "exit", "enemy", "ally", "any")
 # 內建行動的種類：引擎依 builtin 決定特殊處理，而不是依 id
 BUILTINS = {"look": None, "go": "exit", "take": "object", "drop": "item", "wait": "here",
-            "invite": "npc", "dismiss": "npc", "other": None}   # 值：這種內建行動必須的 target（None＝不限）
+            "invite": "npc", "dismiss": "npc", "cover": "ally", "retreat": "ally", "other": None}   # 值：這種內建行動必須的 target（None＝不限）
 # 內建行動的預設欄位（實際效果寫在 game_rules 的 _builtin_before）。每個世界都有；
 # 世界或劇本寫同 id（＝name）的行動時只覆蓋有寫的欄位，寫 "disabled": true 可以拿掉（「其他」不能拿掉）
 BUILTIN_ACTIONS = (
@@ -54,6 +55,10 @@ BUILTIN_ACTIONS = (
      "target": "npc", "time": 0},
     {"name": "分道揚鑣", "builtin": "dismiss", "hint": "請同行的夥伴離開隊伍，對方會留在目前的地點",
      "target": "npc", "time": 0},
+    {"name": "掩護", "builtin": "cover", "hint": "戰鬥中護在同伴身前，這一回合敵人對他的攻擊改由主角承受",
+     "target": "ally"},
+    {"name": "撤退", "builtin": "retreat", "hint": "戰鬥中把倒下或受傷的同伴拖離戰場，之後敵人不會再攻擊他",
+     "target": "ally"},
     {"name": "其他", "builtin": "other", "hint": "不屬於上述任何一種的行動、對話或觀察",
      "target": ["self", "here", "npc", "absent", "item", "object", "exit"], "time": 0},
 )
@@ -241,7 +246,8 @@ def _named(entries: list) -> list[dict]:
 SHEET_GROUPS = ("desc", "status", "attrs", "skills", "relation")
 STAT_GROUPS = ("status", "attrs", "skills", "relation")
 # 存在 state 人物資料裡的固定鍵，不能拿來當能力值 id
-_HOLDER_KEYS = ("id", "name", "location", "home", "age", "skills", "status", "override", "tags", "factions", "stance")
+_HOLDER_KEYS = ("id", "name", "location", "home", "age", "skills", "status", "override", "tags", "factions", "stance",
+                "alive", "enemy", "out")
 
 
 @dataclass

@@ -236,6 +236,7 @@ def reconcile(scen: Scenario, state: dict) -> list[str]:
         for k, sd in scen.attr_defs.items():
             if k not in h:
                 h[k] = stat_init(sd)
+        h.setdefault("alive", True)
 
     # 地點
     if state.get("location") not in locs:
@@ -260,12 +261,12 @@ def reconcile(scen: Scenario, state: dict) -> list[str]:
         t["tick"] = ticks - 1
 
     # 引用人物、物品、模式的其他欄位
-    alive = set(npcs)
+    alive = {c for c, h in npcs.items() if h.get("alive", True)}
     state["party"] = [c for c in state.get("party", []) if c in alive]
     state["focus"] = [c for c in state.get("focus", []) if c in alive]
     for key in ("summons", "send_offs"):
         state[key] = [q for q in state.get(key, []) if q.get("npc") in alive]
-    every = alive | {pid}
+    every = set(npcs) | {pid}
     state["rel"] = {a: {b: r for b, r in row.items() if b in every}
                     for a, row in state.get("rel", {}).items() if a in every}
     state["timers"] = {c: {s: v for s, v in row.items() if s in scen.status_defs}
@@ -277,7 +278,20 @@ def reconcile(scen: Scenario, state: dict) -> list[str]:
     if gone:
         notes.append(f"背包裡的「{'、'.join(gone)}」已從世界移除")
     mode = state.get("mode")
-    if mode and (mode.get("id") not in scen.modes or any(w.get("id") not in every for w in mode.get("with", []))):
+    if mode and (mode.get("id") not in scen.modes or any(w.get("id") not in alive for w in mode.get("with", []))):
         state["mode"] = None
         notes.append("進行中的模式已失效，回到探索")
+    # 戰鬥：範本已不存在的雜兵刪掉；不在戰鬥時不留雜兵；指揮只留還在隊伍裡的人
+    foes = state.get("foes") or {}
+    gone = [f for f, h in foes.items() if h.get("enemy") not in scen.enemies]
+    for f in gone:
+        del foes[f]
+    if gone:
+        notes.append("有些敵人的範本已從世界移除，牠們離開了戰場")
+    combat = scen.combat
+    if not (combat and state.get("mode") and state["mode"]["id"] == combat["mode"]):
+        foes.clear()
+    state["foes"] = foes
+    state["orders"] = {c: o for c, o in (state.get("orders") or {}).items() if c in state["party"]}
+    state.setdefault("graveyard", [])
     return notes

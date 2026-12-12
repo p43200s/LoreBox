@@ -5,6 +5,7 @@
 """
 import re
 
+import game_combat as combat
 import game_geo as geo
 import game_items as items
 import game_relations as relations
@@ -19,7 +20,7 @@ OUTCOME_TEXT = {"crit": "大成功", "success": "成功", "failure": "失敗", "
 # === ① 意圖解析 ===
 
 KIND_LABEL = {"slot": "等到某個時段", "self": "自己", "here": "這裡", "npc": "在場人物", "absent": "不在場人物", "item": "隨身物品",
-              "object": "環境中的東西", "exit": "前往", "skill": "技能"}
+              "object": "環境中的東西", "exit": "前往", "skill": "技能", "foe": "敵人"}
 
 
 def ref_label(scen: Scenario, state: dict, ref: str) -> str:
@@ -394,9 +395,12 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
     who = "；".join(_npc_status_line(scen, state, c) for c in present) or "無（除主角外沒有登場人物在此）"
     party = "、".join(state["npcs"][c]["name"] for c in state.get("party", []) if c in state["npcs"])
     pfac = relations.faction_names(scen, relations.factions_of(state, state["player"]["id"]))
-    absent = []
+    absent, dead = [], []
     away = narration_settings(scen)["away_text"]
     for cid, npc in state["npcs"].items():
+        if not npc.get("alive", True):
+            dead.append(npc["name"])
+            continue
         if scen.characters[cid].get("minor"):
             continue
         if cid not in present and (absent_only is None or cid in absent_only):
@@ -415,6 +419,7 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
                        for oid in geo.visible_objects(scen, state, ctx) for o in [scen.objects[oid][1]])
     focus = "、".join(state["npcs"][c]["name"] for c in state.get("focus", []) if c in state["npcs"])
     mode = mode_name(scen, state)
+    battle = combat.situation_text(scen, state)
     return (
         f"【目前情境】{time_text(scen, state)}，{geo.place_label(scen, state['location'])}\n"
         + environment_text(scen, state)
@@ -424,9 +429,11 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
         + (f"【同行】{party}（跟著主角一起行動）\n" if party else "")
         + (f"【主角正在交談的對象】{focus}\n" if focus else "")
         + (f"【目前的局面】{mode}（直到裁定寫出「結束了」為止都在這個局面中）\n" if mode else "")
+        + (f"【戰況】{battle}\n" if battle else "")
         + (f"【在場人物資料】\n{cards}\n" if cards else "")
         + (f"【在場人物之間的關係】{'；'.join(between)}\n" if between else "")
         + (f"【不在場（不可出現）】{'、'.join(absent)}\n" if absent else "")
+        + (f"【已經過世（不可出現，只能被提起）】{'、'.join(dead)}\n" if dead else "")
         + (f"【主角陣營】{pfac}\n" if pfac else "")
         + (f"【主角狀態】{ptiers}\n" if ptiers else "")
         + (f"【主角隨身物品】{held}\n" if (held := items.held_text(scen, state)) else "")

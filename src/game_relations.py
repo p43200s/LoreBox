@@ -97,7 +97,7 @@ def faction_stance(scen: Scenario, a: str, b: str) -> str:
 
 
 def factions_of(state: dict, cid: str) -> list[str]:
-    h = state["player"] if cid == state["player"]["id"] else state["npcs"].get(cid, {})
+    h = state["player"] if cid == state["player"]["id"] else state["npcs"].get(cid) or state.get("foes", {}).get(cid, {})
     return list(h.get("factions") or [])
 
 

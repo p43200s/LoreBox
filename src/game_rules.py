@@ -4,10 +4,12 @@
 
 對象（target ref）一律帶類別，因為同一個行動可能適用多種對象、不同類別的 ID 也可能相同：
     "self"（自己）、"here"（目前地點）、"npc:<id>"（在場人物）、"absent:<id>"（不在場人物）、
-    "item:<id>"（背包物品）、"object:<id>"（環境物）、"exit:<id>"（可前往的地點）、"skill:<id>"（已會的技能）
+    "item:<id>"（背包物品）、"object:<id>"（環境物）、"exit:<id>"（可前往的地點）、"skill:<id>"（已會的技能）、
+    "foe:<範本>#<n>"（戰鬥中的雜兵，見 game_combat.py）
 """
 import random
 
+import game_combat as combat
 import game_geo as geo
 import game_items as items
 import game_memory as memory
@@ -30,8 +32,9 @@ class InvalidAction(Exception):
 
 # === 對象 ===
 
-REF_KINDS = ("npc", "absent", "item", "object", "exit", "skill", "slot")   # slot：「等待」等到哪個時段（引擎產生，世界不能寫）
+REF_KINDS = ("npc", "absent", "item", "object", "exit", "skill", "slot", "foe")   # slot：「等待」等到哪個時段（引擎產生，世界不能寫）
 EXIT_ACTION_ID = "_退出模式"   # 模式的退出行動由引擎依模式定義產生，id 固定
+DEATH_ENDING = "_殞落"         # 主角死亡、世界沒有寫對應結局時的內建失敗結局
 
 
 def parse_ref(ref: str | None) -> tuple[str, str | None]:
@@ -77,6 +80,8 @@ def target_name(scen: Scenario, state: dict, ref: str | None) -> str:
         return scen.locations[rid]["name"] if rid in scen.locations else rid
     if kind == "slot":
         return rid
+    if kind == "foe":
+        return combat.name(state, rid)
     return scen.skill_defs.get(rid, {}).get("name", rid)
 
 
@@ -92,6 +97,8 @@ def in_mode(state: dict, action: dict) -> bool:
     mode = state.get("mode")
     if action.get("builtin") in ("look", "other", "exit"):
         return True
+    if action.get("builtin") in ("cover", "retreat"):   # 掩護、撤退只在戰鬥中
+        return bool(mode) and bool(mode.get("combat"))
     if mode is None:
         return not action.get("modes")
     return mode["id"] in (action.get("modes") or [])
@@ -205,6 +212,16 @@ def _candidates(scen: Scenario, state: dict, action: dict, kind: str) -> list[st
         return [make_ref("object", o) for o in ids if not only or o in only]
     if kind == "exit":
         return [make_ref("exit", lid) for lid in geo.open_exits(scen, state, build_ctx(scen, state))]
+    if kind == "enemy":
+        return combat.enemy_refs(scen, state)
+    if kind == "ally":
+        refs = combat.ally_refs(scen, state)
+        b = action.get("builtin")
+        if b == "retreat":   # 撤退：拖走倒下的同伴（具名人物）
+            return [r for r in refs if r.startswith("npc:") and not combat.standing(scen, state, r[4:])]
+        if b == "cover":
+            return [r for r in refs if r.startswith("npc:")]
+        return refs
     return []
 
 
@@ -228,7 +245,7 @@ def mode_exit_action(scen: Scenario, state: dict) -> dict | None:
 
 def actions_now(scen: Scenario, state: dict) -> list[dict]:
     """目前這一刻可能出現的行動（模式過濾之後；還沒檢查對象與條件）。"""
-    out = [a for a in scen.actions if in_mode(state, a)]
+    out = [a for a in scen.actions if in_mode(state, a)] + combat.move_actions(scen, state)
     ex = mode_exit_action(scen, state)
     return out + [ex] if ex else out
 
@@ -349,6 +366,8 @@ def _bounds(scen: Scenario, state: dict, ctx: dict, group: str, key: str, cid, r
 
 def enter_mode(scen: Scenario, state: dict, mode_id: str, with_ids: list[str]) -> None:
     state["mode"] = {"id": mode_id, "with": [{"id": c, "side": "對手"} for c in with_ids], "since": state["turn"]}
+    if scen.combat and mode_id == scen.combat["mode"]:
+        state["mode"]["combat"] = True   # 戰鬥模式（掩護、撤退這類只在戰鬥出現的內建行動看它）
 
 
 def _apply_mode(scen: Scenario, state: dict, ctx: dict, value, where: str) -> None:
@@ -377,6 +396,9 @@ def apply_effects(scen: Scenario, state: dict, ctx: dict, effects: dict, rng: ra
             continue
         if path == "weather":
             _apply_weather(scen, state, ctx, value, rng, where)
+            continue
+        if path == "spawn":
+            combat.spawn(scen, state, ctx, value, rng, where)
             continue
         container, key, owner, full, who, whom, cid = _resolve_path(scen, state, ctx, path, where)
 
@@ -576,6 +598,7 @@ def _expire_timers(scen: Scenario, state: dict, before: int, rng, deltas_for) ->
             apply_effects(scen, state, ctx, {_status_path(state, cid, sid): sd["options"][0]["name"]}, rng, deltas,
                           f"{where} 到期")
             apply_effects(scen, state, ctx, opt.get("on_expire") or {}, rng, deltas, f"{where} 的 on_expire")
+            combat.on_expire(scen, state, cid, sid, opt.get("name"), rng, deltas)
 
 
 def tick_statuses(scen: Scenario, state: dict, start: int, end: int, rng, deltas: list[dict]) -> None:
@@ -673,13 +696,16 @@ def classify(natural: int, total: int, dc: int, crit_at, fumble_at, has_crit: bo
     return "success" if total >= dc else "failure"
 
 
-def _check_numbers(scen: Scenario, state: dict, action: dict, ref, ctx: dict, rng, where: str) -> tuple:
-    """(加值, 難度, 優劣)。對抗檢定（check.vs）沒有固定難度，難度回傳 None，由對方擲骰決定。"""
+def _check_numbers(scen: Scenario, state: dict, action: dict, ref, ctx: dict, rng, where: str,
+                   who: dict | None = None) -> tuple:
+    """(加值, 難度, 優劣)。對抗檢定（check.vs）沒有固定難度，難度回傳 None，由對方擲骰決定。
+    who 是擲骰的人（預設主角；戰鬥中同行者與敵人出招時是他們），標籤狀態的修正看他的。"""
     check = action["check"]
+    h = who or state["player"]
     bonus = (_eval(check.get("bonus", 0), ctx, rng, f"{where} 的 check.bonus")
-             + skill_bonus(scen, action, ref, ctx, rng) + status_check_mod(scen, state["player"]))
+             + skill_bonus(scen, action, ref, ctx, rng) + status_check_mod(scen, h))
     dc = None if "vs" in check else _eval(check.get("dc", 0), ctx, rng, f"{where} 的 check.dc")
-    adv = adv_sign(_eval(check.get("adv", 0), ctx, rng, f"{where} 的 check.adv") + status_adv(scen, state["player"]))
+    adv = adv_sign(_eval(check.get("adv", 0), ctx, rng, f"{where} 的 check.adv") + status_adv(scen, h))
     return bonus, dc, adv
 
 
@@ -693,12 +719,13 @@ def _vs_numbers(check: dict, dice: str, ctx: dict, rng, where: str) -> tuple:
     return vdice, vn, vsides, vbonus, vadv
 
 
-def run_check(scen: Scenario, state: dict, action: dict, ref, ctx: dict, rng: random.Random, where: str) -> dict:
+def run_check(scen: Scenario, state: dict, action: dict, ref, ctx: dict, rng: random.Random, where: str,
+              who: dict | None = None) -> dict:
     """擲骰裁定。優勢／劣勢擲兩次取高／取低（捨棄的記在 dropped）；對抗檢定（check.vs）時對方也擲骰，
     對方的總和就是難度，平手算主動方成功。大成功、大失敗只看主動方的自然點數。"""
     check = action["check"]
     dice, n, sides, crit_at, fumble_at = check_spec(scen, check)
-    bonus, dc, adv = _check_numbers(scen, state, action, ref, ctx, rng, where)
+    bonus, dc, adv = _check_numbers(scen, state, action, ref, ctx, rng, where, who)
     rolls, natural, dropped = roll_detail(n, sides, rng, adv)
     out = {"dice": dice, "rolls": rolls, "natural": natural, "bonus": bonus, "adv": adv, "dropped": dropped}
     if dc is None:
@@ -805,6 +832,11 @@ def _mode_auto_exit(scen: Scenario, state: dict, rng) -> str | None:
     if m.get("exit_when") is not None and _eval(m["exit_when"], build_ctx(scen, state), rng, f"模式「{m['name']}」的 exit_when"):
         state["mode"] = None
         return m["name"]
+    if combat.active(scen, state):   # 戰鬥：敵方全部倒下、逃走或離場時結束
+        if combat.auto_exit(scen, state):
+            state["mode"] = None
+            return m["name"]
+        return None
     here = set(present_npcs(state))
     if mode["with"] and not any(w["id"] in here for w in mode["with"]):
         state["mode"] = None
@@ -887,6 +919,11 @@ def _check_endings(scen: Scenario, state: dict, rng: random.Random) -> dict | No
                                "text": _render(end.get("text", ""), ctx, rng, f"結局「{end['name']}」")}
             chronicle(scen, state, f"結局：{end['name']}")
             return state["ending"]
+    if not state["player"].get("alive", True):   # 主角死亡：世界沒有寫對應的結局時用內建的
+        state["ending"] = {"id": DEATH_ENDING, "name": "殞落", "kind": "bad",
+                           "text": f"{state['player']['name']}的旅程在這裡畫下了句點。"}
+        chronicle(scen, state, "結局：殞落")
+        return state["ending"]
     return None
 
 
@@ -1065,6 +1102,8 @@ def _builtin_before(scen: Scenario, state: dict, action: dict, kind: str, rid: s
         chronicle(scen, state, text)
     elif b == "exit":
         state["mode"] = None
+    elif b == "cover":
+        facts.append(combat.cover(state, state["player"]["id"], rid))
     return None
 
 
@@ -1084,10 +1123,12 @@ def resolve(scen: Scenario, state: dict, action_id: str, target: str | None,
     item 是組合互動（行動有 with_item）時玩家選的物品 id；只有一件可用時可以不給。其他行動忽略 item。
     arrivals 是回合開始時 process_summons、process_send_offs 產生的事實。"""
     state[HOOKED] = []
+    state[combat.TMP] = {"facts": [], "fallen": [], "cover": {}}
     try:
         return _resolve(scen, state, action_id, target, rng, player_input, arrivals, item)
     finally:
         state.pop(HOOKED, None)
+        state.pop(combat.TMP, None)
 
 
 def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rng: random.Random,
@@ -1118,7 +1159,13 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
     deltas: list[dict] = []
     weather_before = current_weather(scen, state)
     mode_before = mode_name(scen, state)
+    fighting = combat.active(scen, state)   # 回合開始時就在戰鬥：主角出手後敵我都出手（剛進入戰鬥的這一回合不算）
     entered = action.get("builtin") == "go"
+    tmp = combat.tmp(state)
+
+    def flush_combat():   # 戰鬥事實（生成雜兵、出招、倒下、死亡）照發生順序接在後面
+        facts.extend(tmp["facts"])
+        tmp["facts"] = []
 
     exit_info = _builtin_before(scen, state, action, kind, rid, deltas, facts, rng)
     npc_target = rid if kind == "npc" and rid in state["npcs"] else None
@@ -1129,12 +1176,21 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
         apply_effects(scen, state, ctx, {f"inv.{item}": -action["with_item"][item]}, rng, deltas, f"{where} 的 with_item")
 
     check = None
-    if action.get("check"):
+    if action.get("builtin") == "move":   # 主角出招（招式在戰鬥中展開成的行動）
+        check = combat.use_move(scen, state, state["player"]["id"], action["move"], combat.unit_of_ref(state, target),
+                                rng, deltas)["check"]
+        block = {}
+    elif action.get("check"):
         check = run_check(scen, state, action, target, ctx, rng, where)
         oc = check["outcome"]
         block = action.get(oc) or action["success" if oc in ("crit", "success") else "failure"]
     else:
         block = action
+    if action.get("builtin") == "retreat":   # 撤退：沒有檢定或檢定成功時把同伴拖離戰場
+        if check is None or check["outcome"] in ("crit", "success"):
+            facts.append(combat.withdraw(scen, state, rid))
+        else:
+            facts.append(f"{state['player']['name']}沒能把{state['npcs'][rid]['name']}拖離戰場")
     apply_effects(scen, state, ctx, block.get("effects", {}), rng, deltas, where)
     grow_skill(scen, state, action, target, check["outcome"] if check else None, ctx, rng, deltas)
     if block.get("fact"):
@@ -1143,6 +1199,9 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
         facts.append(text)
         if block.get("chronicle"):
             chronicle(scen, state, text)
+    if fighting and combat.active(scen, state):   # 同行者、敵方出手
+        combat.round_(scen, state, rng, deltas)
+    flush_combat()
 
     # 時間推進可能讓 NPC 依行程離開或到來：產生事實，讓說書人寫出離場/登場，而不是讓人物憑空消失
     if kind == "slot":   # 等待到某個時段：和長途移動一樣一次推進，途中的時段交界依序處理
@@ -1172,15 +1231,19 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
     if weather_now != weather_before and weather_now:
         facts.append(f"天氣由「{weather_before}」轉為「{weather_now}」" if weather_before else f"天氣：{weather_now}")
 
+    flush_combat()
     _update_focus(state, kind, rid, action.get("builtin"))
     _mode_auto_exit(scen, state, rng)
     mode_after = mode_name(scen, state)
+    if fighting and not combat.active(scen, state):
+        combat.end(scen, state)
     if mode_after != mode_before:
         if mode_before:
             facts.append(f"「{mode_before}」結束了")
         if mode_after:
-            who = "、".join(state["npcs"][w["id"]]["name"] for w in state["mode"]["with"] if w["id"] in state["npcs"])
-            facts.append(f"進入「{mode_after}」" + (f"，對手：{who}" if who else ""))
+            names = [state["npcs"][w["id"]]["name"] for w in state["mode"]["with"] if w["id"] in state["npcs"]]
+            names += [combat.name(state, u) for u in combat.sides(scen, state)["enemy"] if combat.is_foe(u)]
+            facts.append(f"進入「{mode_after}」" + (f"，對手：{'、'.join(names)}" if names else ""))
 
     merged = _merge_deltas(deltas)
     for text, keep in _tier_facts(scen, merged):
