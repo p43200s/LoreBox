@@ -769,7 +769,6 @@ class App:
             "mode": {"id": mode["id"], "name": mode_name(scen, s),
                      "with": [s["npcs"][w["id"]]["name"] for w in mode["with"] if w["id"] in s["npcs"]]} if mode else None,
             "npcs": npcs, "actions": actions, "locked": locked, "ending": s.get("ending"),
-            "summon_off": (scen.meta.get("summon") or {}).get("enabled") is False,   # 這個故事不能安排出場
             "summons": [{"id": q["npc"], "name": s["npcs"][q["npc"]]["name"], "reason": q.get("reason", "")}
                         for q in s.get("summons", []) if q["npc"] in s["npcs"]],
             "send_offs": [{"id": q["npc"], "name": s["npcs"][q["npc"]]["name"], "reason": q.get("reason", "")}

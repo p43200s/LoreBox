@@ -899,13 +899,13 @@ def _render(text: str, ctx: dict, rng: random.Random, where: str) -> str:
 # === 安排出場 ===
 
 def summon_block(scen: Scenario, state: dict, npc: str) -> str | None:
-    """這個人物現在不能安排出場的原因（可以時回傳 None）。由世界或劇本的 summon 決定：
-    enabled: false 關閉；when 是條件運算式（npc 是要安排的人物）；deny_text 是條件不成立時給玩家看的說明。
-    沒寫 summon 時不限制（不限次數、不耗時、不看關係：讓玩家改變局勢的工具）。"""
-    sm = scen.meta.get("summon") or {}
-    if sm.get("enabled") is False:
-        return "這個故事不能安排人物出場"
-    if "when" in sm:
+    """這個人物現在不能安排出場的原因（可以時回傳 None）。由人物卡的 summon 決定（劇本可用 cast 覆寫）：
+    false 不能；{"when", "deny_text"} 有條件（npc 是要安排的人物）；沒寫或 true 不限制
+    （不限次數、不耗時、不看關係：讓玩家改變局勢的工具）。"""
+    sm = (scen.characters.get(npc) or {}).get("summon")
+    if sm is False:
+        return f"{state['npcs'][npc]['name']}不能安排出場"
+    if isinstance(sm, dict):
         ctx = build_ctx(scen, state, npc)
         try:   # 條件寫錯時不讓整個畫面出錯：當作不能安排，把錯誤當原因顯示
             if not evaluate(sm["when"], ctx):

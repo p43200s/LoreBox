@@ -299,6 +299,27 @@ const Forms = (() => {
         }
         return Object.keys(o).length ? o : undefined;
       };
+    } else if (t === "summon") {
+      // 安排出場：可以（不寫）／不能（false）／有條件（{when, deny_text}），選「有條件」才顯示另兩欄
+      input = el("div", "summon");
+      const sel = el("select");
+      const cond = value && typeof value === "object";
+      options(sel, [["", "可以（預設）"], ["false", "不能"], ["cond", "有條件"]], cond ? "cond" : value === false ? "false" : "");
+      const when = el("input");
+      Object.assign(when, { type: "text", value: cond ? value.when ?? "" : "", placeholder: "條件，例如 npc.信任 >= 25（npc 是這個人物）" });
+      when.classList.add("mono");
+      const deny = el("input");
+      Object.assign(deny, { type: "text", value: cond ? value.deny_text ?? "" : "", placeholder: "不成立時的說明，例如 {npc.name}現在不會應你的安排而來" });
+      const show = () => { when.hidden = deny.hidden = sel.value !== "cond"; };
+      sel.addEventListener("change", show);
+      show();
+      input.append(sel, when, deny);
+      get = () => {
+        if (sel.value === "false") return false;
+        if (sel.value !== "cond") return undefined;
+        if (!when.value.trim()) throw new Error(`${f.label}：選「有條件」時要填條件`);
+        return deny.value.trim() ? { when: when.value.trim(), deny_text: deny.value.trim() } : { when: when.value.trim() };
+      };
     } else if (t === "slots") {
       // 時段：[[名稱, 天色], …]，每列一個名稱＋天色下拉（天色空白時只存名稱）；可上移調整順序
       input = el("div", "counts slots");
@@ -821,13 +842,6 @@ const Editors = (() => {
       { key: "away_text", label: "人物不在任何地點時的說法", placeholder: "不在附近",
         note: "告訴說書人某人不在場、也不在任何地點時用的說法，例如「不在城裡」「出海了」" },
 
-      { type: "section", label: "安排出場", tab: "world", note: "玩家從未登場角色把不在場的人叫來（不占回合）。劇本可以再覆寫。" },
-      { key: "summon.enabled", label: "可以安排人物出場", type: "tri", yes: "可以", no: "不行",
-        note: "沒設定時可以" },
-      { key: "summon.when", label: "安排出場的條件", type: "value",
-        note: "運算式，npc 是要安排的人物，例如 npc.信任 >= 25；留空＝不限制" },
-      { key: "summon.deny_text", label: "條件不成立時的說明", placeholder: "{npc.name}現在不會應你的安排而來" },
-
       { type: "section", label: "曆法", tab: "calendar", note: "有月份時一年天數＝各月天數相加。" },
       { key: "calendar.era", label: "紀元名稱", placeholder: "例如：永寧" },
       { key: "calendar.months", label: "月份", type: "table",
@@ -894,6 +908,10 @@ const Editors = (() => {
     ];
   }
 
+  const summonField = { key: "summon", label: "安排出場", type: "summon",
+    note: "玩家能不能從未登場角色把這個人叫來（不占回合）。有條件時 npc 是這個人物" };
+  const summonText = (v) => (v === false ? "不能" : v && typeof v === "object" ? `有條件：${v.when}` : "可以");
+
   function character(ctx) {
     const locs = [...ctx.locations, ["away", "不在場（away）"]];
     const out = [
@@ -907,6 +925,7 @@ const Editors = (() => {
       { key: "minor", label: "配角", type: "bool", note: "不能當主角；不在場時不告訴說書人，在場時只給簡介與描述" },
       { key: "factions", label: "陣營", type: "multi", ordered: true, options: factionOpts(ctx),
         note: factionOpts(ctx).length ? "第一個勾的是主要陣營" : "世界設定還沒有陣營" },
+      summonField,
       ...customFields(ctx, "character", "描述"),
     ];
     for (const [group, label] of [["attrs", "能力值"], ["skills", "技能"], ["status", "狀態"]]) {
@@ -948,6 +967,7 @@ const Editors = (() => {
       { key: "factions", label: "陣營", type: "sub", summary: (r) => (r.factions || []).map((x) => factName[x] || x).join("、") || "（無）",
         schema: () => [{ key: "factions", label: "陣營", type: "multi", ordered: true, options: facts,
           note: facts.length ? "第一個勾的是主要陣營" : "「陣營」分頁還沒有陣營" }] },
+      { key: "summon", label: "安排出場", type: "sub", summary: (r) => summonText(r.summon), schema: () => [summonField] },
       ...stat("attrs", "能力值"), ...stat("skills", "技能"), ...stat("status", "狀態"),
       { key: "desc", label: "描述", type: "sub", schema: () => desc,
         summary: (r) => { const n = desc.filter((f) => r.desc?.[f.key.split(".")[1]]).length; return n ? `${n}／${desc.length} 項` : "（未填）"; } },
@@ -1030,6 +1050,7 @@ const Editors = (() => {
               { key: "override.brief", label: "一行簡介" },
               { key: "override.minor", label: "配角", type: "tri", yes: "是配角", no: "不是配角" },
               { key: "override.gender", label: "性別" },
+              { ...summonField, key: "override.summon" },
               { key: "override.factions", label: "陣營", type: "multi", ordered: true, options: factionOpts(ctx), note: "第一個勾的是主要陣營" },
               { key: "override.schedule", label: "行程", type: "table",
                 keyed: { label: "時段", type: "select", options: [["default", "平時"], ...slots(ctx).map((s) => [s, s])], scalar: true, width: "40%" },

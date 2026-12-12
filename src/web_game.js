@@ -598,8 +598,8 @@ function renderSide() {
     const name = refNode("span", n.ref, n.name);
     name.title = n.brief || "";
     row.append(name, el("small", null, n.minor ? "配角" : ""));
-    if (n.summon_block && !n.summoned) {   // 世界或劇本不允許：不給按鈕，滑過顯示原因
-      if (!v.summon_off) row.title = n.summon_block;
+    if (n.summon_block && !n.summoned) {   // 人物卡不允許：不給按鈕，滑過顯示原因
+      row.title = n.summon_block;
       return row;
     }
     const btn = el("button", "mini", n.summoned ? "已安排 ✕" : "安排出場");

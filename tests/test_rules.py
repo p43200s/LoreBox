@@ -444,7 +444,7 @@ class GameFlowTests(unittest.TestCase):
 
 
 class SummonRuleTests(unittest.TestCase):
-    """安排出場：沒寫 summon 不限制；enabled: false 關閉；when 條件（npc 是要安排的人）不成立時說明原因。"""
+    """安排出場（人物卡的 summon）：沒寫不限制；false 不能；when 條件（npc 是要安排的人）不成立時說明原因。"""
 
     def setUp(self):
         self.scen = load_scenario(_paths.DATA, SID)
@@ -453,17 +453,31 @@ class SummonRuleTests(unittest.TestCase):
 
     def test_rules(self):
         from game_rules import summon, summon_block
+        card = self.scen.characters[self.npc]
         self.assertIsNone(summon_block(self.scen, self.state, self.npc))
-        self.scen.meta["summon"] = {"enabled": False}
+        card["summon"] = False
         with self.assertRaisesRegex(InvalidAction, "不能安排"):
             summon(self.scen, self.state, self.npc)
-        self.scen.meta["summon"] = {"when": "npc.信任 >= 999", "deny_text": "{npc.name}不理你"}
+        other = next(c for c in self.state["npcs"] if c not in present_npcs(self.state) and c != self.npc)
+        self.assertIsNone(summon_block(self.scen, self.state, other))   # 只限制這個人物
+        card["summon"] = {"when": "npc.信任 >= 999", "deny_text": "{npc.name}不理你"}
         self.assertEqual(summon_block(self.scen, self.state, self.npc), f"{self.state['npcs'][self.npc]['name']}不理你")
-        self.scen.meta["summon"] = {"when": "npc.信任 >= -999"}
+        card["summon"] = {"when": "npc.信任 >= -999"}
         summon(self.scen, self.state, self.npc)
         self.assertEqual([q["npc"] for q in self.state["summons"]], [self.npc])
-        self.scen.meta["summon"] = {"when": "npc.沒有這個欄位 > 1"}
+        card["summon"] = {"when": "npc.沒有這個欄位 > 1"}
         self.assertIn("有錯誤", summon_block(self.scen, self.state, self.npc))   # 執行錯誤不讓畫面壞掉
+
+    def test_validation(self):
+        from game_scenario import _check_card
+        for bad in ({"enabled": False}, {"deny_text": "x"}, "no", {"when": "1 +"}):
+            e = []
+            _check_card(self.scen, self.npc, {**self.scen.characters[self.npc], "summon": bad}, e)
+            self.assertTrue(any("summon" in m for m in e), bad)
+        for ok in (True, False, {"when": "npc.信任 >= 1", "deny_text": "{npc.name}不來"}):
+            e = []
+            _check_card(self.scen, self.npc, {**self.scen.characters[self.npc], "summon": ok}, e)
+            self.assertEqual(e, [], ok)
 
 
 class ChronicleTests(unittest.TestCase):

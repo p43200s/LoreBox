@@ -63,7 +63,7 @@ GROW_FACTOR = {None: 1, "crit": 2, "success": 1, "failure": 1, "fumble": 0}
 # === 各種格式可用的欄位（不認得的欄位一律報錯，避免拼錯或用到舊格式卻沒發現） ===
 
 # 說書的設定：world.json 與劇本都可以寫，劇本寫了就蓋過世界的（見 narration_settings）
-NARRATION_KEYS = ("narrator_person", "narrate_length", "narrator_rules", "away_text", "summon")
+NARRATION_KEYS = ("narrator_person", "narrate_length", "narrator_rules", "away_text")
 NARRATION_DEFAULTS = {"narrator_person": "third", "narrate_length": {"min": 150, "max": 350},
                       "narrator_rules": [], "away_text": "不在附近"}
 WORLD_KEYS = ("name", "description", "world", "narrator_style", "calendar", "dice", "default_action_time",
@@ -87,7 +87,8 @@ SCENARIO_KEYS = ("name", "description", "opening", "cast", "playable", "start", 
 START_KEYS = ("location", "year", "month", "date", "day_of_year", "day", "slot", "tick", "items", "flags", "party")
 PLAYABLE_KEYS = ("id", "location", "home", "items", "opening")
 CARD_KEYS = ("id", "name", "gender", "age", "birthday", "brief", "minor", "factions", "desc", "status", "attrs", "skills",
-             "schedule")
+             "schedule", "summon")
+SUMMON_KEYS = ("when", "deny_text")
 LOCATION_KEYS = ("id", "name", "aliases", "area", "indoor", "desc", "slot_desc", "weather", "fields", "exits", "objects")
 EXIT_KEYS = ("to", "time", "ticks", "desc", "when", "oneway")
 OBJECT_KEYS = ("id", "name", "desc", "when", "item")
@@ -907,18 +908,6 @@ def _check_narration(obj: dict, where: str, e: list[str]) -> None:
         e.append(f"{where} 的 narrator_rules 必須是文字清單（每條一個規則）")
     if "away_text" in obj and not (isinstance(obj["away_text"], str) and obj["away_text"].strip()):
         e.append(f"{where} 的 away_text 必須是文字（例如「不在附近」「不在城裡」）")
-    sm = obj.get("summon")
-    if sm is not None:
-        if not isinstance(sm, dict):
-            e.append(f"{where} 的 summon（安排出場）必須是物件，例如 {{\"enabled\": false}} 或 {{\"when\": \"npc.信任 >= 25\"}}")
-        else:
-            check_keys(sm, ("enabled", "when", "deny_text"), f"{where} 的 summon", e)
-            if "enabled" in sm and not isinstance(sm["enabled"], bool):
-                e.append(f"{where} 的 summon.enabled 必須是 true 或 false")
-            if "when" in sm:
-                _check_expr(sm["when"], f"{where} 的 summon.when", e)
-            if "deny_text" in sm and not isinstance(sm["deny_text"], str):
-                e.append(f"{where} 的 summon.deny_text 必須是文字")
 
 
 def _check_world(scen: Scenario, e: list[str]) -> None:
@@ -1081,6 +1070,15 @@ def _check_card(scen: Scenario, cid: str, card: dict, e: list[str]) -> None:
     if "factions" in card:
         _check_id_list(card["factions"], scen.factions, "陣營", f"{who} 的 factions（第一個是主要陣營）", e)
     scen.calendar.validate_birthday(card.get("birthday"), who, e)
+    sm = card.get("summon")
+    if sm is not None and not isinstance(sm, bool):
+        if not isinstance(sm, dict) or "when" not in sm:
+            e.append(f"{who} 的 summon（安排出場）必須是 true、false 或 {{\"when\": 條件, \"deny_text\": 說明}}")
+        else:
+            check_keys(sm, SUMMON_KEYS, f"{who} 的 summon", e)
+            _check_expr(sm["when"], f"{who} 的 summon.when", e)
+            if "deny_text" in sm and not isinstance(sm["deny_text"], str):
+                e.append(f"{who} 的 summon.deny_text 必須是文字")
     desc_ids = {f["id"] for f in scen.desc_defs}
     for k in card.get("desc") or {}:
         if k not in desc_ids:
