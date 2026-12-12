@@ -25,6 +25,7 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/card     {id, brief, desc, stats}   修改人物：brief／desc 文字（撤回不還原）、stats {效果路徑: 新值}（隨撤回還原）
   POST /api/summon   {npc, reason} | /api/summon_cancel {npc}   安排出場（下一回合開始時到場）
   POST /api/send_off {npc, reason} | /api/send_off_cancel {npc}   送走臨時出場的人物（下一回合開始時離開）
+  POST /api/order    {npc, move, target} | /api/order_cancel {npc}   戰鬥中指揮同行者下一回合的招式與對象
   POST /api/export   {format, with_input, with_rolls}   故事匯出到 data/exports
   POST /api/export_legacy {file}      傳承包（data/legacy 的檔名）複製到 data/exports
   POST /api/open_exports              用檔案總管開啟 data/exports
@@ -98,6 +99,7 @@ from game_prompts import OUTCOME_TEXT  # noqa: E402
 from game_rules import (InvalidAction, RuleError, actions_now, dice_rules, learned_skills,  # noqa: E402
                         is_temporary, make_ref, mode_name, success_chance, summon_block, target_name, target_options, visible,
                         with_item_options)
+import game_combat as combat  # noqa: E402
 import game_export  # noqa: E402
 import game_geo as geo  # noqa: E402
 import sys_appinfo as appinfo  # noqa: E402
@@ -696,6 +698,9 @@ class App:
                {"ref": "here", "kind": "here", "name": loc["name"], "desc": location_desc(scen, s)}]
         out += [{"ref": make_ref("npc", c), "kind": "npc", "name": s["npcs"][c]["name"],
                  "desc": scen.characters[c].get("brief", "")} for c in present_npcs(s)]
+        out += [{"ref": f"foe:{f}", "kind": "foe", "name": h["name"],
+                 "desc": scen.enemies.get(h["enemy"], {}).get("brief", "")}
+                for f, h in s.get("foes", {}).items() if h.get("out") is None]
         for oid in geo.visible_objects(scen, s, ctx):
             o = scen.objects[oid][1]
             out.append({"ref": make_ref("object", oid), "kind": "object", "name": o["name"], "desc": o.get("desc", "")})
@@ -709,6 +714,36 @@ class App:
                  "desc": scen.characters[c].get("brief", "")} for c in absent_npcs(s)]
         return out
 
+    def combat_view(self) -> dict | None:
+        """戰鬥中：位階差、敵我雙方（數值狀態、瀕死、還站著）、同行者可用的招式與目前的指揮；不在戰鬥時是 None。"""
+        s, scen = self.game.state, self.game.scen
+        if not combat.active(scen, s):
+            return None
+        orders = s.get("orders", {})
+        rname = lambda r: combat.name(s, combat.unit_of_ref(s, r) or "")  # noqa: E731
+
+        def unit(u: str) -> dict:
+            h = combat.unit(s, u)
+            out = {"id": u, "ref": combat.ref_of(s, u), "name": h["name"], "foe": combat.is_foe(u),
+                   "status": stat_list(scen, "status", h["status"]), "dying": combat.dying(scen, s, u),
+                   "standing": combat.standing(scen, s, u)}
+            if combat.is_foe(u):
+                out["brief"] = scen.enemies.get(h["enemy"], {}).get("brief", "")
+            if u in s.get("party", []):
+                out["moves"] = [{"id": m, "name": scen.moves[m]["name"], "desc": scen.moves[m].get("desc", ""),
+                                 "targets": [{"ref": r, "name": rname(r)}
+                                             for r in combat.order_targets(scen, s, u, m)]}
+                                for m in combat.moves_of(scen, s, u)]
+                o = orders.get(u)
+                out["order"] = {**o, "move_name": scen.moves[o["move"]]["name"],
+                                "target_name": rname(o["target"])} if o and o["move"] in scen.moves else None
+            return out
+
+        sides = combat.sides(scen, s)
+        return {"tier": combat.tier(scen, s), "allies": [unit(u) for u in sides["ally"]],
+                "enemies": [unit(u) for u in sides["enemy"]],
+                "withdrawn": [combat.name(s, u) for u in s["mode"].get("withdrawn", [])]}
+
     def view(self) -> dict:
         """畫面資料（同時記成 last_view，回合進行中的讀取請求回傳它）。"""
         self.last_view = self._view()
@@ -720,6 +755,8 @@ class App:
         pid, party = s["player"]["id"], s.get("party", [])
         npcs = []
         for cid, npc in s["npcs"].items():
+            if not npc.get("alive", True):   # 死者在墓地
+                continue
             rel = relations.to_player(scen, s, cid)
             # 不在場人物不給位置（保留巧遇感）
             npcs.append({"id": cid, "ref": make_ref("npc" if cid in present else "absent", cid),
@@ -776,6 +813,9 @@ class App:
             "mode": {"id": mode["id"], "name": mode_name(scen, s),
                      "with": [s["npcs"][w["id"]]["name"] for w in mode["with"] if w["id"] in s["npcs"]]} if mode else None,
             "npcs": npcs, "actions": actions, "locked": locked, "ending": s.get("ending"),
+            "combat": self.combat_view(),
+            "graveyard": [{"id": d["id"], "name": d["name"], "cause": d["cause"], "when": d["when"], "location": d["location"]}
+                          for d in s.get("graveyard", [])],
             "summons": [{"id": q["npc"], "name": s["npcs"][q["npc"]]["name"], "reason": q.get("reason", "")}
                         for q in s.get("summons", []) if q["npc"] in s["npcs"]],
             "send_offs": [{"id": q["npc"], "name": s["npcs"][q["npc"]]["name"], "reason": q.get("reason", "")}
@@ -1282,6 +1322,14 @@ class Handler(BaseHTTPRequestHandler):
                 g.send_off(npc, str(body.get("reason") or "")[:100])
             else:
                 g.cancel_send_off(npc)
+            app.autosave()
+            return self.send_json(app.view())
+        if path in ("/api/order", "/api/order_cancel"):
+            npc = str(body.get("npc") or "")
+            if path == "/api/order":
+                g.set_order(npc, str(body.get("move") or ""), str(body.get("target") or ""))
+            else:
+                g.cancel_order(npc)
             app.autosave()
             return self.send_json(app.view())
         if path == "/api/export":

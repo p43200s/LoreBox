@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from eng_llm import LLMClient, LLMError
+import game_combat as combat
 import game_export
 import game_memory as mem
 import game_rules as rules
@@ -293,6 +294,17 @@ class Game:
         rules.cancel_summon(self.state, npc)
         self._commit()
         return self.state["summons"]
+
+    def set_order(self, npc: str, move: str, target: str) -> dict:
+        """指揮同行者下一回合的招式與對象（戰鬥中，回合之間；送出前可以取消）。回傳目前的指揮。"""
+        combat.set_order(self.scen, self.state, npc, move, target)
+        self._commit()
+        return self.state["orders"]
+
+    def cancel_order(self, npc: str) -> dict:
+        combat.cancel_order(self.state, npc)
+        self._commit()
+        return self.state.setdefault("orders", {})
 
     def send_off(self, npc: str, reason: str = "") -> list[dict]:
         """送走臨時出場的人物：下一回合開始時離開（送出前可以取消）。回傳目前的佇列。"""

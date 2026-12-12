@@ -553,3 +553,32 @@ def situation_text(scen: Scenario, state: dict) -> str:
     if gone:
         parts.append("已撤離戰場：" + "、".join(gone))
     return "｜".join(parts)
+
+
+# === 指揮（回合之間設定，下一回合同行者照做） ===
+
+def order_targets(scen: Scenario, state: dict, uid: str, mid: str) -> list[str]:
+    """同行者用這個招式時可以指定的對象（ref）。"""
+    mv = scen.moves[mid]
+    kind = mv.get("target", "foe")
+    if kind == "self":
+        return [ref_of(state, uid)]
+    mine = side(scen, state, uid)
+    return [ref_of(state, u) for u in units(scen, state) if (side(scen, state, u) == mine) == (kind == "ally")]
+
+
+def set_order(scen: Scenario, state: dict, npc: str, mid: str, target: str) -> None:
+    InvalidAction = _rules().InvalidAction
+    if not active(scen, state):
+        raise InvalidAction("現在不在戰鬥中")
+    if npc not in state.get("party", []) or npc not in units(scen, state):
+        raise InvalidAction(f"{name(state, npc)}不是正在並肩作戰的同伴")
+    if mid not in moves_of(scen, state, npc):
+        raise InvalidAction(f"{name(state, npc)}不會「{scen.moves.get(mid, {}).get('name', mid)}」")
+    if target not in order_targets(scen, state, npc, mid):
+        raise InvalidAction(f"「{scen.moves[mid]['name']}」不能以這個對象使出")
+    state.setdefault("orders", {})[npc] = {"move": mid, "target": target}
+
+
+def cancel_order(state: dict, npc: str) -> None:
+    state.get("orders", {}).pop(npc, None)
