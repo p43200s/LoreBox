@@ -573,6 +573,11 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop dialog { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 16px 20px; width: 380px; }
 #scr-workshop dialog::backdrop { background: var(--backdrop); }
 #scr-workshop dialog h3 { margin: 0 0 10px; color: var(--accent); font-size: 16px; }
+#scr-workshop dialog.sub.tabbed { width: min(820px, 92vw); }
+#scr-workshop dialog.sub.tabbed .form > fieldset > legend { display: none; }
+#scr-workshop dialog.sub .sub-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+#scr-workshop dialog.sub .sub-tabs .chip { padding: 1px 10px; font-size: 13px; border-radius: 12px; background: none; }
+#scr-workshop dialog.sub .sub-tabs .chip.active { border-color: var(--accent); color: var(--accent); font-weight: bold; }
 #scr-workshop dialog:not(.sub) label { display: block; margin: 8px 0; font-size: 13px; }
 #scr-workshop dialog:not(.sub) :is(input, select) { display: block; width: 100%; margin-top: 3px; padding: 3px 6px; }
 /* 表格裡的子表單（分級、效果、選項…） */

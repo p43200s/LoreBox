@@ -570,16 +570,35 @@ const Forms = (() => {
     const b = el("button", "mini sub-btn", subSummary(c, obj));
     b.type = "button";
     b.title = `${c.label}：點一下編輯`;
-    b.onclick = () => openSub(`${title}：${c.label}`, c.schema(obj), obj, () => {
+    b.onclick = () => openSub(c.label ? `${title}：${c.label}` : title, c.schema(obj), obj, () => {
       onChange();
       b.textContent = subSummary(c, obj);
-    }, c.note);
+    }, c.note, c.tabs, c.onClose);
     return b;
   }
 
-  function openSub(title, schema, obj, onChange, note) {
-    const dlg = el("dialog", "sub");
-    const form = build(schema, obj, onChange, "sub");
+  // tabs：每個 section 一個分頁（例如角色的詳細資料：基本、描述、能力值…），一次只顯示一頁
+  function openSub(title, schema, obj, onChange, note, tabs = false, onClose = null) {
+    const dlg = el("dialog", "sub" + (tabs ? " tabbed" : ""));
+    const form = build(schema, obj, onChange, tabs ? "subtabs" : "sub");
+    if (tabs) {
+      const sets = [...form.node.querySelectorAll(":scope > fieldset")];
+      const bar = el("div", "sub-tabs");
+      const show = (i) => sets.forEach((fs, j) => {
+        fs.hidden = i !== j;
+        fs.classList.remove("folded");
+        bar.children[j].classList.toggle("active", i === j);
+      });
+      sets.forEach((fs, i) => {
+        const b = el("button", "chip", fs.querySelector("legend").firstChild.textContent);
+        b.type = "button";
+        b.dataset.tab = String(i);
+        b.onclick = () => show(i);
+        bar.append(b);
+      });
+      form.node.prepend(bar);
+      show(0);
+    }
     const done = el("button", "primary", "完成");
     done.type = "button";
     done.onclick = () => dlg.close();
@@ -588,7 +607,7 @@ const Forms = (() => {
     dlg.append(el("h3", null, title));
     if (note) dlg.append(el("p", "small", note));
     dlg.append(form.node, btns);
-    dlg.onclose = () => dlg.remove();
+    dlg.onclose = () => { dlg.remove(); onClose?.(); };
     root.append(dlg);
     dlg.showModal();
   }
@@ -995,6 +1014,9 @@ const Editors = (() => {
     return out;
   }
 
+  // 角色表的欄位預設（名稱、ID、刪除與詳細資料一律顯示）：工坊記住選擇
+  const CHAR_PRESETS = { basic: ["basic", "factions"], stats: ["attrs", "skills", "status"], combat: ["factions", "status", "combat"] };
+
   // 角色分頁：世界的所有人物一張表（一列是一個 chr_ 檔，主要人物與配角同表）。
   // 能力值、技能、狀態依「規則」的人物卡欄位自動成欄（空白＝世界預設值）；陣營、描述、行程在小視窗
   function charsheet(ctx, onDelete) {
@@ -1006,31 +1028,40 @@ const Editors = (() => {
         options: (sd.options || []).map((o) => [o.name, o.name]), empty: `（${sd.init ?? "預設"}）` }
       : { key: `${group}.${id}`, label: sd.name || id, title, group, type: "int", width: "64px", placeholder: sd.init ?? "" }));
     const desc = customFields(ctx, "character", "描述").filter((f) => f.type !== "section");
-    return [{ key: "chars", label: "角色", type: "table", fixed: true, reorder: true, sheet: true, columns: [
+    // 詳細資料：和單一人物表單相同的欄位，依區塊分頁（基本、描述、能力值、技能、狀態、戰鬥、行程）
+    const detail = () => character(ctx).filter((f) => f.key !== "id").map((f) => (f.type === "section" ? { ...f, folded: false } : f));
+    const preset = ctx.charPreset || "all";
+    const show = (k) => preset === "all" || CHAR_PRESETS[preset].includes(k);
+    const cols = [
       { key: "$del", type: "button", label: "", text: "✕", cls: "del", title: "刪除這個人物（刪除前會列出提到他的檔案）", onClick: onDelete },
+      { key: "$detail", label: "", type: "sub", tabs: true, summary: () => "詳細", schema: detail, title: "所有欄位，依區塊分頁",
+        onClose: ctx.rerender },   // 關閉後重畫表格（詳細資料裡改的欄位也在表格上）
       { key: "name", label: "名稱", width: "110px", optional: false },
       { key: "id", label: "ID", width: "90px", readonly: true, title: "等於檔名，不能修改" },
-      { key: "minor", label: "配角", type: "bool", width: "40px", title: "不能當主角；不在場時不告訴說書人，在場時只給簡介與描述" },
-      { key: "gender", label: "性別", width: "52px" },
-      { key: "age", label: "年齡", type: "int", width: "60px", title: "開場年齡，會隨遊戲中的年份增長" },
-      birthdayField(ctx, { label: "生日", width: monthsOf(ctx).length ? "130px" : "60px" }),
-      { key: "brief", label: "一行簡介", width: "220px", title: "人物多時，不在場或超過上限的人物只給說書人這一行" },
-      { key: "factions", label: "陣營", type: "sub", summary: (r) => (r.factions || []).map((x) => factName[x] || x).join("、") || "（無）",
+      { key: "minor", label: "配角", type: "bool", width: "40px", title: "不能當主角；不在場時不告訴說書人，在場時只給簡介與描述", show: "basic" },
+      { key: "gender", label: "性別", width: "52px", show: "basic" },
+      { key: "age", label: "年齡", type: "int", width: "60px", title: "開場年齡，會隨遊戲中的年份增長", show: "basic" },
+      birthdayField(ctx, { label: "生日", width: monthsOf(ctx).length ? "130px" : "60px", show: "basic" }),
+      { key: "brief", label: "一行簡介", width: "220px", title: "人物多時，不在場或超過上限的人物只給說書人這一行", show: "basic" },
+      { key: "factions", label: "陣營", type: "sub", show: "factions", summary: (r) => (r.factions || []).map((x) => factName[x] || x).join("、") || "（無）",
         schema: () => [{ key: "factions", label: "陣營", type: "multi", ordered: true, options: facts,
           note: facts.length ? "第一個勾的是主要陣營" : "「陣營」分頁還沒有陣營" }] },
-      { key: "summon", label: "安排出場", type: "sub", summary: (r) => summonText(r.summon), schema: () => [summonField] },
-      ...stat("attrs", "能力值"), ...stat("skills", "技能"), ...stat("status", "狀態"),
-      ...(ctx.world.combat ? [{ key: "$combat", label: "戰鬥", type: "sub", summary: (r) => combatText(ctx, r), schema: () => combatFields(ctx) }] : []),
-      { key: "desc", label: "描述", type: "sub", schema: () => desc,
+      { key: "summon", label: "安排出場", type: "sub", summary: (r) => summonText(r.summon), schema: () => [summonField], show: "basic" },
+      ...stat("attrs", "能力值").map((c) => ({ ...c, show: "attrs" })), ...stat("skills", "技能").map((c) => ({ ...c, show: "skills" })),
+      ...stat("status", "狀態").map((c) => ({ ...c, show: "status" })),
+      ...(ctx.world.combat ? [{ key: "$combat", label: "戰鬥", type: "sub", summary: (r) => combatText(ctx, r), schema: () => combatFields(ctx), show: "combat" }] : []),
+      { key: "desc", label: "描述", type: "sub", schema: () => desc, show: "basic",
         summary: (r) => { const n = desc.filter((f) => r.desc?.[f.key.split(".")[1]]).length; return n ? `${n}／${desc.length} 項` : "（未填）"; } },
-      { key: "schedule", label: "行程", type: "sub", note: "「平時」是平常所在的地點，也可以依時段另外指定。當主角或同行時行程不生效。",
+      { key: "schedule", label: "行程", type: "sub", show: "basic", note: "「平時」是平常所在的地點，也可以依時段另外指定。當主角或同行時行程不生效。",
         summary: (r) => { const s = r.schedule; if (!s || typeof s !== "object") return "（未設定）";
           const d = s.default; const n = Object.keys(s).length - (d !== undefined ? 1 : 0);
           return [d !== undefined && (Object.fromEntries(locs)[d] || d), n > 0 && `另有 ${n} 個時段`].filter(Boolean).join("，") || "（未設定）"; },
         schema: () => [{ key: "schedule", label: "所在地點", type: "table",
           keyed: { label: "時段", type: "select", options: [["default", "平時"], ...slots(ctx).map((s) => [s, s])], scalar: true, width: "40%" },
           columns: [{ key: "$value", label: "地點", type: "select", options: locs }] }] },
-    ] }];
+    ];
+    return [{ key: "chars", label: "角色", type: "table", fixed: true, reorder: true, sheet: true,
+      columns: cols.filter((c) => !c.show || show(c.show)).map(({ show: _, ...c }) => c) }];
   }
 
   function location(ctx) {
@@ -1463,7 +1494,7 @@ const Editors = (() => {
     names.$player = "主角";
   };
 
-  return { world, character, charsheet, location, scenario, lists: { items, moves, enemies, actions, events, keywords, relations, endings }, setNames };
+  return { CHAR_PRESETS, world, character, charsheet, location, scenario, lists: { items, moves, enemies, actions, events, keywords, relations, endings }, setNames };
 })();
 
 
@@ -2386,8 +2417,16 @@ function renderSheet(d, body) {
   add.dataset.add = "chr_";
   add.onclick = () => createEntity("character", {});
   bar.append(add, el("span", "small", "一列是一個人物，左邊的 ↑↓ 調整順序（開新局與遊戲中照這個順序）；能力值、技能、狀態空白時用「規則」裡的預設值（淡色字）。"
-    + "陣營、描述、行程點按鈕在小視窗編輯。劇本專屬人物在「劇本」分頁。"));
-  S.form = Forms.build(Editors.charsheet(context(d), deleteCharacter), d.work, touched, "charsheet");
+    + "陣營、描述、行程點按鈕在小視窗編輯，「詳細」打開這個人物的所有欄位。劇本專屬人物在「劇本」分頁。"));
+  const pick = el("select");
+  pick.id = "char-preset";
+  pick.title = "表格顯示哪些欄位";
+  for (const [v, t] of [["all", "全部欄位"], ["basic", "基本"], ["stats", "數值"], ["combat", "戰鬥"]]) pick.append(new Option(t, v));
+  pick.value = localStorage.getItem("ws.charPreset") || "all";
+  if (!pick.value) pick.value = "all";
+  pick.onchange = () => { localStorage.setItem("ws.charPreset", pick.value); renderSheet(d, body); markFields(); };
+  add.after(pick);
+  S.form = Forms.build(Editors.charsheet({ ...context(d), charPreset: pick.value, rerender: () => { renderSheet(d, body); markFields(); } }, deleteCharacter), d.work, touched, "charsheet");
   const wrap = el("div", "sheet-wrap");
   wrap.append(S.form.node);
   body.replaceChildren(bar, wrap);
