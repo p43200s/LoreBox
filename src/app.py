@@ -245,6 +245,12 @@ def rel_pair(scen, s: dict, a: str, b: str) -> dict:
             "tags": r.get("tags", [])}
 
 
+def stance_fields(scen, state: dict, cid: str, pid: str) -> dict:
+    """人物對主角的立場（盟友／敵對／中立）與是否立場矛盾。"""
+    st, torn = relations.stance_detail(scen, state, cid, pid)
+    return {"stance": st, "conflicted": torn}
+
+
 def faction_list(scen, ids) -> list[dict]:
     """人物的陣營（依序，第一個是主要陣營）：[{id, name}]。"""
     return [{"id": f, "name": scen.factions[f]["name"]} for f in ids or [] if f in scen.factions]
@@ -720,12 +726,12 @@ class App:
                          "minor": bool(scen.characters[cid].get("minor")),
                          "brief": card(scen, s, cid).get("brief", ""),
                          "summoned": any(q["npc"] == cid for q in s.get("summons", [])),
-                         # 不能安排出場的原因（在場的人不必算）；世界關閉安排出場時是固定的一句
+                         # 不能安排出場的原因（在場的人不必算）
                          "summon_block": None if cid in present else summon_block(scen, s, cid),
                          "temporary": is_temporary(s, cid),   # 臨時出場（可以目送離去）
                          "leaving": any(q["npc"] == cid for q in s.get("send_offs", [])),
                          "party": cid in party, "factions": faction_list(scen, npc.get("factions")),
-                         "stance": relations.stance(scen, s, cid, pid),
+                         **stance_fields(scen, s, cid, pid),
                          "status": stat_list(scen, "status", npc["status"]),   # 人物卡只顯示狀態
                          "rel": [rel_pair(scen, s, cid, pid), rel_pair(scen, s, pid, cid)],   # 滑鼠提示框：雙向關係
                          "tags": rel.get("tags", [])})
@@ -820,7 +826,7 @@ class App:
             inv = s.get("inv", {})
             out["items"] = [{"id": i, "name": it["name"], "value": inv.get(i, 0), "min": 0} for i, it in cat.items()]
         else:
-            out["stance"] = relations.stance(scen, s, cid, pid)
+            out.update(stance_fields(scen, s, cid, pid))
             out["party"] = cid in s.get("party", [])
             out["rel"] = [rel_pair(scen, s, cid, pid), rel_pair(scen, s, pid, cid)]
         return out

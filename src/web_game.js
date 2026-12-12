@@ -461,7 +461,7 @@ function cardBody(box, status, relTags = []) {
   if (chips.children.length) box.append(chips);
 }
 
-const STANCE_CLS = { 盟友: "good", 敵對: "bad", 立場矛盾: "accent" };
+const STANCE_CLS = { 盟友: "good", 敵對: "bad" };
 
 // 側欄的人物卡（同行者、在場人物）：名字（可點）、主要陣營與對主角的立場、狀態。
 // 滑鼠移到卡片上顯示與主角之間雙向的關係分級與標籤（提示框不攔截滑鼠，放在卡片旁邊）
@@ -471,7 +471,9 @@ function npcCard(n, side) {
   head.append(refNode("span", n.ref, n.name));
   const f = n.factions[0];
   if (f || n.stance !== "中立") {
-    head.append(el("span", "badge " + (STANCE_CLS[n.stance] || ""), (f ? f.name + "・" : "") + n.stance));
+    const b = el("span", "badge " + (n.conflicted ? "accent" : STANCE_CLS[n.stance] || ""), (f ? f.name + "・" : "") + n.stance + (n.conflicted ? "？" : ""));
+    if (n.conflicted) b.title = "立場矛盾：兩人的陣營之間同時有盟友與敵對，依類別順序算是" + n.stance;
+    head.append(b);
   }
   if (n.focus) head.append(el("small", null, "交談中"));
   box.append(head);
@@ -1101,7 +1103,7 @@ function factionNodes(c) {
     }
     out.push(box);
   }
-  if (!c.player) out.push(el("div", "small", `對${view.player.name}的立場：${c.stance}${c.party ? "・同行中" : ""}`));
+  if (!c.player) out.push(el("div", "small", `對${view.player.name}的立場：${c.stance}${c.conflicted ? "（立場矛盾）" : ""}${c.party ? "・同行中" : ""}`));
   return out;
 }
 

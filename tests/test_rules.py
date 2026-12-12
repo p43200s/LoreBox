@@ -572,12 +572,39 @@ class FactionTests(unittest.TestCase):
         self.assertEqual(self.stance("伊格尼斯", "亞瑟"), "敵對")
         self.assertEqual(self.stance("巴林", "莉莉絲"), "中立")         # 矮人與精靈都沒寫對方
         self.state["npcs"]["巴林"]["factions"] = ["矮人", "龍"]
-        self.assertEqual(self.stance("巴林", "亞瑟"), "立場矛盾")       # 同時有盟友與敵對
+        self.assertEqual(relations.stance_detail(self.scen, self.state, "巴林", "亞瑟"), ("盟友", True))   # 都沒類別：主要陣營（矮人）優先
+        self.scen.world["faction_categories"] = ["組織", "種族"]
+        self.scen.factions["龍"]["category"] = "組織"
+        self.scen.factions["矮人"]["category"] = "種族"
+        self.assertEqual(relations.stance_detail(self.scen, self.state, "巴林", "亞瑟"), ("敵對", True))   # 組織排前面
+        self.scen.world["faction_categories"] = ["種族", "組織"]
+        self.assertEqual(relations.stance_detail(self.scen, self.state, "巴林", "亞瑟"), ("盟友", True))
+        self.assertEqual(relations.stance_detail(self.scen, self.state, "伊格尼斯", "亞瑟"), ("敵對", False))
         self.state["npcs"]["巴林"]["factions"] = []
         self.assertEqual(self.stance("巴林", "亞瑟"), "中立")
         ctx = build_ctx(self.scen, self.state, "莉莉絲")
         self.assertTrue(evaluate("'王國' in player.factions and npc.stance == '盟友'", ctx))
         self.assertEqual(evaluate("npcs.伊格尼斯.stance", ctx), "敵對")
+
+    def test_categories(self):
+        from game_scenario import _check_card, _check_factions
+        self.scen.world["faction_categories"] = ["種族"]
+        for f in ("精靈", "矮人"):
+            self.scen.factions[f]["category"] = "種族"
+        e = []
+        _check_card(self.scen, "巴林", {"name": "巴林", "factions": ["矮人", "精靈"]}, e)
+        self.assertTrue(any("同一個類別「種族」" in m for m in e))
+        self.scen.factions["龍"]["category"] = "組織"
+        e = []
+        _check_factions(self.scen, e)
+        self.assertTrue(any("不在 faction_categories" in m for m in e))
+        del self.scen.factions["龍"]["category"]
+        self.assertEqual(relations.join_faction(self.scen, ["矮人", "王國"], "精靈"), ["精靈", "王國"])   # 取代同類別、接替主要陣營
+        self.assertEqual(relations.join_faction(self.scen, ["王國"], "精靈"), ["王國", "精靈"])
+        self.state["npcs"]["莉莉絲"]["factions"] = ["精靈"]
+        edit_res = resolve(self.scen, self.state, "招降", "npc:莉莉絲", rng())
+        self.assertEqual(self.state["npcs"]["莉莉絲"]["factions"], ["精靈", "王國"])
+        self.assertIn("莉莉絲加入了「王國」", edit_res["facts"])
 
     def test_join_and_leave(self):
         st = self.state

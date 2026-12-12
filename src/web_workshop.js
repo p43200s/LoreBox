@@ -885,9 +885,13 @@ const Editors = (() => {
       { type: "section", label: "物品的自訂欄位", tab: "rules", note: "物品除了名稱、描述以外的文字欄位，例如「價格說明」「來歷」。" },
       fieldTable("fields.item", "物品欄位"),
 
-      { type: "section", label: "陣營", tab: "factions", note: "人物可以加入多個陣營，第一個是主要陣營（戰鬥分邊、顯示用）。立場只要寫一邊，沒寫的是中立，同陣營一律是盟友；兩人的陣營之間同時有盟友與敵對時是「立場矛盾」。運算式可用 npc.stance 判斷人物對主角的立場。" },
+      { type: "section", label: "陣營", tab: "factions", note: "人物可以加入多個陣營，第一個是主要陣營（顯示用）。立場只要寫一邊，沒寫的是中立，同陣營一律是盟友。兩人的陣營之間有敵對沒盟友是敵對、有盟友沒敵對是盟友；兩者都有時類別排前面的勝出，並告訴說書人「立場矛盾」。運算式可用 npc.stance 判斷人物對主角的立場。" },
+      { key: "faction_categories", label: "陣營類別", type: "csv", placeholder: "例如：組織, 種族",
+        note: "選填。每個人物每個類別最多一個陣營（加入同類別的新陣營時自動退出舊的）；排前面的類別在立場矛盾時優先" },
       { key: "factions", label: "陣營", type: "table",
-        columns: [{ key: "name", label: "名稱", width: "16%" }, idCol, { key: "desc", label: "說明（給說書人）" }] },
+        columns: [{ key: "name", label: "名稱", width: "16%" }, idCol,
+          { key: "category", label: "類別", type: "select", width: "14%", options: () => (S.worldData?.faction_categories || []).map((c) => [c, c]) },
+          { key: "desc", label: "說明（給說書人）" }] },
       { key: "factions", label: "陣營之間的立場", type: "stances" },
 
       { type: "section", label: "模式", tab: "rules", note: "例如戰鬥：行動的 mode 效果進入模式，模式中只出現寫了這個模式的行動（檢視、其他到處都能用）。退出行動一定成功；exit_when 成立或對手全都離場時自動退出。" },

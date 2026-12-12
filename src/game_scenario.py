@@ -67,7 +67,7 @@ NARRATION_KEYS = ("narrator_person", "narrate_length", "narrator_rules", "away_t
 NARRATION_DEFAULTS = {"narrator_person": "third", "narrate_length": {"min": 150, "max": 350},
                       "narrator_rules": [], "away_text": "不在附近"}
 WORLD_KEYS = ("name", "description", "world", "narrator_style", "calendar", "dice", "default_action_time",
-              "default_action_ticks", "sheet", "fields", "modes", "factions", *NARRATION_KEYS)
+              "default_action_ticks", "sheet", "fields", "modes", "factions", "faction_categories", *NARRATION_KEYS)
 CALENDAR_KEYS = ("time_slots", "ticks", "tick_unit", "era", "days_per_year", "months", "seasons", "weather", "format")
 # 時段的天色（畫面替時段格子上色用；由創作者決定哪個時段是凌晨還是晚上）。值是 CSS 的 sky-<key>
 SKIES = {"深夜": "night", "黎明": "dawn", "早晨": "morning", "白天": "day", "午後": "afternoon", "黃昏": "dusk",
@@ -114,9 +114,9 @@ WEATHER_EFFECT_KEYS = ("set", "until")     # 天氣覆寫效果
 TEXT_FIELD_KEYS = ("id", "name", "multiline", "ai")
 INHERIT_KEYS = ("attrs", "skills", "status", "items", "rel", "party", "flags")
 RELATION_KEYS = ("from", "to", "stats", "tags")
-FACTION_KEYS = ("id", "name", "desc", "stances")
-# 陣營之間的立場（world.json factions 的 stances）；沒寫的是中立。人物之間的立場由 game_relations.stance 計算，
-# 兩人的陣營之間同時有盟友與敵對時是「立場矛盾」
+FACTION_KEYS = ("id", "name", "desc", "category", "stances")
+# 陣營之間的立場（world.json factions 的 stances）；沒寫的是中立。人物之間的立場由 game_relations.stance 計算：
+# 有敵對沒盟友是敵對、有盟友沒敵對是盟友；兩者都有時類別（faction_categories）排前面的勝出，另標「立場矛盾」
 STANCES = ("盟友", "敵對", "中立")
 
 # === ID 與檔名 ===
@@ -940,10 +940,28 @@ def _check_world(scen: Scenario, e: list[str]) -> None:
     _check_factions(scen, e)
 
 
+def faction_category_clash(scen: Scenario, ids) -> str | None:
+    """陣營清單裡同一個類別有兩個陣營時，回傳那個類別；沒有時回傳 None。"""
+    seen = set()
+    for f in ids:
+        cat = scen.factions.get(f, {}).get("category")
+        if cat in seen:
+            return cat
+        if cat:
+            seen.add(cat)
+    return None
+
+
 def _check_factions(scen: Scenario, e: list[str]) -> None:
+    cats = scen.world.get("faction_categories", [])
+    if not (isinstance(cats, list) and all(isinstance(c, str) and c.strip() for c in cats) and len(set(cats)) == len(cats)):
+        e.append("world.json faction_categories（陣營類別）必須是不重複的文字清單，例如 [\"組織\", \"種族\"]（排前面的優先）")
+        cats = []
     for fid, f in scen.factions.items():
         where = f"world.json 陣營「{f['name']}」"
         check_keys(f, FACTION_KEYS, where, e)
+        if "category" in f and f["category"] not in cats:
+            e.append(f"{where}：類別「{f['category']}」不在 faction_categories 中")
         st = f.get("stances", {})
         if not isinstance(st, dict):
             e.append(f"{where}：stances 必須是物件 {{\"其他陣營\": \"盟友\"、\"敵對\" 或 \"中立\"}}")
@@ -1069,6 +1087,8 @@ def _check_card(scen: Scenario, cid: str, card: dict, e: list[str]) -> None:
         e.append(f"{who}：minor（配角）必須是 true 或 false")
     if "factions" in card:
         _check_id_list(card["factions"], scen.factions, "陣營", f"{who} 的 factions（第一個是主要陣營）", e)
+        if isinstance(card["factions"], list) and (dup := faction_category_clash(scen, card["factions"])):
+            e.append(f"{who} 的 factions：同一個類別「{dup}」只能有一個陣營")
     scen.calendar.validate_birthday(card.get("birthday"), who, e)
     sm = card.get("summon")
     if sm is not None and not isinstance(sm, bool):

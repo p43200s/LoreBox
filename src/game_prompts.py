@@ -350,9 +350,10 @@ def _faction_part(scen: Scenario, state: dict, cid: str) -> str:
         return ""
     names = relations.faction_names(scen, relations.factions_of(state, cid))
     pid = state["player"]["id"]
-    st = relations.stance(scen, state, cid, pid)
+    st, torn = relations.stance_detail(scen, state, cid, pid)
     parts = ([f"陣營：{names}"] if names else []) + (
-        [f"對{state['player']['name']}：{st}"] if names and relations.factions_of(state, pid) else [])
+        [f"對{state['player']['name']}：{st}" + (f"（{relations.CONFLICTED}）" if torn else "")]
+        if names and relations.factions_of(state, pid) else [])
     return "；".join(parts)
 
 

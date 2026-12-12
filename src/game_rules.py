@@ -14,7 +14,7 @@ import game_memory as memory
 import game_relations as relations
 from game_chrono import cn_number
 from game_expr import ExprError, adv_sign, evaluate, parse_dice, render, roll_detail, sum_distribution
-from game_scenario import GROW_FACTOR, Scenario, effect_target, is_tag, tag_option, targets_of
+from game_scenario import GROW_FACTOR, Scenario, effect_target, faction_category_clash, is_tag, tag_option, targets_of
 from game_state import (absent_npcs, advance_time, build_ctx, current_weather, holder, join_party, lasts_ticks,
                         leave_party, now_ticks, present_npcs, refresh_npc_locations, release_on_leave, set_timer,
                         set_weather, slots_between, time_text, update_ages, weather_area)
@@ -394,11 +394,18 @@ def apply_effects(scen: Scenario, state: dict, ctx: dict, effects: dict, rng: ra
                 new = [str(x) for x in value]
             elif isinstance(value, str) and value[:1] in "+-" and value[1:].strip():
                 tag = value[1:].strip()
-                new = (before if tag in before else before + [tag]) if value[0] == "+" else [t for t in before if t != tag]
+                if value[0] == "-":
+                    new = [t for t in before if t != tag]
+                elif owner == "factions":   # 同類別的舊陣營一併退出
+                    new = relations.join_faction(scen, before, tag)
+                else:
+                    new = before if tag in before else before + [tag]
             else:
                 raise RuleError(f"{where}：「{path}」的值必須是 \"+名稱\"、\"-名稱\" 或字串陣列")
             if owner == "factions" and (bad := [f for f in new if f not in scen.factions]):
                 raise RuleError(f"{where}：沒有陣營「{'、'.join(bad)}」")
+            if owner == "factions" and (dup := faction_category_clash(scen, new)):
+                raise RuleError(f"{where}：同一個類別「{dup}」只能有一個陣營")
             container[key] = new
             if new != before:
                 deltas.append({"path": full, "owner": owner, "stat": key, "who": who, "whom": whom,

@@ -161,6 +161,7 @@
                 "id": {"$ref": "#/$defs/id"},
                 "name": {"$ref": "#/$defs/name"},
                 "desc": {"type": "string", "description": "陣營說明（給說書人與玩家看）"},
+                "category": {"type": "string", "description": "類別（faction_categories 的其中一個）；每個人物每個類別最多一個陣營"},
                 "stances": {"type": "object", "additionalProperties": {"enum": ["盟友", "敵對", "中立"]},
                             "description": "對其他陣營（id）的立場；沒寫的看對方對自己寫的，都沒寫是中立；同陣營一律是盟友"}
             }
@@ -202,7 +203,8 @@
                     }
                 },
                 "modes": {"type": "array", "items": {"$ref": "#/$defs/mode"}},
-                "factions": {"type": "array", "items": {"$ref": "#/$defs/faction"}}
+                "factions": {"type": "array", "items": {"$ref": "#/$defs/faction"}},
+                "faction_categories": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "陣營類別（例如組織、種族），排前面的在立場矛盾時優先"}
             }
         },
         "character": {
