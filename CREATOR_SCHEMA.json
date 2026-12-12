@@ -15,7 +15,7 @@
                             "description": "天氣權重 {天氣名稱: 相對比例}；天氣名稱就是這裡出現過的名字（權重 0＝不會骰到，但可用於地點固定天氣與天氣覆寫）"},
         "effects": {
             "type": "object",
-            "description": "效果：鍵是效果路徑（player.<能力值>、player.skills.<技能>、player.status.<狀態>、npc.…、npcs.<人物>.…、rel.<甲>.<乙>.<關係值或 tags>、inv.<物品>、flags.<名稱>、mode、weather）。weather 的值是 {\"set\": 天氣, \"until\": {\"day\", \"slot\"}} 或 null。狀態本身的效果（per_slot、on_expire、on_min、on_max）另可用 self.<能力值>、self.skills.<技能>、self.status.<狀態>、self.factions，但不能用 npc.",
+            "description": "效果：鍵是效果路徑（player.<能力值>、player.skills.<技能>、player.status.<狀態>、npc.…、npcs.<人物>.…、rel.<甲>.<乙>.<關係值或 tags>、inv.<物品>、flags.<名稱>、mode、weather、spawn）。spawn 的值是 {敵人: 數量}（生成雜兵並進入戰鬥）。weather 的值是 {\"set\": 天氣, \"until\": {\"day\", \"slot\"}} 或 null。狀態本身的效果（per_slot、on_expire、on_min、on_max）另可用 self.<能力值>、self.skills.<技能>、self.status.<狀態>、self.factions，但不能用 npc.",
             "additionalProperties": {
                 "anyOf": [
                     {"type": ["number", "string", "boolean", "null"]},
@@ -204,6 +204,7 @@
                 },
                 "modes": {"type": "array", "items": {"$ref": "#/$defs/mode"}},
                 "factions": {"type": "array", "items": {"$ref": "#/$defs/faction"}},
+                "combat": {"$ref": "#/$defs/combat"},
                 "order": {"type": "object", "additionalProperties": false, "description": "工坊與開新局的排序（沒列到的照檔名排在後面）", "properties": {"characters": {"$ref": "#/$defs/ids"}, "scenarios": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}}},
                 "faction_categories": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "陣營類別（例如組織、種族），排前面的在立場矛盾時優先"}
             }
@@ -226,7 +227,9 @@
                 "attrs": {"type": "object", "additionalProperties": {"type": "integer"}},
                 "skills": {"type": "object", "additionalProperties": {"type": "integer"}},
                 "schedule": {"type": "object", "additionalProperties": {"type": "string"}},
-                "summon": {"$ref": "#/$defs/summon"}
+                "summon": {"$ref": "#/$defs/summon"},
+                "combat_moves": {"$ref": "#/$defs/ids", "description": "會的招式（id）"},
+                "on_defeat": {"enum": ["die", "flee", "captured"], "description": "戰敗時：die 死亡（預設）、flee 逃走、captured 被俘"}
             }
         },
         "exit": {
@@ -368,6 +371,58 @@
             }
         },
         "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+        "combat": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode", "hp"],
+            "description": "戰鬥設定",
+            "properties": {
+                "mode": {"$ref": "#/$defs/id", "description": "戰鬥用哪個模式（spawn 生成敵人時進入）"},
+                "hp": {"$ref": "#/$defs/id", "description": "生命值用哪個數值型狀態"},
+                "initiative": {"$ref": "#/$defs/expr", "description": "先攻（self 是出手的人），同一順位的照它排"},
+                "power": {"$ref": "#/$defs/expr", "description": "戰力（self），雙方總和的比值決定位階差；沒寫時用目前生命"},
+                "tiers": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number", "exclusiveMinimum": 0},
+                          "description": "位階差門檻（由大到小）：碾壓、優勢、均衡、劣勢的下限，預設 [3, 1.5, 0.67, 0.33]"},
+                "enemy_actions": {"type": "integer", "minimum": 1, "description": "每回合個別寫出的敵方出手數，預設 4；其餘照樣結算、合併成一句"},
+                "dying": {"type": "object", "additionalProperties": false, "required": ["status", "option"],
+                          "description": "瀕死：標籤型狀態的哪個選項",
+                          "properties": {"status": {"$ref": "#/$defs/id"}, "option": {"type": "string"}}}
+            }
+        },
+        "move": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "name": {"$ref": "#/$defs/name"},
+                "desc": {"type": "string", "description": "給說書人與玩家看的說明"},
+                "target": {"enum": ["foe", "ally", "self"], "description": "對象：foe 敵方（預設）、ally 己方、self 自己"},
+                "hit": {"$ref": "#/$defs/action/properties/check", "description": "命中檢定（運算式裡 self 是出手的人、foe 是對象）；沒寫一定命中"},
+                "damage": {"$ref": "#/$defs/expr", "description": "命中時對象失去的生命"},
+                "heal": {"$ref": "#/$defs/expr", "description": "命中時對象回復的生命"},
+                "when": {"$ref": "#/$defs/expr", "description": "自動出招時的使用條件"},
+                "priority": {"type": "integer", "description": "自動出招時條件成立的招式裡，優先度高的先用"}
+            }
+        },
+        "moves": {"type": "array", "items": {"$ref": "#/$defs/move"}},
+        "enemy": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "combat_moves"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "name": {"$ref": "#/$defs/name"},
+                "brief": {"type": "string"},
+                "attrs": {"type": "object", "additionalProperties": {"type": "integer"}},
+                "skills": {"type": "object", "additionalProperties": {"type": "integer"}},
+                "status": {"type": "object", "additionalProperties": {"type": ["integer", "string"]}},
+                "factions": {"$ref": "#/$defs/ids"},
+                "combat_moves": {"$ref": "#/$defs/ids", "description": "會的招式（id）"},
+                "flee_at": {"type": ["integer", "string"], "description": "生命小於等於這個值時逃走（可寫運算式，self 是這個敵人）"}
+            }
+        },
+        "enemies": {"type": "array", "items": {"$ref": "#/$defs/enemy"}},
         "keyword": {
             "type": "object",
             "additionalProperties": false,

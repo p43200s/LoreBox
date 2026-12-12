@@ -370,6 +370,54 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(scen.slot_skies, ["黎明", "白天", "", ""])
 
 
+class CombatFormatTest(unittest.TestCase):
+    """戰鬥格式：world.json 的 combat、moves.json、enemies.json（劇本專屬另檔）、人物卡的 combat_moves／on_defeat、spawn 效果。"""
+
+    def setUp(self):
+        self.data = _paths.copy_data(self)
+        self.wd = self.data / "worlds" / W
+
+    def write(self, name, obj):
+        (self.wd / name).write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+
+    def errors(self) -> str:
+        with self.assertRaises(ValueError) as cm:
+            load_scenario(self.data, SID)
+        return str(cm.exception)
+
+    def test_valid(self):
+        edit(self.data, "world.json", lambda w: w.update(combat={"mode": "龍巢決戰", "hp": "生命", "initiative": "self.敏捷",
+                                                                   "dying": {"status": "異常狀態", "option": "龍炎灼傷"}}))
+        self.write("moves.json", [{"name": "斬擊", "hit": {"bonus": "self.力量 // 10", "vs": {"bonus": "foe.敏捷 // 10"}},
+                                   "damage": "d6 + self.力量 // 20"},
+                                  {"name": "包紮", "target": "ally", "heal": "d4", "when": "foe.status.生命 < 30", "priority": 5}])
+        self.write("scn_集結啟程__enemies.json", [{"name": "山賊", "status": {"生命": 20}, "combat_moves": ["斬擊"], "flee_at": 5}])
+        edit(self.data, "chr_巴林.json", lambda c: c.update(combat_moves=["斬擊", "包紮"], on_defeat="captured"))
+        edit(self.data, "scn_集結啟程__actions.json", lambda a: a + [{"name": "吹哨", "target": "here", "effects": {"spawn": {"山賊": "1 + d2"}}}])
+        scen = load_scenario(self.data, SID)
+        self.assertEqual(list(scen.moves), ["斬擊", "包紮"])
+        self.assertEqual(scen.enemies["山賊"]["flee_at"], 5)
+        self.assertEqual(scen.combat["tiers"], [3, 1.5, 0.67, 0.33])
+        self.assertEqual(scen.combat["enemy_actions"], 4)
+        self.assertIsNone(load_scenario(self.data, f"{W}.屠龍遠征").enemies.get("山賊"))   # 劇本專屬的只在那個劇本
+
+    def test_errors(self):
+        self.write("moves.json", [{"name": "斬擊", "target": "敵人"}])
+        self.assertIn("有招式或敵人，但 world.json 沒有 combat", self.errors())
+        edit(self.data, "world.json", lambda w: w.update(combat={"mode": "沒有", "hp": "異常狀態", "tiers": [1, 2, 3, 4],
+                                                                   "enemy_actions": 0, "dying": {"status": "生命", "option": "x"}}))
+        self.write("enemies.json", [{"name": "山賊", "combat_moves": ["飛踢"], "flee_at": "1 +", "attrs": {"沒有": 1}}])
+        edit(self.data, "chr_巴林.json", lambda c: c.update(combat_moves=["飛踢"], on_defeat="surrender"))
+        edit(self.data, "actions.json", lambda a: a + [{"name": "吹哨", "target": "here", "effects": {"spawn": {"海盜": 2, "山賊": 0}}}])
+        err = self.errors()
+        for msg in ("mode（戰鬥用哪個模式）必填", "hp（生命值用哪個狀態）必填", "tiers（位階差門檻）", "enemy_actions",
+                    "dying（瀕死）", "招式「斬擊」：target 必須是", "damage（傷害）與 heal（治療）至少要寫一個",
+                    "敵人「山賊」 的 combat_moves：沒有招式「飛踢」", "敵人「山賊」 的 flee_at", "敵人「山賊」 的能力值「沒有」",
+                    "人物「巴林」 的 combat_moves：沒有招式「飛踢」", "on_defeat（戰敗時）", "spawn：沒有敵人「海盜」",
+                    "spawn 的 山賊：數量必須是 1 以上"):
+            self.assertIn(msg, err)
+
+
 class GuideAndSchemaTest(unittest.TestCase):
     def test_schema_matches_loader(self):
         """CREATOR_SCHEMA.json 的欄位要和載入器認得的欄位一致（改格式時兩邊一起改）。"""
@@ -384,7 +432,7 @@ class GuideAndSchemaTest(unittest.TestCase):
                  "action": gs.ACTION_KEYS, "outcome": gs.OUTCOME_KEYS, "event": gs.EVENT_KEYS, "item": gs.ITEM_KEYS,
                  "keyword": gs.KEYWORD_KEYS, "ending": gs.ENDING_KEYS, "mode": gs.MODE_KEYS, "stat": gs.STAT_KEYS,
                  "tag_option": gs.TAG_OPTION_KEYS, "text_field": gs.TEXT_FIELD_KEYS, "relation": gs.RELATION_KEYS,
-                 "faction": gs.FACTION_KEYS}
+                 "faction": gs.FACTION_KEYS, "combat": gs.COMBAT_KEYS, "move": gs.MOVE_KEYS, "enemy": gs.ENEMY_KEYS}
         for name, keys in pairs.items():
             self.assertEqual(set(defs[name]["properties"]), set(keys), name)
         self.assertEqual(set(defs["scenario"]["properties"]["inherit"]["properties"]), set(gs.INHERIT_KEYS))
