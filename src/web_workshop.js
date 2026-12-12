@@ -464,7 +464,8 @@ const Forms = (() => {
       const tbl = el("table");
       const head = el("tr");
       const allCols = keyed ? [{ ...keyed, key: "$key" }, ...cols] : cols;
-      if (!f.fixed) head.append(el("th", "ops"));   // 刪除、上移、下移放在每一列的最左邊
+      const ops0 = !f.fixed || f.reorder;   // reorder：固定列（不能刪、不能新增）但可以調整順序
+      if (ops0) head.append(el("th", "ops"));   // 刪除、上移、下移放在每一列的最左邊
       for (const c of allCols) {
         const th = el("th", null, c.label);
         if (c.width) th.style.width = c.width;
@@ -477,7 +478,7 @@ const Forms = (() => {
         const tr = el("tr");
         tr.dataset.fp = `${f.key}.${keyed ? row.$key ?? "" : i}`;
         const ops = el("td", "ops");
-        if (f.fixed) ops.hidden = true;
+        if (!ops0) ops.hidden = true;
         const mkOp = (text, cls, title, disabled, fn) => {
           const b = el("button", "mini" + (cls ? " " + cls : ""), text);
           b.type = "button";
@@ -486,10 +487,10 @@ const Forms = (() => {
           b.onclick = () => { fn(); commit(); render(); };
           ops.append(b);
         };
-        mkOp("✕", "del", "刪除這一列", false, () => rows.splice(i, 1));
+        if (!f.fixed) mkOp("✕", "del", "刪除這一列", false, () => rows.splice(i, 1));
         mkOp("↑", "", "上移", i === 0, () => { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; });
         mkOp("↓", "", "下移", i === rows.length - 1, () => { [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]]; });
-        if (!f.fixed) tr.append(ops);
+        if (ops0) tr.append(ops);
         for (const c of allCols) {
           const td = el("td");
           td.dataset.fp = `${tr.dataset.fp}.${c.key}`;
@@ -959,7 +960,7 @@ const Editors = (() => {
         options: (sd.options || []).map((o) => [o.name, o.name]), empty: `（${sd.init ?? "預設"}）` }
       : { key: `${group}.${id}`, label: sd.name || id, title, group, type: "int", width: "64px", placeholder: sd.init ?? "" }));
     const desc = customFields(ctx, "character", "描述").filter((f) => f.type !== "section");
-    return [{ key: "chars", label: "角色", type: "table", fixed: true, sheet: true, columns: [
+    return [{ key: "chars", label: "角色", type: "table", fixed: true, reorder: true, sheet: true, columns: [
       { key: "$del", type: "button", label: "", text: "✕", cls: "del", title: "刪除這個人物（刪除前會列出提到他的檔案）", onClick: onDelete },
       { key: "name", label: "名稱", width: "110px", optional: false },
       { key: "id", label: "ID", width: "90px", readonly: true, title: "等於檔名，不能修改" },
@@ -1719,17 +1720,39 @@ function openScenario(sid, sub) {
 
 function scenarioTree(w) {
   const sg = group("劇本", () => newScenario(), "scenario");
-  for (const s of w.scenarios) {
+  w.scenarios.forEach((s, i) => {
+    const row = el("div", "nrow");
     const b = el("button", "node", s.name);
     b.type = "button";
     b.dataset.path = s.path;
     b.dataset.scen = s.id;
     b.dataset.key = docKey(scnDoc(s, "basic"));
     b.onclick = () => openScenario(s.id);
-    sg.append(b);
-  }
+    row.append(b);
+    if (i > 0) {   // 上移：順序存在 world.json 的 order.scenarios，開新局的劇本清單也照這個順序
+      const up = el("button", "mini up", "↑");
+      up.type = "button";
+      up.title = "上移（開新局的劇本清單照這個順序）";
+      up.onclick = () => moveScenario(w, i);
+      row.append(up);
+    }
+    sg.append(row);
+  });
   if (!w.scenarios.length) sg.append(el("p", "small", "（還沒有劇本，按「＋」新增）"));
   return sg;
+}
+
+async function moveScenario(w, i) {
+  const ids = w.scenarios.map((s) => s.id);
+  [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
+  await saver.flush();
+  try {
+    const r = await api("/api/workshop/order", { world: S.world, kind: "scenarios", ids });
+    await loadWorlds();
+    showValidation(r.validation);
+  } catch (e) {
+    alert(e.message);
+  }
 }
 
 // 驗證錯誤屬於劇本的哪個子分頁
@@ -1898,6 +1921,7 @@ async function readSheet(doc) {
   const rs = chars.length ? await api(`/api/workshop/files?world=${enc(S.world)}&paths=${enc(chars.map((e) => e.path).join(","))}`) : [];
   const list = rs.map((r, i) => ({ ...(r.exists && r.data && typeof r.data === "object" ? r.data : {}), id: chars[i].id }));
   doc.files = Object.fromEntries(list.map((c) => [sheetPath(c), JSON.stringify(c)]));
+  doc.order = list.map((c) => c.id).join(",");
   return { exists: true, data: { chars: list } };
 }
 const sheetPath = (c) => `chr_${c.id}.json`;
@@ -2060,6 +2084,12 @@ async function saveSheet(d, data, opts) {
     d.files[path] = text;
     meta ||= !before || metaOf(before) !== metaOf(c);
   }
+  const order = data.chars.map((c) => c.id);
+  if (order.join(",") !== d.order) {   // 調整了順序：寫進 world.json 的 order.characters
+    last = await api("/api/workshop/order", { world: d.world, kind: "characters", ids: order }, { keepalive: !!opts.keepalive });
+    d.order = order.join(",");
+    meta = true;
+  }
   if (meta && d.world === S.world) await loadWorlds();
   return last;
 }
@@ -2201,7 +2231,7 @@ function renderSheet(d, body) {
   add.type = "button";
   add.dataset.add = "chr_";
   add.onclick = () => createEntity("character", {});
-  bar.append(add, el("span", "small", "一列是一個人物；能力值、技能、狀態空白時用「規則」裡的預設值（淡色字）。"
+  bar.append(add, el("span", "small", "一列是一個人物，左邊的 ↑↓ 調整順序（開新局與遊戲中照這個順序）；能力值、技能、狀態空白時用「規則」裡的預設值（淡色字）。"
     + "陣營、描述、行程點按鈕在小視窗編輯。劇本專屬人物在「劇本」分頁。"));
   S.form = Forms.build(Editors.charsheet(context(d), deleteCharacter), d.work, touched, "charsheet");
   const wrap = el("div", "sheet-wrap");

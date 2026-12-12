@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 用 -I 執行
 import _paths  # noqa: E402
 import game_memory as mem  # noqa: E402
 import ws_workshop as workshop  # noqa: E402
-from game_scenario import file_name, load_scenario  # noqa: E402
+from game_scenario import file_name, list_scenarios, load_scenario  # noqa: E402
 from game_state import new_state  # noqa: E402
 from game_suggest import pick_hints  # noqa: E402
 
@@ -83,6 +83,29 @@ class WorkshopTests(unittest.TestCase):
         for bad_world in ("../赤焰龍谷", "nope", ""):
             with self.subTest(world=bad_world), self.assertRaises(workshop.WorkshopError):
                 workshop.read(self.data, bad_world, "world.json")
+
+    def test_order(self):
+        """人物與劇本的排序存在 world.json 的 order：工坊清單、劇本清單、載入的人物順序都照它；刪除時一併移除。"""
+        chars = lambda: [c["id"] for c in next(w for w in workshop.tree(self.data) if w["id"] == W)["characters"]]  # noqa: E731
+        scens = lambda: [s["id"] for s in next(w for w in workshop.tree(self.data) if w["id"] == W)["scenarios"]]  # noqa: E731
+        before = chars()
+        workshop.set_order(self.data, W, "characters", [before[-1], before[0]])
+        self.assertEqual(chars(), [before[-1], before[0], *before[1:-1]])
+        self.assertEqual(list(load_scenario(self.data, f"{W}.集結啟程", all_characters=True).characters)[:2], [before[-1], before[0]])
+        workshop.set_order(self.data, W, "scenarios", list(reversed(scens())))
+        self.assertEqual([s.split(".")[1] for s, _ in list_scenarios(self.data) if s.startswith(W + ".")], scens())
+        self.assertTrue(workshop.validate(self.data, W)["ok"])
+        rel = workshop.create(self.data, W, "character", "路人")
+        workshop.set_order(self.data, W, "characters", ["路人", *chars()])
+        workshop.delete(self.data, W, rel)
+        self.assertNotIn("路人", workshop.read(self.data, W, "world.json")["data"]["order"]["characters"])
+        self.assertTrue(workshop.validate(self.data, W)["ok"])
+        w = workshop.read(self.data, W, "world.json")["data"]
+        w["order"]["characters"].append("沒有這個人")
+        workshop.write(self.data, W, "world.json", w)
+        self.assertIn("沒有人物「沒有這個人」", str(workshop.validate(self.data, W)))
+        with self.assertRaises(workshop.WorkshopError):
+            workshop.set_order(self.data, W, "locations", [])
 
     def test_read_write_roundtrip(self):
         r = workshop.read(self.data, W, "chr_莉莉絲.json")

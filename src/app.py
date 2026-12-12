@@ -58,6 +58,7 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/workshop/file {world, path, data}     寫檔，回傳驗證結果
   POST /api/workshop/create {world, kind, name, scenario, id}  新增人物（character）／地點（location），id 省略時從名稱產生
   POST /api/workshop/delete {world, path}         刪除人物／地點
+  POST /api/workshop/order {world, kind, ids}     人物（characters）或劇本（scenarios）的排序，寫進 world.json 的 order
   POST /api/workshop/new_world {name, id, copy_from}          新建世界（空白範本或複製），id 省略時從名稱產生
   POST /api/workshop/new_scenario {world, name, id, copy_from} 新建劇本，id 省略時從名稱產生
   POST /api/workshop/delete_scenario {world, id}  刪除劇本與它的專屬檔案 → {continued_by: [接在它後面的劇本名稱]}
@@ -1085,7 +1086,7 @@ class Handler(BaseHTTPRequestHandler):
         if home is not None:
             return self.send_json(home)
         world, rel = body.get("world", ""), body.get("path", "")
-        if name in ("file", "create", "delete", "new_scenario", "delete_scenario") and world not in self.app.ws_backed:
+        if name in ("file", "create", "delete", "order", "new_scenario", "delete_scenario") and world not in self.app.ws_backed:
             workshop.backup_world(DATA, world)   # 進入編輯後第一次修改前先備份（世界不存在時丟出錯誤）
             self.app.ws_backed.add(world)
         if name == "file":
@@ -1095,6 +1096,9 @@ class Handler(BaseHTTPRequestHandler):
                                   body.get("scenario") or None, str(body.get("id") or ""))
         elif name == "delete":
             workshop.delete(DATA, world, rel)
+        elif name == "order":
+            rel = "world.json"
+            workshop.set_order(DATA, world, str(body.get("kind") or ""), body.get("ids"))
         elif name == "new_world":
             world = workshop.create_world(DATA, str(body.get("name") or ""), str(body.get("id") or ""),
                                           body.get("copy_from") or None)

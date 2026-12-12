@@ -773,12 +773,20 @@ class WebUITests(unittest.TestCase):
         p.click(f'#scr-workshop tr[data-fp="chars.{n}"] td button.del')
         p.wait(f"{w}.querySelectorAll('tr[data-fp^=\"chars.\"]').length === 8", 10)
         self.assertFalse((wdir / "chr_新來的.json").exists())
+        # 角色表左邊只有 ↑↓（刪除在「✕」欄）；調整順序寫進 world.json 的 order.characters
+        self.assertEqual(p.js(f"[...{w}.querySelector('tr[data-fp=\"chars.0\"] > td.ops').children].map(b => b.textContent).join('')"), "↑↓")
+        first = p.js(f"{w}.querySelector('tr[data-fp=\"chars.0\"] td[data-fp$=\".id\"] input').value")
+        p.click('#scr-workshop tr[data-fp="chars.0"] > td.ops button:nth-child(2)')
+        wait_file(lambda: json.loads(appinfo.read_text(wdir / "world.json")).get("order", {}).get("characters", [None, None])[1] == first, "人物排序")
         self.no_errors(p)
         # 劇本：物品數量元件、開局即同行；赤焰龍谷有月份 → 開局日期是「月（下拉，月份物件的名稱）／日」
         p.click('#scr-workshop #tabs [data-tab="scenarios"]')
         p.wait(f"{w}.querySelector('button.node[data-scen=\"集結啟程\"]')", 10)
+        p.js(f"{w}.querySelectorAll('#tree .nrow')[1].querySelector('button.up').click()")   # 劇本上移（滑過才顯示）：寫進 world.json 的 order.scenarios
+        wait_file(lambda: json.loads(appinfo.read_text(wdir / "world.json")).get("order", {}).get("scenarios") == ["集結啟程", "屠龍遠征"], "劇本排序")
+        p.wait(f"{w}.querySelector('.nrow button.node').dataset.scen === '集結啟程'", 10)
         p.click('#scr-workshop button.node[data-scen="集結啟程"]')
-        p.wait(f"!{w}.querySelector('#subtabs').hidden", 10)
+        p.wait(f"!{w}.querySelector('#subtabs').hidden && {w}.querySelector('#doc-title').textContent.startsWith('集結啟程')", 10)
         p.click('#scr-workshop #subtabs [data-sub="start"]')
         p.wait(f"{w}.querySelector('[data-fp=\"start.items\"] .counts select')")
         self.assertFalse(p.js(f"!!{w}.querySelector('[data-fp=\"opening\"]')"))   # 開場白在「基本與開場白」

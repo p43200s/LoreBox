@@ -67,7 +67,8 @@ NARRATION_KEYS = ("narrator_person", "narrate_length", "narrator_rules", "away_t
 NARRATION_DEFAULTS = {"narrator_person": "third", "narrate_length": {"min": 150, "max": 350},
                       "narrator_rules": [], "away_text": "不在附近"}
 WORLD_KEYS = ("name", "description", "world", "narrator_style", "calendar", "dice", "default_action_time",
-              "default_action_ticks", "sheet", "fields", "modes", "factions", "faction_categories", *NARRATION_KEYS)
+              "default_action_ticks", "sheet", "fields", "modes", "factions", "faction_categories", "order", *NARRATION_KEYS)
+ORDER_KEYS = ("characters", "scenarios")   # world.json 的 order：工坊與開新局的排序（沒列到的照檔名排在後面）
 CALENDAR_KEYS = ("time_slots", "ticks", "tick_unit", "era", "days_per_year", "months", "seasons", "weather", "format")
 # 時段的天色（畫面替時段格子上色用；由創作者決定哪個時段是凌晨還是晚上）。值是 CSS 的 sky-<key>
 SKIES = {"深夜": "night", "黎明": "dawn", "早晨": "morning", "白天": "day", "午後": "afternoon", "黃昏": "dusk",
@@ -475,14 +476,31 @@ def split_scenario_id(scenario_id: str) -> tuple[str, str]:
     return world_id, sub
 
 
+def ordered(ids, order) -> list:
+    """依 order（id 清單）排序：列在 order 裡的照它的順序排前面，其餘維持原本的順序排在後面。"""
+    pos = {x: i for i, x in enumerate(ids)}
+    rank = {x: i for i, x in enumerate(order)} if isinstance(order, list) else {}
+    return sorted(pos, key=lambda x: (rank.get(x, len(rank)), pos[x]))
+
+
+def world_order(wdir: Path, kind: str) -> list:
+    """world.json 的 order.<kind>（characters／scenarios）；讀不到或沒寫時是空清單。"""
+    try:
+        o = json.loads((wdir / "world.json").read_text(encoding="utf-8")).get("order")
+    except (OSError, ValueError, AttributeError):
+        return []
+    v = o.get(kind) if isinstance(o, dict) else None
+    return v if isinstance(v, list) else []
+
+
 def scenario_files(wdir: Path) -> list[tuple[str, Path]]:
-    """世界資料夾裡的劇本：[(劇本 ID, scn_<劇本>.json)]。"""
-    out = []
+    """世界資料夾裡的劇本：[(劇本 ID, scn_<劇本>.json)]，依 world.json 的 order.scenarios 排序。"""
+    found = {}
     for p in sorted(wdir.glob("scn_*.json")):
         info = classify_file(p.name)
         if info and info["kind"] == "scenario":
-            out.append((info["scenario"], p))
-    return out
+            found[info["scenario"]] = p
+    return [(sid, found[sid]) for sid in ordered(found, world_order(wdir, "scenarios"))]
 
 
 def list_scenarios(data_dir: Path) -> list[tuple[str, str]]:
@@ -633,6 +651,8 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool) -> Sc
             card.update({k: v for k, v in override.items() if k != "id"})
             characters[cid] = card
     characters.update(local_chars)
+    order = (world.get("order") or {}).get("characters") if isinstance(world.get("order"), dict) else None
+    characters = {cid: characters[cid] for cid in ordered(characters, order)}
 
     # 地點：世界地點＋劇本地點（同 id 時劇本欄位覆寫世界欄位）；環境物補上 id
     locations = r.read_entities(wroot, "location", None)
@@ -910,9 +930,31 @@ def _check_narration(obj: dict, where: str, e: list[str]) -> None:
         e.append(f"{where} 的 away_text 必須是文字（例如「不在附近」「不在城裡」）")
 
 
+def _check_order(scen: Scenario, e: list[str]) -> None:
+    """order：{"characters": [人物 id…], "scenarios": [劇本 id…]}，只能列世界裡有的（含劇本專屬人物）。"""
+    o = scen.world.get("order")
+    if o is None:
+        return
+    if not isinstance(o, dict):
+        e.append("world.json 的 order（排序）必須是物件 {\"characters\": [人物 id…], \"scenarios\": [劇本 id…]}")
+        return
+    check_keys(o, ORDER_KEYS, "world.json 的 order", e)
+    infos = [classify_file(p.name) for p in scen.root.glob("*.json")]
+    known = {"characters": {i["id"] for i in infos if i and i["kind"] == "character"},
+             "scenarios": {i["scenario"] for i in infos if i and i["kind"] == "scenario"}}
+    for k in ORDER_KEYS:
+        v = o.get(k, [])
+        if not (isinstance(v, list) and all(isinstance(x, str) for x in v)) or len(set(v)) != len(v):
+            e.append(f"world.json 的 order.{k} 必須是不重複的 id 清單")
+            continue
+        if bad := [x for x in v if x not in known[k]]:
+            e.append(f"world.json 的 order.{k}：沒有{'人物' if k == 'characters' else '劇本'}「{'、'.join(bad)}」")
+
+
 def _check_world(scen: Scenario, e: list[str]) -> None:
     w = scen.world
     check_keys(w, WORLD_KEYS, "world.json", e)
+    _check_order(scen, e)
     _check_narration(w, "world.json", e)
     for key in ("name", "world"):
         if not (isinstance(w.get(key), str) and w[key].strip()):

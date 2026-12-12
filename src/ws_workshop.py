@@ -18,8 +18,8 @@ import sys_appinfo as appinfo
 import ast
 
 from game_expr import _CONSTS, _FUNC_NAMES, _TEMPLATE_RE, ExprError, compile_expr
-from game_scenario import (WORLD_LISTS, classify_file, file_name, is_id, is_scenario_id, load_scenario, make_id,
-                           scenario_files, scenario_warnings)
+from game_scenario import (ORDER_KEYS, WORLD_LISTS, classify_file, file_name, is_id, is_scenario_id, load_scenario,
+                           make_id, ordered, scenario_files, scenario_warnings, world_order)
 
 ENTITY_KINDS = ("character", "location")
 LAYOUT_FILE = "workshop_layout.json"   # 工坊自己用的檔案（地點連接圖的位置）：遊戲不讀，備份、匯出、匯入會帶著
@@ -135,7 +135,31 @@ def _entities(wd: Path, kind: str, scenario: str | None) -> list[dict]:
             if kind == "character":
                 item["minor"] = _is_minor(p)
             out.append(item)
+    if kind == "character":   # 人物照 world.json 的 order.characters（地點照檔名）
+        by_id = {x["id"]: x for x in out}
+        out = [by_id[i] for i in ordered(by_id, world_order(wd, "characters"))]
     return out
+
+
+def set_order(data_dir: Path, world: str, kind: str, ids) -> None:
+    """把人物或劇本的排序寫進 world.json 的 order（kind：characters／scenarios）。"""
+    if kind not in ORDER_KEYS or not (isinstance(ids, list) and all(isinstance(x, str) for x in ids)):
+        raise WorkshopError("排序資料格式錯誤")
+    p = world_dir(data_dir, world) / "world.json"
+    w = _read_json_safe(p)
+    order = w.get("order") if isinstance(w.get("order"), dict) else {}
+    order[kind] = list(dict.fromkeys(ids))
+    w["order"] = {k: order[k] for k in ORDER_KEYS if order.get(k)}
+    if not w["order"]:
+        del w["order"]
+    write_json(p, w)
+
+
+def _drop_from_order(data_dir: Path, world: str, kind: str, xid: str) -> None:
+    """刪除人物或劇本後，從 world.json 的 order 拿掉它（避免留下不存在的 id）。"""
+    cur = world_order(world_dir(data_dir, world), kind)
+    if xid in cur:
+        set_order(data_dir, world, kind, [x for x in cur if x != xid])
 
 
 # === 清單 ===
@@ -211,6 +235,9 @@ def delete(data_dir: Path, world: str, rel: str) -> None:
     if not p.is_file():
         raise WorkshopError(f"找不到檔案：{rel}")
     p.unlink()
+    if info["kind"] == "character" and not (world_dir(data_dir, world) / file_name("character", None, info["id"])).exists() \
+            and not any(world_dir(data_dir, world).glob(f"scn_*__chr_{info['id']}.json")):
+        _drop_from_order(data_dir, world, "characters", info["id"])
 
 
 def files_of_scenario(data_dir: Path, world: str, sid: str) -> list[Path]:
@@ -228,6 +255,7 @@ def delete_scenario(data_dir: Path, world: str, sid: str) -> list[str]:
         raise WorkshopError(f"找不到劇本：{sid}")
     for p in files:
         p.unlink()
+    _drop_from_order(data_dir, world, "scenarios", sid)
     after = []
     for p in sorted(world_dir(data_dir, world).glob("scn_*.json")):
         info = classify_file(p.name)

@@ -460,6 +460,10 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop #tree .group { margin-top: 8px; }
 #scr-workshop #tree .ghead { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 12px; padding: 0 6px 2px 4px; }
 #scr-workshop #tree .group .node { padding-left: 16px; }
+#scr-workshop #tree .nrow { display: flex; align-items: center; gap: 2px; }
+#scr-workshop #tree .nrow .node { flex: 1; min-width: 0; }
+#scr-workshop #tree .nrow .up { visibility: hidden; padding: 0 5px; }
+#scr-workshop #tree .nrow:hover .up { visibility: visible; }
 #scr-workshop #tree .sname { font-weight: bold; padding: 4px 6px 0; }
 #scr-workshop #tree .sub { padding-left: 8px; border-left: 2px solid var(--line); margin-left: 6px; }
 #scr-workshop #main { flex: 1; overflow-y: auto; padding: 18px 26px 40px; min-width: 0; }

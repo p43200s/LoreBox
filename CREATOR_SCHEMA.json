@@ -204,6 +204,7 @@
                 },
                 "modes": {"type": "array", "items": {"$ref": "#/$defs/mode"}},
                 "factions": {"type": "array", "items": {"$ref": "#/$defs/faction"}},
+                "order": {"type": "object", "additionalProperties": false, "description": "工坊與開新局的排序（沒列到的照檔名排在後面）", "properties": {"characters": {"$ref": "#/$defs/ids"}, "scenarios": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}}},
                 "faction_categories": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "陣營類別（例如組織、種族），排前面的在立場矛盾時優先"}
             }
         },
