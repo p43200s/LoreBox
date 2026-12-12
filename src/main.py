@@ -26,7 +26,7 @@ import game_items as items  # noqa: E402
 import game_relations as relations  # noqa: E402
 from game_game import Game  # noqa: E402
 from game_prompts import OUTCOME_TEXT  # noqa: E402
-from game_rules import (InvalidAction, RuleError, actions_now, available_actions, dice_rules,  # noqa: E402
+from game_rules import (InvalidAction, RuleError, actions_now, available_actions, check_text, dice_rules,  # noqa: E402
                         mode_name, success_chance, target_options, visible)
 from game_rules import target_name as rules_target_name  # noqa: E402
 from game_scenario import list_scenarios, load_scenario, narration_settings  # noqa: E402
@@ -122,8 +122,7 @@ class CLI:
         head = r["action_name"] + (f" → {r['target_name']}" if r["target_name"] else "")
         c = r["check"]
         if c:
-            bonus = f"{c['bonus']:+d}" if isinstance(c["bonus"], int) else f"+{c['bonus']}"
-            head += f"｜{c['dice']}{c['rolls']}{bonus} = {c['total']} vs {c['dc']} → {OUTCOME_TEXT[c['outcome']]}"
+            head += f"｜{check_text(c)} → {OUTCOME_TEXT[c['outcome']]}"
         self.out(f"〔{head}〕")
         for name in r.get("revealed_names", []):
             self.out(f"〔解開秘密：{name}〕")

@@ -303,7 +303,7 @@ class TurnTests(unittest.TestCase):
         self.assertIn("# 集結啟程", md)
         self.assertIn(f"### {self.game.turns[0]['at']['time']}｜橡木酒館", md)
         self.assertIn("> 你：我向精靈問好", md)
-        self.assertIn("*喝酒請客 → 莉莉絲｜2d6 ", md)   # 有檢定的行動附上擲骰
+        self.assertIn("*喝酒請客 → 莉莉絲｜2d6[", md)   # 有檢定的行動附上擲骰（骰面、加值、難度）
         txt = game_export.render(self.scen, self.game.state, self.game.turns, "txt", with_input=False)
         self.assertNotIn("我向精靈問好", txt)
         self.assertIn(f"── {self.game.turns[0]['at']['time']}｜橡木酒館 ──", txt)

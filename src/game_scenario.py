@@ -83,7 +83,8 @@ OBJECT_KEYS = ("id", "name", "desc", "when", "item")
 ACTION_KEYS = ("id", "name", "hint", "target", "builtin", "disabled", "where", "for", "modes", "items", "objects",
                "with_item", "time", "ticks", "requires", "cost", "skill", "check", *OUTCOMES, "effects", "fact", "chronicle")
 OUTCOME_KEYS = ("effects", "fact", "chronicle")
-CHECK_KEYS = ("dice", "bonus", "dc", "crit", "fumble")
+CHECK_KEYS = ("dice", "bonus", "dc", "adv", "vs", "crit", "fumble")
+CHECK_VS_KEYS = ("dice", "bonus", "adv")
 EVENT_KEYS = ("id", "name", "when", "once", "npc", "check_on", "at", "chance", "kind", "cooldown", "chronicle",
               "hint", "effects", "fact")
 ITEM_KEYS = ("id", "name", "desc", "fields", "hidden")
@@ -94,7 +95,7 @@ MODE_KEYS = ("id", "name", "exit", "exit_when", "time", "ticks")
 MODE_EXIT_KEYS = ("name", "cost", "effects", "fact")
 STAT_KEYS = ("id", "name", "type", "min", "max", "init", "hidden", "tiers", "grow", "options", "on_min", "on_max",
              "chronicle")
-TAG_OPTION_KEYS = ("name", "check", "disables", "time", "lasts", "per_slot", "on_expire")
+TAG_OPTION_KEYS = ("name", "check", "adv", "disables", "time", "lasts", "per_slot", "on_expire")
 LASTS_KEYS = ("time", "ticks")             # 標籤選項的持續時間，寫法同行動的耗時
 WEATHER_EFFECT_KEYS = ("set", "until")     # 天氣覆寫效果
 # 狀態本身的效果（標籤選項的 per_slot、on_expire，數值狀態的 on_min、on_max）：可用 self.（帶著這個狀態的人）
@@ -966,8 +967,9 @@ def _check_sheet(scen: Scenario, e: list[str]) -> None:
                     ow = f"{where} 的 options[{i}]（選項「{o['name']}」）"
                     check_keys(o, TAG_OPTION_KEYS, ow, e)
                     _check_tag_timer(scen, o, ow, e)
-                    if "check" in o and not (isinstance(o["check"], int) and not isinstance(o["check"], bool)):
-                        e.append(f"{ow}：check 必須是整數")
+                    for k in ("check", "adv"):
+                        if k in o and not (isinstance(o[k], int) and not isinstance(o[k], bool)):
+                            e.append(f"{ow}：{k} 必須是整數")
                     if "time" in o and not (isinstance(o["time"], (int, float)) and not isinstance(o["time"], bool)
                                             and o["time"] > 0):
                         e.append(f"{ow}：time（耗時倍率）必須是大於 0 的數字，例如 0.5（事半功倍）、2（事倍功半）")
@@ -1166,6 +1168,22 @@ def _check_action(scen: Scenario, a: dict, default_dice: str, e: list[str]) -> N
                 e.append(f"{where}：check.{k} 必須是 max、min、none 或整數")
         _check_expr(check.get("bonus", 0), f"{where} 的 check.bonus", e)
         _check_expr(check.get("dc", 0), f"{where} 的 check.dc", e)
+        _check_expr(check.get("adv", 0), f"{where} 的 check.adv", e)
+        vs = check.get("vs")
+        if vs is not None:
+            if not isinstance(vs, dict):
+                e.append(f"{where}：check.vs（對抗檢定的對方）必須是物件，例如 {{\"bonus\": \"npc.根骨 // 20\"}}")
+            else:
+                check_keys(vs, CHECK_VS_KEYS, f"{where} 的 check.vs", e)
+                if "dc" in check:
+                    e.append(f"{where}：check 的 dc 和 vs 只能寫一個（對抗檢定的難度是對方擲出的點數）")
+                if "dice" in vs:
+                    try:
+                        parse_dice(vs["dice"])
+                    except ExprError as ex:
+                        e.append(f"{where} 的 check.vs：{ex}")
+                _check_expr(vs.get("bonus", 0), f"{where} 的 check.vs.bonus", e)
+                _check_expr(vs.get("adv", 0), f"{where} 的 check.vs.adv", e)
         for oc in OUTCOMES:
             if oc in a:
                 check_keys(a[oc], OUTCOME_KEYS, f"{where} 的 {oc}", e)

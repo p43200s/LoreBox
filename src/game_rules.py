@@ -13,7 +13,7 @@ import game_items as items
 import game_memory as memory
 import game_relations as relations
 from game_chrono import cn_number
-from game_expr import ExprError, evaluate, parse_dice, render
+from game_expr import ExprError, adv_sign, evaluate, parse_dice, render, roll_detail, sum_distribution
 from game_scenario import GROW_FACTOR, Scenario, effect_target, is_tag, tag_option, targets_of
 from game_state import (absent_npcs, advance_time, build_ctx, current_weather, holder, join_party, lasts_ticks,
                         leave_party, now_ticks, present_npcs, refresh_npc_locations, release_on_leave, set_timer,
@@ -109,6 +109,12 @@ def disabled_actions(scen: Scenario, h: dict) -> set[str]:
 def status_check_mod(scen: Scenario, h: dict) -> int:
     """標籤型狀態對所有檢定的修正（例如「受傷」-1）。"""
     return sum(int(tag_option(sd, h["status"].get(sid)).get("check", 0))
+               for sid, sd in scen.status_defs.items() if is_tag(sd))
+
+
+def status_adv(scen: Scenario, h: dict) -> int:
+    """標籤型狀態的優勢／劣勢（加總；正數優勢、負數劣勢）。"""
+    return sum(int(tag_option(sd, h["status"].get(sid)).get("adv", 0))
                for sid, sd in scen.status_defs.items() if is_tag(sd))
 
 
@@ -661,34 +667,60 @@ def classify(natural: int, total: int, dc: int, crit_at, fumble_at, has_crit: bo
 
 
 def _check_numbers(scen: Scenario, state: dict, action: dict, ref, ctx: dict, rng, where: str) -> tuple:
+    """(加值, 難度, 優劣)。對抗檢定（check.vs）沒有固定難度，難度回傳 None，由對方擲骰決定。"""
     check = action["check"]
     bonus = (_eval(check.get("bonus", 0), ctx, rng, f"{where} 的 check.bonus")
              + skill_bonus(scen, action, ref, ctx, rng) + status_check_mod(scen, state["player"]))
-    dc = _eval(check.get("dc", 0), ctx, rng, f"{where} 的 check.dc")
-    return bonus, dc
+    dc = None if "vs" in check else _eval(check.get("dc", 0), ctx, rng, f"{where} 的 check.dc")
+    adv = adv_sign(_eval(check.get("adv", 0), ctx, rng, f"{where} 的 check.adv") + status_adv(scen, state["player"]))
+    return bonus, dc, adv
+
+
+def _vs_numbers(check: dict, dice: str, ctx: dict, rng, where: str) -> tuple:
+    """對抗檢定的對方：(骰子, 顆數, 面數, 加值, 優劣)。對方沒寫骰子時和主動方相同。"""
+    vs = check["vs"]
+    vdice = vs.get("dice", dice)
+    vn, vsides = parse_dice(vdice)
+    vbonus = _eval(vs.get("bonus", 0), ctx, rng, f"{where} 的 check.vs.bonus")
+    vadv = adv_sign(_eval(vs.get("adv", 0), ctx, rng, f"{where} 的 check.vs.adv"))
+    return vdice, vn, vsides, vbonus, vadv
 
 
 def run_check(scen: Scenario, state: dict, action: dict, ref, ctx: dict, rng: random.Random, where: str) -> dict:
-    dice, n, sides, crit_at, fumble_at = check_spec(scen, action["check"])
-    rolls = [rng.randint(1, sides) for _ in range(n)]
-    natural = sum(rolls)
-    bonus, dc = _check_numbers(scen, state, action, ref, ctx, rng, where)
+    """擲骰裁定。優勢／劣勢擲兩次取高／取低（捨棄的記在 dropped）；對抗檢定（check.vs）時對方也擲骰，
+    對方的總和就是難度，平手算主動方成功。大成功、大失敗只看主動方的自然點數。"""
+    check = action["check"]
+    dice, n, sides, crit_at, fumble_at = check_spec(scen, check)
+    bonus, dc, adv = _check_numbers(scen, state, action, ref, ctx, rng, where)
+    rolls, natural, dropped = roll_detail(n, sides, rng, adv)
+    out = {"dice": dice, "rolls": rolls, "natural": natural, "bonus": bonus, "adv": adv, "dropped": dropped}
+    if dc is None:
+        vdice, vn, vsides, vbonus, vadv = _vs_numbers(check, dice, ctx, rng, where)
+        vrolls, vnat, vdrop = roll_detail(vn, vsides, rng, vadv)
+        dc = vnat + vbonus
+        out["vs"] = {"dice": vdice, "rolls": vrolls, "natural": vnat, "bonus": vbonus, "adv": vadv,
+                     "dropped": vdrop, "total": dc}
     total = natural + bonus
-    outcome = classify(natural, total, dc, crit_at, fumble_at, "crit" in action)
-    return {"dice": dice, "rolls": rolls, "natural": natural, "bonus": bonus, "dc": dc,
-            "total": total, "outcome": outcome}
+    out.update(dc=dc, total=total, outcome=classify(natural, total, dc, crit_at, fumble_at, "crit" in action))
+    return out
 
 
-def _sum_distribution(n: int, sides: int) -> dict[int, float]:
-    """n 顆 sides 面骰的點數和機率分布（逐顆卷積，精確值）。"""
-    dist = {0: 1.0}
-    for _ in range(n):
-        nxt: dict[int, float] = {}
-        for s, p in dist.items():
-            for f in range(1, sides + 1):
-                nxt[s + f] = nxt.get(s + f, 0.0) + p / sides
-        dist = nxt
-    return dist
+def _roll_text(dice: str, rolls: list, bonus, adv: int, dropped) -> str:
+    b = f"{bonus:+d}" if isinstance(bonus, int) else f"+{bonus}"
+    keep = f"[{', '.join(map(str, rolls))}]"
+    if adv:
+        keep += f"（{'優勢' if adv > 0 else '劣勢'}，捨棄[{', '.join(map(str, dropped or []))}]）"
+    return f"{dice}{keep}{b}"
+
+
+def check_text(c: dict) -> str:
+    """擲骰紀錄的一行文字（終端機版與匯出共用；網頁版在 web_game.js 有對應寫法）：
+    「2d6[3, 6]+1 = 10 vs 9」、優勢時加「（優勢，捨棄[1, 2]）」、對抗時「vs 對方 2d6[4, 4]+2 = 10」。"""
+    head = f"{_roll_text(c['dice'], c['rolls'], c['bonus'], c.get('adv', 0), c.get('dropped'))} = {c['total']}"
+    v = c.get("vs")
+    if v:
+        return head + f" vs 對方 {_roll_text(v['dice'], v['rolls'], v['bonus'], v.get('adv', 0), v.get('dropped'))} = {v['total']}"
+    return head + f" vs {c['dc']}"
 
 
 def success_chance(scen: Scenario, state: dict, action: dict, ref: str | None) -> float | None:
@@ -701,11 +733,20 @@ def success_chance(scen: Scenario, state: dict, action: dict, ref: str | None) -
         if n * sides > 2000:
             return None
         ctx = build_ctx(scen, state, npc_of(state, ref) or ref_id(ref))
-        bonus, dc = _check_numbers(scen, state, action, ref, ctx, random.Random(0), "")   # 隨機成分只取一個樣本
+        r0 = random.Random(0)   # 隨機成分只取一個樣本
+        bonus, dc, adv = _check_numbers(scen, state, action, ref, ctx, r0, "")
+        if dc is None:
+            _, vn, vsides, vbonus, vadv = _vs_numbers(action["check"], dice, ctx, r0, "")
+            if vn * vsides > 2000:
+                return None
+            dcs = {vnat + vbonus: p for vnat, p in sum_distribution(vn, vsides, vadv).items()}
+        else:
+            dcs = {dc: 1.0}
     except (ExprError, RuleError, ValueError, KeyError, InvalidAction):
         return None
-    win = sum(p for nat, p in _sum_distribution(n, sides).items()
-              if classify(nat, nat + bonus, dc, crit_at, fumble_at, True) in ("crit", "success"))
+    mine = sum_distribution(n, sides, adv)
+    win = sum(pd * p for d, pd in dcs.items() for nat, p in mine.items()
+              if classify(nat, nat + bonus, d, crit_at, fumble_at, True) in ("crit", "success"))
     return round(win, 4)
 
 

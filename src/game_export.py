@@ -8,6 +8,7 @@ import re
 import time
 from pathlib import Path
 
+from game_rules import check_text
 from game_scenario import Scenario
 
 FORMATS = ("txt", "md")
@@ -26,7 +27,7 @@ def _rolls(turn: dict) -> list[str]:
         line = r.get("action_name", "") + (f" → {r['target_name']}" if r.get("target_name") else "")
         c = r.get("check")
         if c:
-            line += f"｜{c['dice']} {c['natural']}{c['bonus']:+d} = {c['total']}（目標 {c['dc']}）{_OUTCOME[c['outcome']]}"
+            line += f"｜{check_text(c)} {_OUTCOME[c['outcome']]}"
         out.append(line)
     for d in r.get("deltas", []):
         if isinstance(d["after"], bool) or isinstance(d["after"], list):

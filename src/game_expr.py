@@ -47,16 +47,53 @@ def parse_dice(spec: str) -> tuple[int, int]:
     return n, sides
 
 
-def roll_dice(spec: str, rng: random.Random) -> int:
+def adv_sign(value) -> int:
+    """優勢／劣勢的加總值 → 1（優勢）、-1（劣勢）、0（一般）。多個優勢不疊加，優劣互相抵銷。"""
+    v = float(value or 0)
+    return (v > 0) - (v < 0)
+
+
+def roll_detail(n: int, sides: int, rng: random.Random, adv: int = 0) -> tuple[list[int], int, list[int] | None]:
+    """擲 n 顆 sides 面骰：回傳 (採用的骰面, 點數和, 捨棄的骰面)。
+    adv > 0 是優勢（擲兩次取點數和較高的一次）、< 0 是劣勢（取較低），捨棄的那組一併回傳；一般擲骰捨棄的是 None。"""
+    first = [rng.randint(1, sides) for _ in range(n)]
+    if not adv:
+        return first, sum(first), None
+    second = [rng.randint(1, sides) for _ in range(n)]
+    keep, drop = (first, second) if (sum(first) >= sum(second)) == (adv > 0) else (second, first)
+    return keep, sum(keep), drop
+
+
+def roll_dice(spec: str, rng: random.Random, adv=0) -> int:
     n, sides = parse_dice(spec)
-    return sum(rng.randint(1, sides) for _ in range(n))
+    return roll_detail(n, sides, rng, adv_sign(adv))[1]
+
+
+def sum_distribution(n: int, sides: int, adv: int = 0) -> dict[int, float]:
+    """n 顆 sides 面骰點數和的機率分布（逐顆卷積，精確值）；adv 是優勢（兩次取高）或劣勢（兩次取低）。"""
+    dist = {0: 1.0}
+    for _ in range(n):
+        nxt: dict[int, float] = {}
+        for s, p in dist.items():
+            for f in range(1, sides + 1):
+                nxt[s + f] = nxt.get(s + f, 0.0) + p / sides
+        dist = nxt
+    if not adv:
+        return dist
+    out, cum = {}, 0.0   # 兩次取高：P(≤k) = F(k)²；兩次取低：P(≥k) = S(k)²
+    keys = sorted(dist) if adv > 0 else sorted(dist, reverse=True)
+    for k in keys:
+        prev = cum
+        cum += dist[k]
+        out[k] = cum * cum - prev * prev
+    return out
 
 
 def _make_funcs(rng: random.Random) -> dict:
     return {
         "rand": lambda a, b: rng.randint(int(a), int(b)),
         "chance": lambda p: rng.random() < p,
-        "roll": lambda spec: roll_dice(spec, rng),
+        "roll": lambda spec, adv=0: roll_dice(spec, rng, adv),
         "min": min, "max": max, "abs": abs, "int": int, "round": round, "len": len,
         "clamp": lambda x, lo, hi: max(lo, min(hi, x)),
     }

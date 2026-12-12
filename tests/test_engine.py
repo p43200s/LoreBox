@@ -11,12 +11,12 @@ import sys_appinfo as appinfo  # noqa: E402
 import sys_saves as saves  # noqa: E402
 from eng_llm import LLMError
 from game_chrono import cn_number
-from game_expr import ExprError, Flags, evaluate, parse_dice, render
+from game_expr import ExprError, Flags, evaluate, parse_dice, render, sum_distribution
 from game_game import Game
-from game_rules import (InvalidAction, available_actions, classify, resolve, success_chance,
+from game_rules import (InvalidAction, available_actions, check_text, classify, resolve, run_check, success_chance,
                         target_options)
 from game_scenario import list_scenarios, load_scenario
-from game_state import new_state, present_npcs
+from game_state import build_ctx, new_state, present_npcs
 
 SID = _paths.SID
 
@@ -71,6 +71,78 @@ class DiceRuleTests(unittest.TestCase):
         self.assertEqual(classify(7, 9, 9, 12, 2, True), "success")
         self.assertEqual(classify(7, 8, 9, 12, 2, True), "failure")
         self.assertEqual(classify(12, 12, 20, None, None, True), "failure")
+
+
+class AdvantageAndContestTests(unittest.TestCase):
+    """0.8.0：優勢／劣勢（check.adv、標籤狀態的 adv、roll 的第二個參數）與對抗檢定（check.vs）。"""
+
+    def scen_with(self, check: dict):
+        data = _paths.copy_data(self)
+        p = data / "worlds" / _paths.WORLD / "actions.json"
+        acts = json.loads(p.read_text(encoding="utf-8-sig"))
+        next(a for a in acts if a["name"] == "喝酒請客")["check"] = check
+        p.write_text(json.dumps(acts, ensure_ascii=False), encoding="utf-8")
+        scen = load_scenario(data, SID)
+        return scen, new_state(scen), scen.action("喝酒請客")
+
+    def simulate(self, scen, st, action, n=4000) -> float:
+        ctx = build_ctx(scen, st, "莉莉絲")
+        r = random.Random(5)
+        wins = sum(run_check(scen, st, action, "npc:莉莉絲", ctx, r, "")["outcome"] in ("crit", "success")
+                   for _ in range(n))
+        return wins / n
+
+    def test_distribution(self):
+        means = {}
+        for adv in (-1, 0, 1):
+            d = sum_distribution(2, 6, adv)
+            self.assertAlmostEqual(sum(d.values()), 1.0)
+            means[adv] = sum(k * p for k, p in d.items())
+        self.assertLess(means[-1], means[0])
+        self.assertLess(means[0], means[1])
+        self.assertAlmostEqual(sum_distribution(2, 6, 1)[12], 1 - (35 / 36) ** 2)   # 兩次至少一次 12
+        r = random.Random(2)
+        for _ in range(50):
+            self.assertTrue(2 <= evaluate("roll('2d6', 1)", {}, r) <= 12)
+
+    def test_advantage(self):
+        scen, st, action = self.scen_with({"bonus": 0, "dc": 9, "adv": 1})
+        c = run_check(scen, st, action, "npc:莉莉絲", build_ctx(scen, st, "莉莉絲"), random.Random(1), "")
+        self.assertEqual(c["adv"], 1)
+        self.assertEqual(len(c["dropped"]), 2)
+        self.assertGreaterEqual(c["natural"], sum(c["dropped"]))   # 優勢留下較高的一組
+        self.assertIn("優勢，捨棄", check_text(c))
+        p = success_chance(scen, st, action, "npc:莉莉絲")
+        self.assertGreater(p, 0.28 + 0.1)                              # 一般擲骰約 28%
+        self.assertAlmostEqual(p, self.simulate(scen, st, action), delta=0.03)
+
+    def test_status_disadvantage(self):
+        scen, st, action = self.scen_with({"bonus": 0, "dc": 7, "adv": 1})
+        sd = next(sd for sd in scen.status_defs.values() if sd.get("type") == "tag")
+        opt = sd["options"][1]
+        opt["adv"] = -1                          # 狀態的劣勢和行動的優勢抵銷
+        st["player"]["status"][sd["id"]] = opt["name"]
+        c = run_check(scen, st, action, "npc:莉莉絲", build_ctx(scen, st, "莉莉絲"), random.Random(1), "")
+        self.assertEqual(c["adv"], 0)
+        self.assertIsNone(c["dropped"])
+
+    def test_contest(self):
+        scen, st, action = self.scen_with({"bonus": 1, "vs": {"bonus": "2"}})
+        c = run_check(scen, st, action, "npc:莉莉絲", build_ctx(scen, st, "莉莉絲"), random.Random(4), "")
+        self.assertEqual(c["dc"], c["vs"]["total"])
+        self.assertEqual(c["vs"]["total"], c["vs"]["natural"] + 2)
+        self.assertIn("vs 對方 2d6", check_text(c))
+        p = success_chance(scen, st, action, "npc:莉莉絲")
+        self.assertTrue(0.2 < p < 0.6)
+        self.assertAlmostEqual(p, self.simulate(scen, st, action), delta=0.03)
+
+    def test_contest_validation(self):
+        with self.assertRaises(ValueError) as cm:
+            self.scen_with({"dc": 7, "vs": {"bonus": 1}})
+        self.assertIn("只能寫一個", str(cm.exception))
+        with self.assertRaises(ValueError) as cm:
+            self.scen_with({"vs": {"bonus": 1, "dc": 3}})
+        self.assertIn("check.vs", str(cm.exception))
 
 
 class CalendarTests(unittest.TestCase):

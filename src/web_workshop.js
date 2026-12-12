@@ -712,6 +712,7 @@ const Editors = (() => {
     columns: [
       { key: "name", label: "選項名稱", width: "22%" },
       { key: "check", label: "檢定修正", type: "int", width: "80px", title: "主角所有檢定的加值，例如 -2" },
+      { key: "adv", label: "優劣勢", type: "int", width: "70px", title: "1＝所有檢定優勢（擲兩次取高）、-1＝劣勢（取低）" },
       { key: "time", label: "耗時倍率", type: "value", width: "80px", expr: false, title: "主角行動的耗時乘上這個數，例如 0.5、2" },
       { key: "$more", label: "持續與效果", type: "sub", note: selfNote, schema: () => [
         { key: "lasts.time", label: "持續（時段）", short: "持續", type: "value", note: "可以寫運算式，例如 rand(1, 3)；時間到回到第一個選項" },
@@ -1141,7 +1142,13 @@ const Editors = (() => {
       { type: "section", label: "檢定", note: "不需要擲骰時留空，直接在下方「無檢定時的結果」寫效果。骰型留空時用世界預設。" },
       { key: "check.dice", label: "骰型", placeholder: ctx.world.dice?.default || "2d6" },
       { key: "check.bonus", label: "加值", type: "value", placeholder: "例如 player.魅力 // 20" },
-      { key: "check.dc", label: "難度", type: "value", placeholder: "例如 9" },
+      { key: "check.dc", label: "難度", type: "value", placeholder: "例如 9", note: "對抗檢定（下方填了對方）時留空" },
+      { key: "check.adv", label: "優勢／劣勢", type: "value", placeholder: "例如 1 if player.status.隱身 == '隱身中' else 0",
+        note: "大於 0＝優勢（擲兩次取高）、小於 0＝劣勢（取低）；主角標籤狀態的優劣勢會加進來" },
+      { key: "check.vs.bonus", label: "對抗：對方加值", type: "value", placeholder: "例如 npc.根骨 // 20",
+        note: "填了就是對抗檢定：對方也擲骰，對方的總和就是難度（平手算主角成功）" },
+      { key: "check.vs.dice", label: "對抗：對方骰型", placeholder: "和主角相同" },
+      { key: "check.vs.adv", label: "對抗：對方優劣勢", type: "value", placeholder: "0" },
       { key: "check.crit", label: "大成功規則", type: "value", placeholder: "沿用世界設定", expr: false },
       { key: "check.fumble", label: "大失敗規則", type: "value", placeholder: "沿用世界設定", expr: false },
       ...outcome("success.", "成功"),

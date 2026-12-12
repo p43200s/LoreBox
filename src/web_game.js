@@ -258,9 +258,12 @@ function renderVerdict(node, t) {
   node.append(`〔${t.action_name}${t.target_name ? " → " + t.target_name : ""}${t.item_name ? `（${t.item_name}）` : ""}`);
   if (t.check) {
     if (show) {
+      // 和 game_rules.check_text 同樣的寫法：優勢／劣勢列出捨棄的骰面，對抗檢定列出對方的骰子
+      const roll = (r) => `${r.dice}[${r.rolls.join(",")}]`
+        + (r.adv ? `（${r.adv > 0 ? "優勢" : "劣勢"}，捨棄[${(r.dropped || []).join(",")}]）` : "")
+        + (r.bonus >= 0 ? `+${r.bonus}` : `${r.bonus}`);
       const c = t.check;
-      const bonus = c.bonus >= 0 ? `+${c.bonus}` : `${c.bonus}`;
-      node.append(`｜${c.dice}[${c.rolls.join(",")}]${bonus} = ${c.total} vs ${c.dc} → `);
+      node.append(`｜${roll(c)} = ${c.total} vs ${c.vs ? `對方 ${roll(c.vs)} = ${c.vs.total}` : c.dc} → `);
     } else {
       node.append("｜");
     }

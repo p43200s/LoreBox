@@ -70,6 +70,7 @@
             "properties": {
                 "name": {"$ref": "#/$defs/name"},
                 "check": {"type": "integer"},
+                "adv": {"type": "integer", "description": "所有檢定的優勢（正數）或劣勢（負數）"},
                 "disables": {"$ref": "#/$defs/ids"},
                 "time": {"type": "number", "exclusiveMinimum": 0, "description": "耗時倍率"},
                 "lasts": {
@@ -302,6 +303,12 @@
                         "dice": {"type": "string"},
                         "bonus": {"$ref": "#/$defs/expr"},
                         "dc": {"$ref": "#/$defs/expr"},
+                        "adv": {"$ref": "#/$defs/expr", "description": "大於 0 優勢（擲兩次取高）、小於 0 劣勢（取低）"},
+                        "vs": {
+                            "type": "object", "additionalProperties": false,
+                            "description": "對抗檢定的對方（和 dc 二選一）：對方擲骰的總和就是難度",
+                            "properties": {"dice": {"type": "string"}, "bonus": {"$ref": "#/$defs/expr"}, "adv": {"$ref": "#/$defs/expr"}}
+                        },
                         "crit": {"type": ["string", "integer"]},
                         "fumble": {"type": ["string", "integer"]}
                     }
