@@ -203,12 +203,19 @@ class ModeTests(unittest.TestCase):
         ids = self.ids()
         self.assertIn("出招", ids)
         self.assertIn(EXIT_ACTION_ID, ids)
+        exit_name = find_action(self.scen, self.state, EXIT_ACTION_ID)["name"]
+        msgs, schema, _ = build_intent_request(self.scen, self.state, "不打了", "")
+        enum = schema["properties"]["action"]["enum"]
+        self.assertIn(exit_name, enum)                 # 給模型看的是退出行動的名稱，不是內部 id
+        self.assertNotIn(EXIT_ACTION_ID, enum)
+        self.assertIn(f"- {exit_name}（", msgs[0]["content"])
         self.assertIn("檢視", ids)
         self.assertNotIn("喝酒請客", ids)   # 沒寫 modes 的行動只在探索時出現
         res = resolve(self.scen, self.state, "出招", "npc:莉莉絲", rng())
         self.assertEqual(res["ticks"], 1)   # 行動沒寫耗時：用模式的 ticks
         res = resolve(self.scen, self.state, EXIT_ACTION_ID, "self", rng())
         self.assertIsNone(self.state["mode"])
+        self.assertEqual(res["ticks"], 1)   # 退出也用模式的 ticks，不是世界預設的 1 個時段
         self.assertIn(f"{self.state['player']['name']}收了手", res["facts"])
         self.assertIsNone(find_action(self.scen, self.state, EXIT_ACTION_ID))
 
@@ -382,6 +389,10 @@ class GameFlowTests(unittest.TestCase):
         self.assertEqual(g("去打鐵鋪"), ("前往", "exit:黑鐵鍛造坊"))                   # 別名
         self.assertEqual(g("Go to the forge"), ("前往", "exit:黑鐵鍛造坊"))          # 英文整個字、不分大小寫
         self.assertEqual(g("forged papers"), ("其他", "self"))                       # 英文不比對字的一部分
+        self.assertEqual(g("去鐵匠那裡"), ("前往", "exit:黑鐵鍛造坊"))               # 以移動開頭、有一個字相同（星見學園：「去學校」）
+        self.assertEqual(g("我們先到鐵匠那裡"), ("前往", "exit:黑鐵鍛造坊"))
+        self.assertEqual(g("告訴她鐵匠的事"), ("其他", "self"))                       # 不是移動開頭
+        self.assertEqual(g("回家做便當"), ("其他", "self"))                           # 移動開頭但沒有相同的字
 
     def test_intent_request_lists_refs(self):
         msgs, schema, options = build_intent_request(self.scen, self.state, "看看四周", "")

@@ -60,6 +60,13 @@ class Game:
 
     # === 回合 ===
 
+    def _real_action(self, action: str) -> str:
+        """模型清單裡模式的退出行動以名稱表示（見 game_prompts.intent_id），換回內部 id。"""
+        ex = rules.mode_exit_action(self.scen, self.state)
+        if ex and action == ex["name"] and action not in {a["id"] for a in self.scen.actions}:
+            return ex["id"]
+        return action
+
     def parse_intent(self, text: str) -> dict:
         other = other_action_id(self.scen)
         if self.llm is None:
@@ -70,6 +77,7 @@ class Game:
         try:
             raw = self.llm.complete_json(msgs, schema, self.cfg["sampling"]["intent"])
             action, target, note = normalize_intent(raw, options, self.state, other)
+            action = self._real_action(action)
             if not note:
                 action, target, note = guard_go(self.scen, self.state, action, target, text, options, other)
             item = normalize_item(self.scen, self.state, action, raw.get("item"))   # 組合互動的物品（其他行動是 None）
@@ -393,7 +401,8 @@ class Game:
             self.scen, self.state, self.turns[-1]["narration"], hints, count)
         sampling = self.cfg["sampling"].get("suggest", {"temperature": 0.8, "max_tokens": 400})
         raw = self.llm.complete_json(msgs, schema, sampling)
-        self.suggestions = sug.normalize_suggestions(raw, options, self.state, other_action_id(self.scen))
+        self.suggestions = [{**s, "action": self._real_action(s["action"])}
+                            for s in sug.normalize_suggestions(raw, options, self.state, other_action_id(self.scen))]
         self.last_suggest_info = {"hints": hints, "seconds": round(self.llm.last_stats.get("seconds", 0), 2)}
         return self.suggestions
 

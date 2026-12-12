@@ -50,6 +50,11 @@ def temp_dir(test=None, prefix: str = "lbtest_") -> Path:
     return d
 
 
+def world_count() -> int:
+    """玩家 data\\worlds 裡的世界數（玩家可能自己加了世界，畫面上的世界卡片數不一定是 1）。"""
+    return sum(1 for d in (DATA / "worlds").iterdir() if (d / "world.json").is_file())
+
+
 def copy_data(test=None) -> Path:
     """複製一份只含赤焰龍谷、沒有存檔的 data，讓測試可以任意修改世界。"""
     d = temp_dir(test, "lbdata_")

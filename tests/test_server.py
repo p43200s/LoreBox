@@ -182,7 +182,7 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(out["file"].endswith(".txt"))
         (_paths.DATA / "exports" / out["file"]).unlink()
         cat = self.api("/api/scenarios")
-        sc = next(x for x in cat if not x.get("error"))
+        sc = next(x for x in cat if not x.get("error") and x["world"] == _paths.WORLD)
         self.assertIn("description", sc)
         self.assertEqual((sc["world"], sc["world_name"]), (_paths.WORLD, "赤焰龍谷"))
         self.assertTrue(sc["world_text"] and sc["title"] and "｜" not in sc["title"])

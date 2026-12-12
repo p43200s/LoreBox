@@ -83,6 +83,8 @@ class CLI:
         for cid, npc in s["npcs"].items():
             parts = []
             for k, sd in g.scen.relation_defs.items():
+                if sd.get("hidden"):
+                    continue
                 v = relations.to_player(g.scen, s, cid)[k]
                 tier = g.scen.tier_label("relation", k, v)
                 parts.append(f"{sd['name']} {v}" + (f"（{tier}）" if tier else ""))

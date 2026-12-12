@@ -7,7 +7,7 @@
 import ast
 
 from game_expr import ExprError, compile_expr, evaluate
-from game_prompts import action_lines, normalize_intent, other_action_id
+from game_prompts import action_lines, intent_id, normalize_intent, other_action_id
 from game_rules import available_actions
 from game_scenario import Scenario
 from game_state import build_ctx, present_npcs, time_text
@@ -58,7 +58,8 @@ def build_suggest_request(scen: Scenario, state: dict, last_narration: str, hint
                           count: int = 3) -> tuple[list[dict], dict, dict]:
     avail = available_actions(scen, state)
     other = other_action_id(scen)
-    options = {a["id"]: refs for a, refs in avail if a["id"] != other}
+    taken = {a["id"] for a, _ in avail}
+    options = {intent_id(a, taken): refs for a, refs in avail if a["id"] != other}   # 和 action_lines 的 id 一致
     lines = action_lines(scen, state, avail, skip=other)
     pname = state["player"]["name"]
     present = "、".join(state["npcs"][c]["name"] for c in present_npcs(state)) or "無"

@@ -536,7 +536,7 @@ class WebUITests(unittest.TestCase):
         p = self.go("menu")
         p.click('#mainnav [data-panel="new"]')
         step = "document.querySelector('#scr-menu .step:not([hidden])').dataset.step"
-        p.wait(f"{step} === 'world' && document.querySelectorAll('#new-worlds .pick').length === 1", 10)
+        p.wait(f"{step} === 'world' && document.querySelectorAll('#new-worlds .pick').length === {_paths.world_count()}", 10)
         self.assertTrue(p.js("document.querySelector('#new-steps [data-step=scenario]').disabled"))
         p.click(f'#new-worlds .pick[data-id="{_paths.WORLD}"]')
         p.wait(f"{step} === 'scenario' && document.querySelectorAll('#new-scens .pick').length === 2", 10)
@@ -560,13 +560,14 @@ class WebUITests(unittest.TestCase):
 
     def test_4d_new_game_worlds(self):
         """有兩個世界時兩張卡片；只有一個劇本的世界也要選劇本，開始後玩的是那個劇本。"""
+        n = _paths.world_count() + 1
         dst = _paths.DATA / "worlds" / "mini"
         shutil.copytree(_paths.TESTS / "fixtures" / "worlds" / "mini", dst)
         self.addCleanup(shutil.rmtree, dst, True)
         p = self.go("menu")
         p.click('#mainnav [data-panel="new"]')
         step = "document.querySelector('#scr-menu .step:not([hidden])').dataset.step"
-        p.wait(f"{step} === 'world' && document.querySelectorAll('#new-worlds .pick').length === 2", 10)
+        p.wait(f"{step} === 'world' && document.querySelectorAll('#new-worlds .pick').length === {n}", 10)
         p.screenshot(SHOTS / "11c_new_world.png")
         p.click('#new-worlds .pick[data-id="mini"]')
         p.wait(f"{step} === 'scenario' && document.querySelectorAll('#new-scens .pick').length === 1", 10)

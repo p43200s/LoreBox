@@ -210,10 +210,13 @@ def mode_exit_action(scen: Scenario, state: dict) -> dict | None:
     m = scen.modes[mode["id"]]
     ex = m["exit"]
     out = {"id": EXIT_ACTION_ID, "name": ex["name"], "builtin": "exit", "target": "self",
-           "hint": f"結束「{m['name']}」：{ex['name']}"}
+           "hint": f"玩家想停手、撤退、逃走或用任何方式結束「{m['name']}」時選這個：{ex['name']}"}
     for k in ("cost", "effects", "fact"):
         if k in ex:
             out[k] = ex[k]
+    for k in ("time", "ticks"):   # 退出行動用模式的預設耗時（退出後模式已清掉，duration 看不到模式）
+        if k in m:
+            out[k] = m[k]
     return out
 
 
@@ -998,7 +1001,9 @@ def _builtin_before(scen: Scenario, state: dict, action: dict, kind: str, rid: s
         obj = scen.objects[rid][1]
         state.setdefault("taken", []).append(rid)
         apply_effects(scen, state, build_ctx(scen, state), {f"inv.{obj['item']}": 1}, rng, deltas, "撿起")
-        facts.append(f"{pname}撿起了{obj['name']}")
+        item_name = items.catalog(scen).get(obj["item"], {}).get("name", obj["item"])
+        # 環境物常是容器或擺設（書架、櫥窗），名稱和物品不同時寫成「從…取得」，免得說書人寫成搬走了書架
+        facts.append(f"{pname}撿起了{obj['name']}" if item_name == obj["name"] else f"{pname}從{obj['name']}取得了{item_name}")
     elif b == "drop":
         apply_effects(scen, state, build_ctx(scen, state), {f"inv.{rid}": -1}, rng, deltas, "丟棄")
     elif b == "look":

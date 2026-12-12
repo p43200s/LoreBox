@@ -8,7 +8,8 @@ import re
 import game_geo as geo
 import game_items as items
 import game_relations as relations
-from game_rules import available_actions, learned_skills, mode_name, parse_ref, target_name, with_item_options
+from game_rules import (EXIT_ACTION_ID, available_actions, learned_skills, mode_name, parse_ref, target_name,
+                        with_item_options)
 from game_scenario import Scenario, is_tag, narration_settings
 from game_state import build_ctx, card, current_weather, present_npcs, season_info, slot_name, time_text
 
@@ -45,9 +46,16 @@ def _item_part(scen: Scenario, state: dict, action: dict) -> str:
                                         for i in usable)
 
 
+def intent_id(a: dict, taken) -> str:
+    """給模型看的行動 id：模式的退出行動用它的名稱（內部 id「_退出模式」模型不會想到要照抄），
+    和其他行動 id 撞名時才維持內部 id。taken 是所有可用行動的 id。"""
+    return a["name"] if a["id"] == EXIT_ACTION_ID and a["name"] not in taken else a["id"]
+
+
 def action_lines(scen: Scenario, state: dict, avail: list, skip: str = "") -> list[str]:
     """給模型看的行動清單（skip：不列的行動 id）。"""
-    return [f"- {a['id']}（{a['name']}）：{a.get('hint', '')}。可選對象：{'、'.join(ref_label(scen, state, r) for r in refs)}"
+    taken = {a["id"] for a, _ in avail}
+    return [f"- {intent_id(a, taken)}（{a['name']}）：{a.get('hint', '')}。可選對象：{'、'.join(ref_label(scen, state, r) for r in refs)}"
             + _item_part(scen, state, a)
             for a, refs in avail if a["id"] != skip]
 
@@ -56,7 +64,8 @@ def build_intent_request(scen: Scenario, state: dict, player_input: str, last_na
                          with_reason: bool = False) -> tuple[list[dict], dict, dict]:
     """回傳 (messages, json_schema, options)。options: action_id -> 可選目標串列。"""
     avail = available_actions(scen, state)
-    options = {a["id"]: refs for a, refs in avail}
+    taken = {a["id"] for a, _ in avail}
+    options = {intent_id(a, taken): refs for a, refs in avail}   # 退出行動以名稱為鍵，parse_intent 換回內部 id
     other = other_action_id(scen)
     lines = action_lines(scen, state, avail)
 
@@ -135,6 +144,12 @@ _LATIN = re.compile(r"[A-Za-z]")
 # 沒有點名目的地、但意思是「離開這裡」的說法：只有一個出口時才當作移動
 _LEAVE_WORDS = ("回去", "離開", "出去", "走出", "往回走", "回頭", "退出", "原路")
 _HOME_WORDS = ("回家", "回住處", "回去休息")
+# 以移動開頭的命令（「去學校」「我們先到市場」）：目的地的說法常和地點名稱不同，只要有一個字相同就算
+_GO_START = re.compile(r"^\s*(?:我們|我|先|那就|那|就|要|想|再|趕快|直接)*(?:前往|走去|走到|跑去|趕去|去|到|回到|回|進入|進去)")
+
+
+def _shares_char(text: str, names) -> bool:
+    return any(ch in text for n in names if n and not _LATIN.search(str(n)) for ch in str(n))
 
 
 def _mentions(text: str, name: str) -> bool:
@@ -162,6 +177,7 @@ def guard_go(scen: Scenario, state: dict, action: str, target: str, text: str,
     names = [loc.get("name", ""), lid, *(loc.get("aliases") or [])]
     exits = [t for t in options.get(action, []) if t.startswith("exit:")]
     if (any(_mentions(text, n) for n in names)
+            or (_GO_START.match(text) and _shares_char(text, [*names, loc.get("area", "")]))
             or (len(exits) == 1 and any(w in text for w in _LEAVE_WORDS))          # 只有一條路可走
             or (lid == state["player"].get("home") and any(w in text for w in _HOME_WORDS))):
         return action, target, ""
@@ -362,7 +378,10 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
     """本回合的 user 訊息：情境＋大事記＋相關設定（關鍵字）＋玩家輸入＋系統裁定（resolve 之後的狀態）。
     會變動的內容都放在 prompt 尾端，前面的系統設定與歷史才能命中 prompt cache。"""
     if result.get("builtin") == "other":
-        verdict = "- 行動：其他（系統未做判定。依玩家輸入自然推展，但不可產生任何實質進展）"
+        here = scen.locations[state["location"]]["name"]
+        verdict = ("- 行動：其他（系統未做判定。依玩家輸入自然推展，但不可產生任何實質進展："
+                   f"主角整回合留在{here}，玩家想去別處時只寫到動身前或剛起步就停下，絕不寫抵達或已在別處；只能拿出「主角隨身物品」裡有的東西，玩家提到身上沒有的物品時，寫主角發現身上沒有；"
+                   "想做的事需要系統判定才算數時（逃離戰鬥、送禮、交易），只寫出嘗試與對方的反應）")
     else:
         target = f" → {result['target_name']}" if result.get("target_name") else ""
         used = f"（使用：{result['item_name']}）" if result.get("item_name") else ""
