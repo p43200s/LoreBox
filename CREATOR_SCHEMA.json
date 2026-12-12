@@ -98,11 +98,18 @@
             "additionalProperties": false,
             "required": ["time_slots"],
             "properties": {
-                "time_slots": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
-                "day_start": {"type": "integer", "minimum": 0, "maximum": 23, "description": "第一個時段從幾點開始；時段平均分配 24 小時，畫面依此上天色"},
+                "time_slots": {
+                    "type": "array", "minItems": 1,
+                    "description": "每項是 [名稱, 天色] 或只寫名稱；天色決定畫面上時段格子的顏色",
+                    "items": {"oneOf": [
+                        {"type": "string", "minLength": 1},
+                        {"type": "array", "minItems": 2, "maxItems": 2, "prefixItems": [
+                            {"type": "string", "minLength": 1},
+                            {"enum": ["", "深夜", "黎明", "早晨", "白天", "午後", "黃昏", "夜晚"]}]}
+                    ]}
+                },
                 "ticks": {"type": "integer", "minimum": 0, "maximum": 999},
                 "tick_unit": {"type": "string", "minLength": 1},
-                "time_mult": {"$ref": "#/$defs/expr"},
                 "era": {"type": "string"},
                 "days_per_year": {"type": "integer", "minimum": 1},
                 "months": {"type": "array", "items": {

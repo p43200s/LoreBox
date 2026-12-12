@@ -295,7 +295,7 @@ class TurnTests(unittest.TestCase):
         c = clock(self.scen, self.game.state)
         self.assertEqual((c["year"], c["month"], c["slot_index"], c["tick"]), (742, "紅葉月", 0, 2))   # 喝酒請客耗 2 刻
         self.assertEqual(len(c["slots"]), 4)
-        self.assertEqual(c["slot_hours"][0]["text"], "05:00–11:00")   # calendar.day_start = 5
+        self.assertEqual(c["slot_skies"][0], "dawn")   # 清晨的天色是黎明
 
     def test_export(self):
         self.game.play("我向精靈問好", lambda t: None, forced={"action": "喝酒請客", "target": "npc:莉莉絲"})

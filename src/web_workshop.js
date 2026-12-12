@@ -35,7 +35,7 @@ const Forms = (() => {
   const hooks = {};
 
   // 哪些欄位可以寫運算式（expr）或含 {運算式} 的文字（tpl）：type value，或依鍵名判斷；欄位也可以自己標 expr、tpl
-  const EXPR_KEY = /(^|\.)(when|requires|exit_when|chance|dc|bonus|grow|time_mult)$/;
+  const EXPR_KEY = /(^|\.)(when|requires|exit_when|chance|dc|bonus|grow|adv)$/;
   const TPL_KEY = /(^|\.)(fact|deny_text|reveal_text)$/;
   function exprKind(f) {
     if (f.expr === false) return null;
@@ -298,6 +298,46 @@ const Forms = (() => {
           o[k] = n;
         }
         return Object.keys(o).length ? o : undefined;
+      };
+    } else if (t === "slots") {
+      // 時段：[[名稱, 天色], …]，每列一個名稱＋天色下拉（天色空白時只存名稱）；可上移調整順序
+      input = el("div", "counts slots");
+      const rows = (Array.isArray(value) ? value : []).map((s) => (Array.isArray(s) ? [String(s[0] ?? ""), String(s[1] ?? "")] : [String(s), ""]));
+      const fire = () => input.dispatchEvent(new Event("change"));
+      const draw = () => {
+        input.replaceChildren(...rows.map((r, i) => {
+          const line = el("div", "crow");
+          const del = el("button", "mini del", "✕");
+          del.type = "button";
+          del.title = "移除";
+          del.onclick = () => { rows.splice(i, 1); draw(); fire(); };
+          const up = el("button", "mini", "↑");
+          up.type = "button";
+          up.title = "上移";
+          up.disabled = i === 0;
+          up.onclick = () => { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; draw(); fire(); };
+          const name = el("input");
+          Object.assign(name, { type: "text", value: r[0], placeholder: "時段名稱" });
+          name.oninput = () => { r[0] = name.value.trim(); };
+          const sel = el("select");
+          options(sel, f.skies.map((s) => [s, s]), r[1]);
+          sel.insertBefore(new Option("（天色：不上色）", ""), sel.firstChild);
+          sel.value = r[1];
+          sel.onchange = () => { r[1] = sel.value; fire(); };
+          line.append(del, up, name, sel);
+          return line;
+        }));
+        const add = el("button", "mini add", "＋ 時段");
+        add.type = "button";
+        add.onclick = () => { rows.push(["", ""]); draw(); fire(); };
+        input.append(add);
+      };
+      draw();
+      get = () => {
+        const names = rows.map((r) => r[0]);
+        if (names.some((n) => !n)) throw new Error(`${f.label}：時段名稱不能空白`);
+        if (new Set(names).size !== names.length) throw new Error(`${f.label}：時段名稱不能重複`);
+        return rows.length ? rows.map((r) => (r[1] ? [r[0], r[1]] : r[0])) : undefined;
       };
     } else if (t === "weights") {
       // {名稱: 權重}：每列一個名稱＋權重（0 以上的數字，可有小數）
@@ -586,7 +626,7 @@ const Forms = (() => {
         if (f.note) lg.append(" ", LB.info(f.note));
         group.append(lg);
         root.append(group);
-        LB.foldable(lg, `ws.${ns}.${f.label}`, group);
+        LB.foldable(lg, `ws.${ns}.${f.label}`, group, !!f.folded);   // folded：預設收合（之後照瀏覽器記住的）
         continue;
       }
       const wide = f.type === "table" || f.type === "stances";
@@ -630,7 +670,9 @@ const Forms = (() => {
 // 欄位格式見 forms.js。沒列出的欄位不會被表單更動，可以在「JSON」模式編輯。
 
 const Editors = (() => {
-  const slots = (ctx) => (ctx.world.calendar?.time_slots || []);
+  // 時段名稱（time_slots 每項是 [名稱, 天色] 或只有名稱）
+  const slots = (ctx) => (ctx.world.calendar?.time_slots || []).map((s) => (Array.isArray(s) ? s[0] : s));
+  const SKIES = ["深夜", "黎明", "早晨", "白天", "午後", "黃昏", "夜晚"];   // 和 game_scenario.SKIES 一致
   const monthsOf = (ctx) => (ctx.world.calendar?.months || []).filter((m) => m && typeof m === "object" && !Array.isArray(m));
   // 生日：有月份時選月＋填日（存成 [月, 日]），沒有月份時填一年中的第幾天
   const birthdayField = (ctx, extra) => ({ key: "birthday", type: "monthday", months: monthsOf(ctx), ...extra,
@@ -786,27 +828,24 @@ const Editors = (() => {
         note: "運算式，npc 是要安排的人物，例如 npc.信任 >= 25；留空＝不限制" },
       { key: "summon.deny_text", label: "條件不成立時的說明", placeholder: "{npc.name}現在不會應你的安排而來" },
 
-      { type: "section", label: "時段與刻度", tab: "calendar", note: "時段是一天切成的段落（例如清晨、正午、黃昏、深夜），每個時段可以再分成幾個刻度（0＝不分）。" },
-      { key: "calendar.time_slots", label: "時段（每行一個）", type: "lines", rows: 7, optional: false },
-      { key: "calendar.day_start", label: "第一個時段從幾點開始", type: "int", placeholder: "不對應真實時刻",
-        note: "0～23；時段平均分配一天 24 小時（畫面會顯示約略的時刻）。空白＝不對應時刻" },
-      { key: "calendar.ticks", label: "每個時段的刻度數", type: "int", placeholder: 0, note: "0～999；例如 8，社交行動就能寫「耗時 2 刻」" },
-      { key: "calendar.tick_unit", label: "刻度的單位", placeholder: "刻" },
-      { key: "calendar.time_mult", label: "耗時倍率", type: "value", note: "所有行動的耗時再乘上這個值，例如 1.5 或依狀態計算" },
-
       { type: "section", label: "曆法", tab: "calendar", note: "有月份時一年天數＝各月天數相加。" },
       { key: "calendar.era", label: "紀元名稱", placeholder: "例如：永寧" },
       { key: "calendar.months", label: "月份", type: "table",
-        note: "季節從下方「季節與天氣」挑選。天氣權重可以覆寫這個月所屬季節的權重（通常留空）。",
-        columns: [{ key: "name", label: "月份名稱", width: "22%" },
-          { key: "season", label: "季節", type: "select", options: seasonOpts, empty: "（無）", width: "16%" },
+        note: "天氣：這個月的天氣與權重（相對比例），每跨一個時段骰一次；空白時用季節或全年通用的權重。季節是選填的分組（從下方「季節與天氣」挑），說書人與畫面會顯示季節名稱。",
+        columns: [{ key: "name", label: "月份名稱", width: "20%" },
           { key: "days", label: "天數", type: "int", width: "70px", init: 30 },
-          { key: "weather", label: "天氣權重（覆寫季節）", type: "weights", addLabel: "天氣", namePlaceholder: "天氣" }] },
+          { key: "weather", label: "天氣", type: "weights", addLabel: "天氣", namePlaceholder: "天氣" },
+          { key: "season", label: "季節（選填）", type: "select", options: seasonOpts, empty: "（無）", width: "14%" }] },
       { key: "calendar.days_per_year", label: "一年天數（沒有月份時）", type: "int", placeholder: 360 },
       { key: "calendar.format", label: "時間顯示格式", placeholder: "{era}{year_cn}年{month}{day_cn}・{slot}{tick_text}",
         note: "可用 {season} 顯示季節" },
 
-      { type: "section", label: "季節與天氣", tab: "calendar", note: "天氣依權重（相對比例）每跨一個時段骰一次。權重的優先順序：月份 → 季節 → 全年通用。天氣名稱就是權重裡寫的名字；只在特定地點出現的天氣（例如火山的「灼熱」）可在權重寫 0，再到地點設定固定天氣。季節需要月份；沒有月份的世界只用全年通用的權重。三者都沒寫時沒有天氣。" },
+      { type: "section", label: "時段與刻度", tab: "calendar", note: "時段是一天切成的段落（例如清晨、正午、黃昏、深夜）。天色決定畫面上時段格子的顏色，由你決定哪個時段是凌晨、哪個是晚上。每個時段可以再分成幾個刻度（0＝不分）。" },
+      { key: "calendar.time_slots", label: "時段", type: "slots", skies: SKIES, optional: false },
+      { key: "calendar.ticks", label: "每個時段的刻度數", type: "int", placeholder: 0, note: "0～999；例如 8，社交行動就能寫「耗時 2 刻」" },
+      { key: "calendar.tick_unit", label: "刻度的單位", placeholder: "刻" },
+
+      { type: "section", label: "季節與天氣", tab: "calendar", folded: true, note: "天氣依權重（相對比例）每跨一個時段骰一次。權重的優先順序：月份 → 季節 → 全年通用。天氣名稱就是權重裡寫的名字；只在特定地點出現的天氣（例如火山的「灼熱」）可在權重寫 0，再到地點設定固定天氣。季節需要月份；沒有月份的世界只用全年通用的權重。三者都沒寫時沒有天氣。" },
       { key: "calendar.seasons", label: "季節", type: "table",
         keyed: { label: "季節", width: "14%" },
         columns: [{ key: "desc", label: "說明（給說書人與畫面）", width: "34%" },

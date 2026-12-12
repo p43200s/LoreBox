@@ -42,9 +42,9 @@ def world_problems() -> list[str]:
          "開局在橡木酒館，第 1 天第 0 時段第 0 刻", "幾乎所有測試")
     need(lambda: s.time_slots == ["清晨", "正午", "黃昏", "深夜"] and s.calendar.ticks == 4,
          "時段是清晨、正午、黃昏、深夜，每時段 4 刻", "test_rules TimeTests、test_sheet TurnTests")
-    need(lambda: s.calendar.day_start == 5 and len(s.calendar.months) == 12
+    need(lambda: s.slot_skies == ["黎明", "白天", "黃昏", "深夜"] and len(s.calendar.months) == 12
          and [m.season for m in s.calendar.months[6:9]] == ["秋", "秋", "秋"],
-         "calendar.day_start 為 5、12 個月、7～9 月是秋季", "test_sheet TurnTests、test_rules SampleWorldTests")
+         "時段天色是黎明、白天、黃昏、深夜，12 個月、7～9 月是秋季", "test_sheet TurnTests、test_rules SampleWorldTests")
     need(lambda: st["time"] and s.calendar.text(1, "清晨") == "星曆742年紅葉月初一・清晨"
          and s.calendar.season(1) == "秋",
          "開場時間顯示為「星曆742年紅葉月初一・清晨」、秋季", "test_sheet TurnTests、test_rules SampleWorldTests")

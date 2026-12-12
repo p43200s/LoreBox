@@ -267,7 +267,7 @@ def wait_slots(scen: Scenario, state: dict) -> list[str]:
 
 
 def wait_until_ticks(scen: Scenario, state: dict, slot: str) -> int:
-    """從現在等到下一次進入時段 slot（那個時段的第一刻）要幾刻。不受狀態的耗時倍率與 time_mult 影響。"""
+    """從現在等到下一次進入時段 slot（那個時段的第一刻）要幾刻。不受狀態的耗時倍率影響。"""
     cal = scen.calendar
     target = scen.time_slots.index(slot)
     now = now_ticks(scen, state)
@@ -754,7 +754,7 @@ def success_chance(scen: Scenario, state: dict, action: dict, ref: str | None) -
 
 def duration(scen: Scenario, state: dict, action: dict, ctx: dict, rng, exit_info: dict | None = None) -> int:
     """這個行動耗費的刻度數：出口有寫耗時就照出口；行動沒寫耗時時，用模式或世界的預設值；
-    再乘上主角標籤型狀態的倍率與曆法的 time_mult。"""
+    再乘上主角標籤型狀態的倍率。"""
     where = f"行動「{action['name']}」的耗時"
     src = action
     if exit_info and ("time" in exit_info or "ticks" in exit_info):
@@ -771,9 +771,6 @@ def duration(scen: Scenario, state: dict, action: dict, ctx: dict, rng, exit_inf
     if (slots or 0) < 0 or (ticks or 0) < 0:
         raise RuleError(f"{where}是負數")
     mult = status_time_mult(scen, state["player"])
-    cal_mult = (scen.world.get("calendar") or {}).get("time_mult")
-    if cal_mult is not None:
-        mult *= float(_eval(cal_mult, ctx, rng, "calendar.time_mult"))
     return scen.calendar.duration(slots or 0, ticks or 0, mult)
 
 

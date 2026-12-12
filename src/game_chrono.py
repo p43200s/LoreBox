@@ -2,12 +2,10 @@
 
 world.json：
 "calendar": {
-    "time_slots": ["清晨", ...],        必填：一天的時段
-    "day_start": 5,                      選填：第一個時段從幾點開始（0～23）；時段平均分配一天 24 小時，
-                                         畫面依此替時段格子上天色、顯示約略時刻（沒寫時不顯示）
+    "time_slots": [["清晨", "黎明"], ...],   必填：一天的時段，每項是 [名稱, 天色]（或只寫名稱）；
+                                         天色見 game_scenario.SKIES，畫面依此替時段格子上色
     "ticks": 8,                          選填：每個時段的小刻度數（0～999，預設 0＝不分刻度）
     "tick_unit": "刻",                   選填：小刻度的單位名稱（預設「刻」）
-    "time_mult": "1 - player.skills.x / 200",   選填：所有行動耗時的倍率（運算式）
     "era": "永寧",                       選填：紀元名稱
     "days_per_year": 360,                選填：沒寫 months 時的一年天數（預設 360）
     "months": [{"name": "正月", "days": 30, "season": "春", "weather": {...}}, ...]
@@ -79,11 +77,6 @@ def cn_day(d: int) -> str:
     return cn_number(d)
 
 
-def _hhmm(hours: float) -> str:
-    m = int(round(hours * 60)) % (24 * 60)
-    return f"{m // 60:02d}:{m % 60:02d}"
-
-
 def _is_int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
@@ -141,7 +134,6 @@ class Calendar:
     slots: int = 1                  # 一天幾個時段
     ticks: int = 0                  # 每個時段的小刻度數（0＝不分刻度）
     tick_unit: str = "刻"
-    day_start: int | None = None    # 第一個時段的起始時刻（0～23）；None＝不對應真實時刻
     seasons: dict[str, dict] = field(default_factory=dict)   # 季節名稱 -> {"desc", "weather"}（依 world.json 的順序）
     weather: dict[str, float] | None = None                  # 全年通用的天氣權重
 
@@ -177,8 +169,7 @@ class Calendar:
         return cls(months, dpy, str(cal.get("era", "")), cal.get("format") or default_fmt, dated,
                    year * dpy + doy - 1, int(start.get("day", 1)),
                    slots=len(cal.get("time_slots") or []) or 1, ticks=ticks, tick_unit=str(cal.get("tick_unit", "刻")),
-                   day_start=ds if isinstance(ds := cal.get("day_start"), int) and not isinstance(ds, bool)
-                   and 0 <= ds <= 23 else None, seasons=seasons, weather=_weights(cal.get("weather")))
+                   seasons=seasons, weather=_weights(cal.get("weather")))
 
     # --- 時間的直線換算 ---
 
@@ -206,18 +197,6 @@ class Calendar:
             return ""
         return cn_number(tick) + self.tick_unit
 
-    def slot_hours(self) -> list[dict] | None:
-        """每個時段的約略起訖時刻（day_start 有寫時）：[{"start": 5.0, "end": 7.0, "text": "05:00–07:00"}]，
-        時刻以小時計（可有小數，跨午夜時 end 也在 0～24 之內）。沒寫 day_start 時回傳 None。"""
-        if self.day_start is None:
-            return None
-        span = 24 / self.slots
-        out = []
-        for i in range(self.slots):
-            a = (self.day_start + i * span) % 24
-            b = (a + span) % 24
-            out.append({"start": round(a, 4), "end": round(b, 4), "text": f"{_hhmm(a)}–{_hhmm(b)}"})
-        return out
 
     # --- 換算 ---
 
@@ -306,8 +285,6 @@ class Calendar:
 
     def validate(self, cal: dict, start: dict, errors: list[str]) -> None:
         cal = cal or {}
-        if "day_start" in cal and self.day_start is None:
-            errors.append("world.json calendar.day_start：第一個時段的起始時刻必須是 0～23 的整數")
         t = cal.get("ticks", 0)
         if not (isinstance(t, int) and not isinstance(t, bool) and 0 <= t <= MAX_TICKS):
             errors.append(f"world.json calendar.ticks：每個時段的小刻度數必須是 0～{MAX_TICKS} 的整數")

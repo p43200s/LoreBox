@@ -209,7 +209,7 @@ class ServerTests(unittest.TestCase):
         npc = {n["id"]: n for n in st["npcs"]}
         self.assertEqual((npc["莉莉絲"]["stance"], npc["伊格尼斯"]["stance"]), ("盟友", "敵對"))
         self.assertEqual((st["party"], npc["莉莉絲"]["party"]), ([], False))
-        self.assertEqual(st["clock"]["slot_hours"][0]["text"], "05:00–11:00")
+        self.assertEqual(st["clock"]["slot_skies"], ["dawn", "day", "dusk", "night"])
         card = self.api("/api/card?id=" + urllib.parse.quote("伊格尼斯"))
         self.assertEqual((card["stance"], card["factions"][0]["id"], len(card["faction_options"])), ("敵對", "龍", 4))
         res = self.api("/api/card", {"id": "伊格尼斯", "stats": {"npcs.伊格尼斯.factions": ["王國"]}})

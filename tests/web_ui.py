@@ -280,8 +280,8 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(p.js(f"getComputedStyle({g}.querySelector('#rel-tip')).pointerEvents"), "none")
         p.screenshot(SHOTS / "05_game_reltip.png")
         p.js(f"{g}.querySelector('#npcs .ccard').dispatchEvent(new MouseEvent('mouseleave'))")
-        # 時段格子依天色上色（赤焰龍谷有 day_start），依刻度數畫分隔線，滑鼠提示是時段與刻度
-        self.assertTrue(p.js(f"{g}.querySelector('#clock .slots i').className.includes('sky-')"))
+        # 時段格子依天色上色（赤焰龍谷的清晨是黎明），依刻度數畫分隔線，滑鼠提示是時段與刻度
+        self.assertTrue(p.js(f"{g}.querySelector('#clock .slots i').className.includes('sky-dawn')"))
         self.assertTrue(p.js(f"{g}.querySelector('#clock .slots').classList.contains('ticked')"))
         self.assertEqual(p.js(f"{g}.querySelector('#clock .slots i').title"), "清晨・4 刻")
         self.assertRegex(p.js(f"{g}.querySelector('#clock .slots i.now').title"), r"第 \d+／4 刻$")

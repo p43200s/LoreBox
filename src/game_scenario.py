@@ -68,8 +68,19 @@ NARRATION_DEFAULTS = {"narrator_person": "third", "narrate_length": {"min": 150,
                       "narrator_rules": [], "away_text": "不在附近"}
 WORLD_KEYS = ("name", "description", "world", "narrator_style", "calendar", "dice", "default_action_time",
               "default_action_ticks", "sheet", "fields", "modes", "factions", *NARRATION_KEYS)
-CALENDAR_KEYS = ("time_slots", "day_start", "ticks", "tick_unit", "time_mult", "era", "days_per_year", "months",
-                 "seasons", "weather", "format")
+CALENDAR_KEYS = ("time_slots", "ticks", "tick_unit", "era", "days_per_year", "months", "seasons", "weather", "format")
+# 時段的天色（畫面替時段格子上色用；由創作者決定哪個時段是凌晨還是晚上）。值是 CSS 的 sky-<key>
+SKIES = {"深夜": "night", "黎明": "dawn", "早晨": "morning", "白天": "day", "午後": "afternoon", "黃昏": "dusk",
+         "夜晚": "evening"}
+
+
+def slot_entry(s) -> tuple[str, str]:
+    """時段清單的一項 → (名稱, 天色)。寫成 "名稱" 或 ["名稱", "天色"]（天色可以是空字串＝不上色）。"""
+    if isinstance(s, str):
+        return s, ""
+    if isinstance(s, list) and len(s) == 2 and all(isinstance(x, str) for x in s):
+        return s[0], s[1]
+    return "", ""
 SCENARIO_KEYS = ("name", "description", "opening", "cast", "playable", "start", "endings", "dice",
                  "narrator_style", "default_action_time", "default_action_ticks", "continues", "inherit",
                  *NARRATION_KEYS)
@@ -349,6 +360,11 @@ class Scenario:
     @property
     def time_slots(self) -> list[str]:
         return self.meta["time_slots"]
+
+    @property
+    def slot_skies(self) -> list[str]:
+        """每個時段的天色（SKIES 的鍵；沒寫是空字串）。"""
+        return self.meta["slot_skies"]
 
     @property
     def locations(self) -> dict[str, dict]:
@@ -631,7 +647,9 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool) -> Sc
     if cal is not None and not isinstance(cal, dict):
         errors.append("world.json 的 calendar 必須是物件")
         world["calendar"] = cal = {}
-    meta["time_slots"] = (cal or {}).get("time_slots")
+    slot_list = (cal or {}).get("time_slots") if isinstance((cal or {}).get("time_slots"), list) else []
+    meta["time_slots"] = [slot_entry(s)[0] for s in slot_list]
+    meta["slot_skies"] = [slot_entry(s)[1] for s in slot_list]
     meta.update(sc)
     meta["locations"] = locations
     meta.pop("cast", None)
@@ -916,12 +934,17 @@ def _check_world(scen: Scenario, e: list[str]) -> None:
         return
     check_keys(cal, CALENDAR_KEYS, "world.json calendar", e)
     slots = cal.get("time_slots")
-    if not (isinstance(slots, list) and slots and all(isinstance(s, str) and s for s in slots)):
-        e.append("world.json calendar.time_slots：時段清單必填，至少一個時段")
-    elif len(set(slots)) != len(slots):
-        e.append("world.json calendar.time_slots：時段名稱不能重複")
-    if "time_mult" in cal:
-        _check_expr(cal["time_mult"], "world.json calendar.time_mult", e)
+    entries = [slot_entry(s) for s in slots] if isinstance(slots, list) else []
+    if not (entries and all(name.strip() for name, _ in entries)):
+        e.append("world.json calendar.time_slots：時段清單必填，至少一個時段；每一項寫 [\"名稱\", \"天色\"]（或只寫名稱）")
+    else:
+        names = [n for n, _ in entries]
+        if len(set(names)) != len(names):
+            e.append("world.json calendar.time_slots：時段名稱不能重複")
+        for name, sky in entries:
+            if sky and sky not in SKIES:
+                e.append(f"world.json calendar.time_slots：時段「{name}」的天色「{sky}」不是可用的天色"
+                         f"（可用：{'、'.join(SKIES)}，或留空不上色）")
     for k in ("default_action_time", "default_action_ticks"):
         if k in w and not (isinstance(w[k], int) and not isinstance(w[k], bool) and w[k] >= 0):
             e.append(f"world.json {k} 必須是非負整數")

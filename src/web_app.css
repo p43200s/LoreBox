@@ -30,8 +30,11 @@ button.del { color: var(--bad); }
 :root {
   --sky-night: #3d4a6b;
   --sky-dawn: #e7b98a;
+  --sky-morning: #f2d58f;
   --sky-day: #9cc7e6;
+  --sky-afternoon: #e9c27a;
   --sky-dusk: #c9785a;
+  --sky-evening: #6b5a8a;
   --soft: #eee;
   --soft-alt: #f0ede6;
   --soft-good: #e3efe5;
@@ -62,8 +65,11 @@ html[data-theme="dark"] {
   color-scheme: dark;
   --sky-night: #2a3350;
   --sky-dawn: #a77d55;
+  --sky-morning: #a8925c;
   --sky-day: #5b86a6;
+  --sky-afternoon: #a3824e;
   --sky-dusk: #94553d;
+  --sky-evening: #4a3e63;
   --bg: #1d1c1a;
   --panel: #272623;
   --line: #45413a;
@@ -678,8 +684,11 @@ fieldset.folded { padding-bottom: 2px !important; }
 #scr-game .slots.sky i.past { opacity: .3; }
 #scr-game .slots i.sky-night { background: var(--sky-night); }
 #scr-game .slots i.sky-dawn { background: var(--sky-dawn); }
+#scr-game .slots i.sky-morning { background: var(--sky-morning); }
 #scr-game .slots i.sky-day { background: var(--sky-day); }
+#scr-game .slots i.sky-afternoon { background: var(--sky-afternoon); }
 #scr-game .slots i.sky-dusk { background: var(--sky-dusk); }
+#scr-game .slots i.sky-evening { background: var(--sky-evening); }
 
 /* 詳細資訊：唯讀時多欄緊密排列，修改時變成輸入欄 */
 #scr-game dialog.card-dlg { width: min(680px, 94vw); padding: 0; }

@@ -35,7 +35,7 @@ import game_items as items
 import game_relations as relations
 from game_chrono import pick_weather
 from game_expr import Flags, evaluate
-from game_scenario import Scenario, is_tag, stat_init, tag_option
+from game_scenario import SKIES, Scenario, is_tag, stat_init, tag_option
 
 WORLD_AREA = ""   # 天氣的區域鍵：0.6.0 全世界共用一份；日後依地點的 area 分區時，由 weather_area() 決定
 
@@ -203,7 +203,7 @@ def clock(scen: Scenario, state: dict) -> dict:
     return {"era": cal.era, "year": d["year"] if cal.dated else None,
             "month": d["month"], "month_no": d["month_no"], "date": d["date"], "day": state["time"]["day"],
             "slot": scen.time_slots[slot], "slot_index": slot, "slots": list(scen.time_slots),
-            "slot_hours": cal.slot_hours(),   # 每個時段的約略起訖時刻（calendar.day_start 沒寫時是 None）
+            "slot_skies": [SKIES.get(s, "") for s in scen.slot_skies],   # 每個時段的天色（CSS 的 sky-<key>；空字串＝不上色）
             "tick": state["time"].get("tick", 0), "ticks": cal.ticks, "tick_unit": cal.tick_unit,
             "text": time_text(scen, state)}
 

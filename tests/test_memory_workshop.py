@@ -174,6 +174,8 @@ class WorkshopTests(unittest.TestCase):
         self.assertTrue(v["ok"], v)                                   # 空白範本本身要能載入
         scen = load_scenario(self.data, "空白世界.第一章")
         self.assertTrue(scen.builtin("go"))
+        self.assertEqual((scen.attr_defs, scen.relation_defs, [a for a in scen.actions if not a.get("builtin")]),
+                         ({}, {}, []))                                 # 不預設魅力、好感、閒聊這類欄位與行動
         with self.assertRaises(workshop.WorkshopError):
             workshop.create_world(self.data, "空白世界")
         self.assertEqual(workshop.create_world(self.data, "龍谷副本", copy_from=W), "龍谷副本")

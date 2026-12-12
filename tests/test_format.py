@@ -354,18 +354,20 @@ class FormatTest(unittest.TestCase):
         for word in ("stances 不能寫自己", "stances 中沒有陣營「海盜」", "對「龍」的立場必須是", "不認得的欄位「motto」"):
             self.assertIn(word, err)
 
-    def test_party_and_day_start(self):
+    def test_party_and_slot_skies(self):
         edit(self.data, SCN, lambda sc: sc["start"].update(party=["莉莉絲", "路人"]))
-        edit(self.data, "world.json", lambda w: w["calendar"].update(day_start=24))
+        edit(self.data, "world.json", lambda w: w["calendar"].update(
+            time_slots=[["清晨", "黎明"], ["正午", "中午"], "黃昏", ["深夜", ""]], day_start=5))
         err = self.errors()
         self.assertIn("start.party（開局即同行的人物）：沒有出場人物「路人」", err)
-        self.assertIn("calendar.day_start", err)
+        self.assertIn("時段「正午」的天色「中午」不是可用的天色", err)
+        self.assertIn("calendar：不認得的欄位「day_start」", err)        # 0.8.0 拿掉了 day_start、time_mult
         edit(self.data, SCN, lambda sc: sc["start"].update(party=["莉莉絲"]))
-        edit(self.data, "world.json", lambda w: w["calendar"].update(day_start=22))
-        hours = self.load().calendar.slot_hours()
-        self.assertEqual([h["text"] for h in hours], ["22:00–04:00", "04:00–10:00", "10:00–16:00", "16:00–22:00"])
-        edit(self.data, "world.json", lambda w: w["calendar"].pop("day_start") and None)
-        self.assertIsNone(self.load().calendar.slot_hours())
+        edit(self.data, "world.json", lambda w: (w["calendar"].pop("day_start"), w["calendar"].update(
+            time_slots=[["清晨", "黎明"], ["正午", "白天"], "黃昏", ["深夜", ""]]), w)[-1])
+        scen = self.load()
+        self.assertEqual(scen.time_slots, ["清晨", "正午", "黃昏", "深夜"])   # 只寫名稱、天色空白都可以
+        self.assertEqual(scen.slot_skies, ["黎明", "白天", "", ""])
 
 
 class GuideAndSchemaTest(unittest.TestCase):

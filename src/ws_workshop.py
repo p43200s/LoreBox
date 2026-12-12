@@ -442,23 +442,13 @@ BLANK_WORLD = {
     "description": "",
     "world": "（在這裡描述世界觀：時代、地點、風土人情。每回合都會給說書人。）",
     "narrator_style": "（說書人的口氣與文風）",
-    "calendar": {"time_slots": ["清晨", "上午", "午後", "黃昏", "夜晚"]},
-    "sheet": {
-        "desc": [{"name": "身分性格", "multiline": True}, {"name": "外貌", "multiline": True}],
-        "status": [{"name": "體力", "min": 0, "max": 100, "init": 80}],
-        "attrs": [{"name": "魅力", "min": 0, "max": 100, "init": 50}],
-        "relation": [{"name": "好感", "min": -50, "max": 100, "init": 0,
-                      "tiers": [[-50, "厭惡"], [0, "陌生"], [20, "友善"], [50, "親近"]]}],
-    },
+    # 只放必填的時段；能力值、狀態、關係、描述欄位與行動都由創作者自己加（不預設魅力、好感這類欄位）
+    "calendar": {"time_slots": [["清晨", "黎明"], ["上午", "早晨"], ["午後", "午後"], ["黃昏", "黃昏"], ["夜晚", "夜晚"]]},
 }
-BLANK_ACTIONS = [   # 前往、檢視、等待等是內建行動，不必寫
-    {"name": "閒聊", "hint": "和對方隨意聊天、問候、打聽消息", "target": "npc",
-     "effects": {"npc.好感": "rand(1, 3)"}, "fact": "{player.name}與{npc.name}閒聊了一陣"},
-]
 
 
 def create_world(data_dir: Path, name: str, wid: str = "", copy_from: str | None = None) -> str:
-    """新建世界：複製現有世界，或用最小範本（一個地點、一位人物、一個行動、一個劇本）。回傳世界 ID。"""
+    """新建世界：複製現有世界，或用最小範本（一個地點、一位人物、一個劇本，沒有自訂欄位與行動）。回傳世界 ID。"""
     wid = _id_for(name, wid, "世界")
     dst = worlds_dir(data_dir) / wid
     if dst.exists():
@@ -469,8 +459,8 @@ def create_world(data_dir: Path, name: str, wid: str = "", copy_from: str | None
         return wid
     write_json(dst / "world.json", {**BLANK_WORLD, "name": name.strip()})
     write_json(dst / "loc_住處.json", {"name": "住處", "indoor": True, "desc": "（地點描述）"})
-    write_json(dst / "chr_主角.json", {"name": "主角", "gender": "", "age": 20, "desc": {"身分性格": "（身分性格）"}})
-    write_json(dst / "actions.json", BLANK_ACTIONS)
+    write_json(dst / "chr_主角.json", {"name": "主角", "gender": "", "age": 20})
+    write_json(dst / "actions.json", [])   # 前往、檢視、等待等是內建行動，不必寫
     create_scenario(data_dir, wid, "第一章")
     return wid
 
