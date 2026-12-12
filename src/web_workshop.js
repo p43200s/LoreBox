@@ -240,6 +240,21 @@ const Forms = (() => {
         lab.append(cb, " " + text);
         input.append(lab);
       }
+      if (f.onAdd) {   // 例如角色的招式：直接新增一個選項（存進對應的清單檔），新增後勾起來
+        const add = el("button", "mini add", f.addText || "＋新增");
+        add.type = "button";
+        add.onclick = async () => {
+          const r = await f.onAdd();
+          if (!r) return;
+          const lab = el("label");
+          const cb = el("input");
+          Object.assign(cb, { type: "checkbox", value: String(r[0]), checked: true });
+          lab.append(cb, " " + r[1]);
+          input.insertBefore(lab, add);
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+        input.append(add);
+      }
       let order = [...cur];
       const mark = () => { for (const lab of input.children) lab.classList.toggle("primary", lab.firstChild.value === order[0]); };
       const dim = () => { for (const cb of input.querySelectorAll("input:not(.all)")) cb.disabled = !!allBox?.checked; };
@@ -707,6 +722,17 @@ const Editors = (() => {
   const modeOpts = (ctx) => (ctx.world.modes || []).filter((m) => m && idOf(m)).map((m) => [idOf(m), m.name || idOf(m)]);
   const factionOpts = (ctx) => (ctx.world.factions || []).filter((x) => x && idOf(x)).map((x) => [idOf(x), x.name || idOf(x)]);
   const idCol = { key: "id", label: "ID（選填）", width: "14%", title: "空白時從名稱產生；運算式、效果用 ID" };
+  // 戰鬥：會的招式（多選，可以直接新增招式）與戰敗時的下場
+  const ON_DEFEAT = [["die", "死亡"], ["flee", "逃走"], ["captured", "被俘"]];
+  const movesField = (ctx) => ({ key: "combat_moves", label: "招式", type: "multi", options: ctx.moves || [],
+    onAdd: newMove, addText: "＋新增招式", note: (ctx.moves || []).length ? "新增的招式存進「招式」分頁，傷害等細節到那裡設定" : "「招式」分頁還沒有招式；可以直接新增" });
+  const combatFields = (ctx) => [movesField(ctx),
+    { key: "on_defeat", label: "戰敗時", type: "select", options: ON_DEFEAT, empty: "死亡（預設）",
+      note: "劇情關鍵人物可以設成逃走或被俘，不會死" }];
+  const combatText = (ctx, r) => { const names = Object.fromEntries(ctx.moves || []);
+    const m = (r.combat_moves || []).map((x) => names[x] || x).join("、");
+    const d = r.on_defeat && r.on_defeat !== "die" ? `戰敗${Object.fromEntries(ON_DEFEAT)[r.on_defeat] || r.on_defeat}` : "";
+    return [m, d].filter(Boolean).join("；") || "（無）"; };
   // 季節與天氣名稱：讀已存檔的 world.json（工坊約 1 秒自動存檔；剛新增的季節在表格新增一列或重新開啟時出現）
   const seasonOpts = () => Object.keys(S.worldData?.calendar?.seasons || {}).map((x) => [x, x]);
   const weatherOpts = () => {
@@ -817,7 +843,7 @@ const Editors = (() => {
   function world(ctx) {
     const out = [];
     let keep = true;
-    for (const f of worldFields()) {
+    for (const f of worldFields(ctx)) {
       if (f.type === "section") keep = !ctx.part || f.tab === ctx.part;
       if (keep) out.push(f);
     }
@@ -825,7 +851,7 @@ const Editors = (() => {
   }
 
   // default_action_time／default_action_ticks 不放在表單（行動自己寫耗時；舊資料照樣讀得懂，JSON 模式可改）
-  function worldFields() {
+  function worldFields(ctx) {
     return [
       { type: "section", label: "基本", tab: "world" },
       { key: "name", label: "世界名稱", optional: false },
@@ -895,6 +921,24 @@ const Editors = (() => {
           { key: "desc", label: "說明（給說書人）" }] },
       { key: "factions", label: "陣營之間的立場", type: "stances" },
 
+      { type: "section", label: "戰鬥", tab: "rules", folded: !ctx.world.combat,
+        note: "有這一段才有戰鬥：spawn 生成敵人或進入戰鬥模式後，由程式結算招式、傷害與生死。招式與敵人在「招式」「敵人」分頁。" },
+      { key: "combat.mode", label: "戰鬥模式", type: "select", options: modeOpts(ctx), empty: "（沒有戰鬥）",
+        note: "用下方「模式」的哪一個當戰鬥" },
+      { key: "combat.hp", label: "生命值", type: "select", empty: "（請選擇）",
+        options: sheetDefs(ctx, "status").filter(([, sd]) => sd.type !== "tag").map(([id, sd]) => [id, sd.name || id]) },
+      { key: "combat.initiative", label: "先攻", type: "value", placeholder: "例如 self.敏捷", note: "self 是出手的人；同一順位裡數值高的先出手" },
+      { key: "combat.power", label: "戰力", type: "value", placeholder: "目前生命",
+        note: "雙方戰力總和的比值決定位階差（碾壓、優勢、均衡、劣勢、絕望），交給說書人決定寫法" },
+      { key: "combat.dying.status", label: "瀕死：狀態", type: "select", empty: "（沒有瀕死，生命歸零就戰敗）",
+        options: sheetDefs(ctx, "status").filter(([, sd]) => sd.type === "tag").map(([id, sd]) => [id, sd.name || id]),
+        note: "具名人物生命歸零時先進入瀕死（標籤型狀態的某個選項），持續時間到了或再受攻擊才戰敗；選項的「持續」決定能撐多久" },
+      { key: "combat.dying.option", label: "瀕死：選項", placeholder: "例如 瀕死" },
+      { key: "combat.enemy_actions", label: "敵方出手上限", type: "int", placeholder: 4,
+        note: "每回合個別寫給說書人的敵方出手數；超過的照樣結算，事實合併成一句" },
+      { key: "combat.tiers", label: "位階差門檻", type: "value", placeholder: "[3, 1.5, 0.67, 0.33]",
+        note: "由大到小四個數：碾壓、優勢、均衡、劣勢的下限（再低是絕望）" },
+
       { type: "section", label: "模式", tab: "rules", note: "例如戰鬥：行動的 mode 效果進入模式，模式中只出現寫了這個模式的行動（檢視、其他到處都能用）。退出行動一定成功；exit_when 成立或對手全都離場時自動退出。" },
       { key: "modes", label: "模式", type: "table",
         columns: [
@@ -941,6 +985,8 @@ const Editors = (() => {
           : { key: `${group}.${id}`, label: sd.name || id, type: "int", placeholder: sd.init ?? "" });
       }
     }
+    out.push({ type: "section", label: "戰鬥", folded: !ctx.world.combat, note: "主角的招式在戰鬥模式中變成行動；同行者與敵人自動出招。" },
+      ...combatFields(ctx));
     out.push({ type: "section", label: "行程", note: "「平時」是平常所在的地點，也可以依時段另外指定。當主角或同行時行程不生效。" },
       { key: "schedule", label: "所在地點", type: "table",
         keyed: { label: "時段", type: "select", options: [["default", "平時"], ...slots(ctx).map((s) => [s, s])],
@@ -974,6 +1020,7 @@ const Editors = (() => {
           note: facts.length ? "第一個勾的是主要陣營" : "「陣營」分頁還沒有陣營" }] },
       { key: "summon", label: "安排出場", type: "sub", summary: (r) => summonText(r.summon), schema: () => [summonField] },
       ...stat("attrs", "能力值"), ...stat("skills", "技能"), ...stat("status", "狀態"),
+      ...(ctx.world.combat ? [{ key: "$combat", label: "戰鬥", type: "sub", summary: (r) => combatText(ctx, r), schema: () => combatFields(ctx) }] : []),
       { key: "desc", label: "描述", type: "sub", schema: () => desc,
         summary: (r) => { const n = desc.filter((f) => r.desc?.[f.key.split(".")[1]]).length; return n ? `${n}／${desc.length} 項` : "（未填）"; } },
       { key: "schedule", label: "行程", type: "sub", note: "「平時」是平常所在的地點，也可以依時段另外指定。當主角或同行時行程不生效。",
@@ -1164,6 +1211,89 @@ const Editors = (() => {
     ],
   };
 
+  // 招式：命中檢定（沒寫一定命中）、傷害或治療、自動出招的條件與優先度
+  const hitFields = (ctx) => [
+    { key: "hit.dice", label: "骰型", placeholder: ctx.world.dice?.default || "2d6" },
+    { key: "hit.bonus", label: "加值", type: "value", placeholder: "例如 self.力量 // 10" },
+    { key: "hit.dc", label: "難度", type: "value", placeholder: "例如 9", note: "對抗檢定（下方填了對方）時留空" },
+    { key: "hit.adv", label: "優勢／劣勢", type: "value", placeholder: "0" },
+    { key: "hit.vs.bonus", label: "對抗：對方加值", type: "value", placeholder: "例如 foe.敏捷 // 10" },
+    { key: "hit.vs.dice", label: "對抗：對方骰型", placeholder: "和出手方相同" },
+  ];
+  const hitText = (r) => { const h = r.hit; if (!h || typeof h !== "object") return "一定命中";
+    return h.vs ? "對抗檢定" : `難度 ${h.dc ?? "?"}`; };
+  const MOVE_TARGETS = [["foe", "敵方"], ["ally", "己方"], ["self", "自己"]];
+  const moves = {
+    title: "招式", folder: "moves.json",
+    sheet: (ctx) => ({ addText: "＋ 新增招式", blank: (rows) => ({ ...uniqueName("新招式")(rows), damage: "roll('1d6')" }),
+      note: "人物卡與敵人勾選會哪些招式。運算式裡 self 是出手的人、foe 是對象（治療時是隊友）；擲骰寫 roll('1d6')。同 ID 的劇本招式會取代世界的。",
+      columns: [
+        { key: "name", label: "名稱", width: "12%", optional: false },
+        { key: "id", label: "ID（選填）", width: "10%", placeholder: "從名稱產生" },
+        { key: "target", label: "對象", type: "select", width: "76px", options: MOVE_TARGETS.slice(1), empty: "敵方" },
+        { key: "hit", label: "命中", type: "sub", width: "10%", summary: hitText, schema: () => hitFields(ctx),
+          note: "寫法同行動的檢定；整區留空表示一定命中" },
+        { key: "damage", label: "傷害", type: "value", width: "14%" },
+        { key: "heal", label: "治療", type: "value", width: "12%" },
+        { key: "when", label: "自動出招條件", width: "16%", title: "同行者與敵人自動出招時，這個條件成立才用" },
+        { key: "priority", label: "優先度", type: "int", width: "60px", title: "條件成立的招式裡優先度高的先用（同分隨機）" },
+        { key: "desc", label: "說明", type: "textarea" },
+      ] }),
+    label: (m) => m.name || "（未命名）",
+    blank: () => ({ name: "新招式", damage: "roll('1d6')" }),
+    item: (ctx) => [
+      { type: "section", label: "招式" },
+      { key: "name", label: "名稱", optional: false },
+      { key: "id", label: "ID（選填）", placeholder: "空白時從名稱產生" },
+      { key: "desc", label: "說明", type: "textarea", rows: 2 },
+      { key: "target", label: "對象", type: "select", options: MOVE_TARGETS.slice(1), empty: "敵方" },
+      { key: "damage", label: "傷害", type: "value" },
+      { key: "heal", label: "治療", type: "value" },
+      { key: "when", label: "自動出招條件" },
+      { key: "priority", label: "優先度", type: "int" },
+      { type: "section", label: "命中", note: "整區留空表示一定命中" },
+      ...hitFields(ctx),
+    ],
+  };
+
+  // 敵人範本：一次性的雜兵，數值只寫和人物卡欄位預設不同的
+  const enemies = {
+    title: "敵人", folder: "enemies.json",
+    sheet: (ctx) => {
+      const facts = factionOpts(ctx);
+      const factName = Object.fromEntries(facts);
+      const moveName = Object.fromEntries(ctx.moves || []);
+      const stat = (group, title) => sheetDefs(ctx, group).map(([id, sd]) => (sd.type === "tag"
+        ? { key: `${group}.${id}`, label: sd.name || id, title, type: "select", width: "96px",
+          options: (sd.options || []).map((o) => [o.name, o.name]), empty: `（${sd.init ?? "預設"}）` }
+        : { key: `${group}.${id}`, label: sd.name || id, title, type: "int", width: "64px", placeholder: sd.init ?? "" }));
+      return { addText: "＋ 新增敵人", blank: (rows) => ({ ...uniqueName("新敵人")(rows), combat_moves: [] }),
+        note: "行動或事件的效果寫 spawn（例如「山賊」3 個）就會生成，同時出現好幾個時自動加上甲乙丙。同 ID 的劇本敵人會取代世界的。",
+        columns: [
+          { key: "name", label: "名稱", width: "100px", optional: false },
+          { key: "id", label: "ID（選填）", width: "90px", placeholder: "從名稱產生" },
+          { key: "brief", label: "一行簡介", width: "200px" },
+          { key: "combat_moves", label: "招式", type: "sub", width: "120px",
+            summary: (r) => (r.combat_moves || []).map((x) => moveName[x] || x).join("、") || "（未選）", schema: () => [movesField(ctx)] },
+          { key: "flee_at", label: "逃走門檻", type: "value", width: "72px", title: "生命小於等於這個值時逃走（可以寫運算式，self 是這個敵人）" },
+          { key: "factions", label: "陣營", type: "sub", width: "100px", summary: (r) => (r.factions || []).map((x) => factName[x] || x).join("、") || "（無）",
+            schema: () => [{ key: "factions", label: "陣營", type: "multi", ordered: true, options: facts }] },
+          ...stat("status", "狀態"), ...stat("attrs", "能力值"), ...stat("skills", "技能"),
+        ] };
+    },
+    label: (e) => e.name || "（未命名）",
+    blank: () => ({ name: "新敵人", combat_moves: [] }),
+    item: (ctx) => [
+      { type: "section", label: "敵人" },
+      { key: "name", label: "名稱", optional: false },
+      { key: "id", label: "ID（選填）", placeholder: "空白時從名稱產生" },
+      { key: "brief", label: "一行簡介" },
+      movesField(ctx),
+      { key: "flee_at", label: "逃走門檻", type: "value" },
+      { key: "factions", label: "陣營", type: "multi", ordered: true, options: factionOpts(ctx) },
+    ],
+  };
+
   const actions = {
     title: "行動", folder: "actions.json",
     filters: [
@@ -1333,7 +1463,7 @@ const Editors = (() => {
     names.$player = "主角";
   };
 
-  return { world, character, charsheet, location, scenario, lists: { items, actions, events, keywords, relations, endings }, setNames };
+  return { world, character, charsheet, location, scenario, lists: { items, moves, enemies, actions, events, keywords, relations, endings }, setNames };
 })();
 
 
@@ -1352,6 +1482,7 @@ const S = {
   mode: "form",     // form | json
   form: null,
   items: [],        // 劇本表單的物品選項 [[id, 名稱]]
+  moves: [],        // 人物與敵人的招式選項 [[id, 名稱]]
   validation: null,
   hist: new Map(),  // 「世界/檔案#種類」→ {stack: [JSON 文字…], pos}；stack[0] 是這次開啟工坊後第一次打開時的內容
 };
@@ -1605,6 +1736,8 @@ const TABS = [
   { id: "characters", label: "角色", single: { path: "#characters", kind: "charsheet" } },
   { id: "locations", label: "地點" },
   { id: "items", label: "物品", single: { path: "items.json", kind: "list", list: "items" } },
+  { id: "moves", label: "招式", single: { path: "moves.json", kind: "list", list: "moves" } },
+  { id: "enemies", label: "敵人", single: { path: "enemies.json", kind: "list", list: "enemies" } },
   { id: "actions", label: "行動", single: { path: "actions.json", kind: "list", list: "actions" } },
   { id: "events", label: "事件", single: { path: "events.json", kind: "list", list: "events" } },
   { id: "keywords", label: "關鍵字", single: { path: "keywords.json", kind: "list", list: "keywords" } },
@@ -1612,7 +1745,7 @@ const TABS = [
 ];
 // world.json 的哪些段落（表單的 section）在哪個分頁；驗證錯誤也依欄位路徑標到分頁上
 const WORLD_PART_OF = (fp) => /^calendar\b/.test(fp) ? "calendar" : /^factions\b/.test(fp) ? "factions"
-  : /^(dice|sheet|fields|modes)\b/.test(fp) ? "rules" : "world";
+  : /^(dice|sheet|fields|modes|combat)\b/.test(fp) ? "rules" : "world";
 
 // 檔案（與驗證錯誤的欄位路徑）屬於哪個分頁
 function tabOf(file, fp = "") {
@@ -1809,6 +1942,8 @@ function renderSubtabs(d) {
   row2.append(el("span", "small", "同 ID 時取代世界的："));
   chip("行動", { path: s.files.actions, kind: "list", list: "actions", title: "劇本行動" });
   chip("物品", { path: s.files.items, kind: "list", list: "items", title: "劇本物品" });
+  chip("招式", { path: s.files.moves, kind: "list", list: "moves", title: "劇本招式" });
+  chip("敵人", { path: s.files.enemies, kind: "list", list: "enemies", title: "劇本敵人" });
   chip("關鍵字", { path: s.files.keywords, kind: "list", list: "keywords", title: "劇本關鍵字" });
   for (const [kind, folder, what] of [["character", "characters", "人物"], ["location", "locations", "地點"]]) {
     row2.append(el("span", "sep", "｜"));
@@ -1890,15 +2025,16 @@ function context(doc) {
     scenarios: w.scenarios.map((s) => [s.id, s.name === s.id ? s.name : `${s.name}（${s.id}）`]),
     scenario: doc.scenario || "",
     items: S.items,
+    moves: S.moves,
     self: entityId(doc.path),
   };
 }
 
-// 劇本表單的物品選項：世界物品加上劇本專屬物品（同 ID 時劇本的優先）
-async function loadItems(doc) {
+// 物品、招式的選項：世界的加上劇本專屬的（同 ID 時劇本的優先）
+async function loadItems(doc, what = "items") {
   const scen = curWorld().scenarios.find((s) => s.id === doc.scenario);
   const map = new Map();
-  for (const path of ["items.json", ...(scen ? [scen.files.items] : [])]) {
+  for (const path of [`${what}.json`, ...(scen ? [scen.files[what]] : [])]) {
     const r = await api(`/api/workshop/file?world=${enc(S.world)}&path=${enc(path)}`);
     for (const it of r.exists && Array.isArray(r.data) ? r.data : []) {
       const id = it && typeof it === "object" ? it.id || makeId(it.name) : "";
@@ -1906,6 +2042,22 @@ async function loadItems(doc) {
     }
   }
   return [...map.entries()];
+}
+
+// 角色或敵人表單的「＋新增招式」：問名稱，加進世界（或這個劇本）的招式清單，回傳 [id, 名稱]
+async function newMove() {
+  const name = (prompt("新招式的名稱（傷害等細節之後到「招式」分頁設定）：") || "").trim();
+  if (!name) return null;
+  const id = makeId(name);
+  if (S.moves.some(([x]) => x === id)) { alert(`已經有招式「${name}」`); return null; }
+  const scen = curWorld().scenarios.find((s) => s.id === S.doc?.scenario);
+  const path = scen && S.doc?.path?.startsWith("scn_") ? scen.files.moves : "moves.json";
+  const r = await api(`/api/workshop/file?world=${enc(S.world)}&path=${enc(path)}`);
+  const list = r.exists && Array.isArray(r.data) ? r.data : [];
+  list.push({ name, damage: "roll('1d6')" });
+  await api("/api/workshop/file", { world: S.world, path, data: list });
+  S.moves.push([id, name]);
+  return [id, name];
 }
 
 // === 開檔、自動存檔、撤銷／重做 ===
@@ -1950,8 +2102,10 @@ async function openDoc(doc) {
   doc.entity = entityId(doc.path) !== null;
   if (doc.entity && typeof data === "object" && data) data.id = entityId(doc.path);
   const items = doc.kind === "scenario" || (doc.kind === "list" && doc.list === "actions") ? await loadItems(doc) : [];
+  const moves = ["charsheet", "character"].includes(doc.kind) || (doc.kind === "list" && doc.list === "enemies") ? await loadItems(doc, "moves") : [];
   if (seq !== openSeq) return;
   S.items = items;
+  S.moves = moves;
   const text = JSON.stringify(data);
   doc.saved = text;
   doc.savedMeta = metaOf(data);

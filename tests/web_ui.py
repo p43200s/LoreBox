@@ -614,7 +614,7 @@ class WebUITests(unittest.TestCase):
         # 驗證結果（{ok, errors:[{file, path, field_path, msg}]}）：範例世界通過，分頁沒有紅點
         p.wait("document.querySelector('#scr-workshop #val-summary').textContent.startsWith('驗證通過')", 10)
         tabs = p.js("[...document.querySelectorAll('#scr-workshop #tabs .tab')].map(b => b.dataset.tab)")
-        self.assertEqual(len(tabs), 11)
+        self.assertEqual(len(tabs), 13)
         self.assertEqual(p.js("document.querySelectorAll('#scr-workshop #tabs .tab.invalid').length"), 0)
         # 逐一打開每個分頁；有清單的分頁（角色、地點、劇本）再逐一打開左邊的每一項。表單都要畫得出來、沒有錯誤
         opened = 0
@@ -764,6 +764,17 @@ class WebUITests(unittest.TestCase):
         p.wait(f"{w}.querySelector('dialog.sub[open] .multi label.primary')", 5)
         self.assertIn("（主要）", p.js(f"getComputedStyle({w}.querySelector('dialog.sub[open] .multi label.primary'), '::after').content"))
         p.js(f"{w}.querySelector('dialog.sub[open]').close()")
+        # 戰鬥：招式多選，可以直接「＋新增招式」（存進 moves.json 並勾起來）
+        cb = f'#scr-workshop td[data-fp="chars.{i}.$combat"] .sub-btn'
+        self.assertEqual(p.js(f"document.querySelector('{cb}').textContent"), "火球術、杖擊")
+        p.click(cb)
+        p.wait(f"{w}.querySelector('dialog.sub[open] .multi button.add')", 5)
+        p.js("window.prompt = () => '冰錐術'")
+        p.click("#scr-workshop dialog.sub[open] .multi button.add")
+        p.wait(f"[...{w}.querySelectorAll('dialog.sub[open] .multi input:checked')].some(c => c.value === '冰錐術')", 5)
+        p.click("#scr-workshop dialog.sub[open] .btns button")
+        wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("combat_moves") == ["火球術", "杖擊", "冰錐術"], "新增招式")
+        self.assertIn("冰錐術", [m["name"] for m in json.loads(appinfo.read_text(wdir / "moves.json"))])
         p.screenshot(SHOTS / "09_characters.png")
         # 驗證錯誤標紅：在工坊外把人物的陣營改成不存在的陣營 → 分頁紅點、列出問題、那一列的「陣營」格標紅
         orig = appinfo.read_text(chr_file)

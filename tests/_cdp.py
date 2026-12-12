@@ -149,6 +149,13 @@ class Page:
         if m == "Runtime.exceptionThrown":
             d = msg["params"]["exceptionDetails"]
             self.errors.append((d.get("exception") or {}).get("description") or d.get("text", "例外"))
+        elif m == "Page.javascriptDialogOpening":
+            # 原生的 alert／confirm／prompt 會卡住整個頁面（之後的指令全部逾時）：記成錯誤並立刻關掉
+            d = msg["params"]
+            self.errors.append(f"{d.get('type')}: {d.get('message')}")
+            self.next_id += 1
+            self.ws.send(json.dumps({"id": self.next_id, "method": "Page.handleJavaScriptDialog",
+                                     "params": {"accept": d.get("type") != "prompt"}}))
         elif m == "Runtime.consoleAPICalled" and msg["params"]["type"] == "error":
             self.errors.append("console.error: " + " ".join(str(a.get("value", a.get("description", "")))
                                                           for a in msg["params"]["args"]))

@@ -172,7 +172,7 @@ def tree(data_dir: Path) -> list[dict]:
         scens = []
         for sid, sfile in scenario_files(wd):
             scens.append({"id": sid, "name": _name_of(sfile), "path": sfile.name,
-                          "files": {k: file_name(k, sid) for k in ("relations", "events", "actions", "items", "keywords")},
+                          "files": {k: file_name(k, sid) for k in ("relations", "events", "actions", "items", "moves", "enemies", "keywords")},
                           "characters": _entities(wd, "character", sid), "locations": _entities(wd, "location", sid)})
         out.append({"id": wd.name, "name": _name_of(wfile), "scenarios": scens,
                     "characters": _entities(wd, "character", None), "locations": _entities(wd, "location", None)})
@@ -530,7 +530,10 @@ EXPR_ROOTS = {
     "time": "時間", "weather": "主角所在地的天氣", "location": "主角所在地點的 ID", "here": "主角所在地點（here.id、here.name）",
     "target": "行動對象的 ID", "party": "同行者 ID 的清單，例如 '莉莉絲' in party", "mode": "目前模式的 ID（探索時是空字串）",
     "legacy": "上一章的傳承（legacy.ending、legacy.flags.<名稱>）", "turn": "第幾回合", "with_item": "組合互動時選的物品 ID",
-    "self": "帶著這個狀態的人（只用在狀態本身的效果）", "v": "目前的技能值（只用在技能的 grow、bonus）",
+    "self": "帶著這個狀態的人（狀態本身的效果）；招式、戰鬥設定裡是出手的人、敵人範本裡是這個敵人",
+    "foe": "招式的對象（治療時是隊友，只用在招式）", "foes": "戰鬥中還在場上的雜兵（foes.count）",
+    "crit": "招式打出致命一擊（只用在招式的 damage、heal）",
+    "v": "目前的技能值（只用在技能的 grow、bonus）",
     "skill": "技能行動的技能（skill.id、skill.name，只用在 fact）",
 }
 EXPR_FUNCS = {
