@@ -664,6 +664,12 @@ fieldset.folded { padding-bottom: 2px !important; }
 #scr-game .ccard { border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; margin-bottom: 6px; --name-w: 3em; }
 #scr-game .ccard.player { border: none; padding: 0; }
 #scr-game .ccard.focus { border-color: var(--accent); }
+#scr-game .ccard.foe { border-color: var(--bad); }
+#scr-game .ccard.foe.down { opacity: .5; }
+#scr-game .ccard .order-line { display: block; width: 100%; margin-top: 4px; padding: 1px 6px; font-size: 12px; text-align: left; border: 1px dashed var(--line); border-radius: 4px; background: none; color: var(--muted); }
+#scr-game .ccard .order-line.set { border-style: solid; border-color: var(--accent); color: var(--accent); }
+#scr-game .grave-row { padding: 3px 0; border-bottom: 1px solid var(--soft); font-size: 13px; color: var(--muted); }
+#scr-game .grave-row b { color: var(--text); }
 #scr-game .ccard .chead { display: flex; align-items: center; gap: 6px; font-weight: bold; margin-bottom: 2px; }
 #scr-game .ccard .chead .ref { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #scr-game .ccard .chead small { font-weight: normal; }

@@ -435,7 +435,11 @@ class WebUITests(unittest.TestCase):
         self.assertIn("潑灑聖水…", p.js(f"{g}.querySelector('#menu-pop').textContent"))
         p.js("document.body.click()")
         n = p.js(f"{g}.querySelector('#story').children.length")
-        p.click('#scr-game #npcs [data-ref="npc:伊格尼斯"]')
+        # 戰況：紅龍在右欄的敵方面板（不在在場人物裡），標題旁是位階差
+        self.assertFalse(p.js(f"{g}.querySelector('[data-panel=\"enemies\"]').hidden"))
+        self.assertIsNone(p.js(f"{g}.querySelector('#npcs [data-ref=\"npc:伊格尼斯\"]')"))
+        self.assertIn(p.js(f"{g}.querySelector('#enemy-info .badge').textContent"), ["碾壓", "優勢", "均衡", "劣勢", "絕望"])
+        p.click('#scr-game #enemies [data-ref="npc:伊格尼斯"]')
         p.wait(f"!{g}.querySelector('#menu-pop').hidden")
         p.screenshot(SHOTS / "14_combo.png")
         p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item')].find(b => b.textContent.startsWith('潑灑聖水')).click()")
@@ -445,6 +449,20 @@ class WebUITests(unittest.TestCase):
         while (st := api("/api/state")).get("busy") and time.monotonic() < end:
             time.sleep(0.1)
         self.assertEqual(next(t["count"] for t in st["player"]["items"] if t["name"] == "聖水"), 1)
+        # 指揮同行者：同伴卡片下方的「自行判斷」→ 選「招式 → 伊格尼斯」→ 卡片顯示指揮；選單裡可以取消
+        line = f"{g}.querySelector('#party .order-line')"
+        p.wait(f"{line} && !{line}.disabled", 15)
+        p.js(f"{line}.click()")
+        p.wait(f"{g}.querySelector('#menu-pop [data-order$=\"|npc:伊格尼斯\"]')", 5)
+        p.js(f"{g}.querySelector('#menu-pop [data-order$=\"|npc:伊格尼斯\"]').click()")
+        p.wait(f"{line}.classList.contains('set') && {line}.textContent.endsWith('→ 伊格尼斯')", 10)
+        p.screenshot(SHOTS / "14_order.png")
+        self.assertTrue(any(u.get("order") for u in api("/api/state")["combat"]["allies"]))
+        mate = p.js(f"{line}.closest('.ccard').querySelector('[data-ref]').dataset.ref")
+        p.click(f'#scr-game #party [data-ref="{mate}"]')
+        p.wait(f"!{g}.querySelector('#menu-pop').hidden")
+        p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item')].find(b => b.textContent === '取消指揮').click()")
+        p.wait(f"!{line}.classList.contains('set')", 10)
         self.api_new()
         self.no_errors(p)
 

@@ -151,12 +151,12 @@
     </section>
 
     <div class="splitter" data-col="right" title="拖曳調整寬度（雙擊還原）"></div>
-    <!-- 右欄：敵方（有對手時，0.6.0 起有資料）、在場人物、未登場角色（預設收合）、墓地（有人死亡時，0.6.0 起有資料） -->
+    <!-- 右欄：敵方（戰鬥中）、在場人物、未登場角色（預設收合）、墓地（有人死亡時） -->
     <aside id="col-right" class="col" data-col="right">
       <button type="button" class="col-toggle" title="收合／展開右欄"></button>
       <div class="col-body">
         <section class="panel" data-panel="enemies" hidden>
-          <h3 class="phead">敵方</h3>
+          <h3 class="phead">敵方 <small id="enemy-info"></small></h3>
           <div id="enemies" class="cards"></div>
         </section>
         <section class="panel" data-panel="people">

@@ -16,7 +16,7 @@ let busy = false;     // 是否正在生成
 let lastMemoryError = "";   // 已經提示過的摘要失敗原因
 let pending = null;   // 「其他……」選好的對象：{action, ref, name}
 
-const KIND = { self: "自己", here: "這裡", npc: "在場人物", absent: "不在場", item: "隨身物品", object: "環境", exit: "出口" };
+const KIND = { self: "自己", here: "這裡", npc: "在場人物", foe: "敵人", absent: "不在場", item: "隨身物品", object: "環境", exit: "出口" };
 
 // === API ===
 
@@ -145,6 +145,22 @@ function openMenu(ref, anchor) {
     if (!list.length && !other) pop.append(el("div", "pop-desc", "現在沒有能做的事"));
     if (ref === "self" && view.locked.length) pop.append(el("div", "pop-desc", "尚未解鎖：" + view.locked.join("、")));
     const cid = cardId(ref);
+    const mate = cid && combatUnit(cid);
+    if (mate?.moves?.length) {   // 戰鬥中的同行者：指揮下一回合的招式與對象，不占回合
+      const b = el("button", "pop-item extra", "指揮（下一回合）…");
+      b.type = "button";
+      b.title = "指定這個同伴下一回合用的招式與對象；沒指揮時由同伴自己判斷";
+      b.disabled = busy || !!view.ending;
+      b.onclick = () => orderMenu(mate, anchor);
+      pop.append(b);
+      if (mate.order) {
+        const c = el("button", "pop-item extra", "取消指揮");
+        c.type = "button";
+        c.disabled = busy || !!view.ending;
+        c.onclick = () => { closeMenu(); orderCancel(mate.id); };
+        pop.append(c);
+      }
+    }
     const npc = ref.startsWith("npc:") && view.npcs.find((n) => n.id === cid);
     if (npc && (npc.temporary || npc.leaving)) {   // 臨時出場的人：下一回合開始時離開，不占回合
       const b = el("button", "pop-item extra", npc.leaving ? "取消目送離去" : "目送離去");
@@ -174,6 +190,73 @@ function openMenu(ref, anchor) {
   pop.hidden = false;
   LB.place(pop, anchor);   // 貼著被點的東西出現，整個留在視窗內
   pop.querySelector("button:not(:disabled)")?.focus();
+}
+
+// === 戰鬥 ===
+
+const combatUnit = (id) => view.combat && [...view.combat.allies, ...view.combat.enemies].find((u) => u.id === id);
+
+// 指揮同行者：先列招式與對象（招式 → 對象），選了就送出
+function orderMenu(u, anchor) {
+  const pop = $("#menu-pop");
+  const head = el("div", "pop-head");
+  head.append(el("b", null, u.name), el("small", null, "　下一回合的招式"));
+  pop.replaceChildren(head);
+  for (const m of u.moves) {
+    if (!m.targets.length) continue;
+    pop.append(el("div", "pop-desc", m.name + (m.desc ? `：${m.desc}` : "")));
+    for (const t of m.targets) {
+      const b = el("button", "pop-item", `${m.name} → ${t.name}`);
+      b.type = "button";
+      b.dataset.order = `${m.id}|${t.ref}`;
+      b.onclick = () => { closeMenu(); orderSet(u.id, m.id, t.ref); };
+      pop.append(b);
+    }
+  }
+  if (pop.children.length === 1) pop.append(el("div", "pop-desc", "現在沒有可以用的招式"));
+  pop.hidden = false;
+  LB.place(pop, anchor);
+  pop.querySelector("button")?.focus();
+}
+
+const orderSet = (npc, move, target) => simple("/api/order", { npc, move, target });
+const orderCancel = (npc) => simple("/api/order_cancel", { npc });
+
+// 敵方面板的卡片：名字可點（選單裡有招式等行動）、簡介、狀態；倒下的變淡，瀕死標紅
+function foeCard(u) {
+  const box = el("div", "ccard foe" + (u.standing ? "" : " down") + (u.dying ? " dying" : ""));
+  const head = el("div", "chead");
+  const name = refNode("span", u.ref, u.name);
+  if (u.brief) name.title = u.brief;
+  head.append(name);
+  if (u.dying) head.append(el("span", "badge bad", "瀕死"));
+  else if (!u.standing) head.append(el("small", null, "倒下"));
+  box.append(head);
+  cardBody(box, u.status);
+  return box;
+}
+
+function renderCombat(v) {
+  const c = v.combat;
+  root.querySelector('[data-panel="enemies"]').hidden = !c;
+  if (!c) return;
+  const tier = el("span", "badge " + ({ 碾壓: "good", 優勢: "good", 劣勢: "bad", 絕望: "bad" }[c.tier] || ""), c.tier);
+  tier.title = "位階差：我方與敵方戰力的比較";
+  $("#enemy-info").replaceChildren(tier);
+  $("#enemies").replaceChildren(...(c.enemies.length ? c.enemies.map(foeCard) : [el("div", "small", "（敵人都倒下了）")]),
+                                ...(c.withdrawn.length ? [el("div", "small", "已撤離：" + c.withdrawn.join("、"))] : []));
+}
+
+// 墓地：死去的具名人物（死因、時間、地點）
+function renderGraveyard(v) {
+  const g = v.graveyard || [];
+  root.querySelector('[data-panel="graveyard"]').hidden = !g.length;
+  $("#graveyard").replaceChildren(...g.map((d) => {
+    const row = el("div", "grave-row");
+    row.append(el("b", null, d.name), el("small", null, `　${d.cause}`));
+    row.title = [d.when, d.location].filter(Boolean).join("・");
+    return row;
+  }));
 }
 
 function addChance(b, target) {
@@ -478,6 +561,15 @@ function npcCard(n, side) {
   if (n.focus) head.append(el("small", null, "交談中"));
   box.append(head);
   cardBody(box, n.status, n.tags);
+  const u = combatUnit(n.id);
+  if (u?.moves?.length) {   // 戰鬥中的同行者：下一回合的指揮（點一下改）
+    const o = el("button", "order-line" + (u.order ? " set" : ""), u.order ? `指揮：${u.order.move_name} → ${u.order.target_name}` : "自行判斷（點一下指揮）");
+    o.type = "button";
+    o.title = "指定這個同伴下一回合的招式與對象";
+    o.disabled = busy || !!view.ending;
+    o.onclick = (e) => { e.stopPropagation(); orderMenu(u, o); };
+    box.append(o);
+  }
   box.addEventListener("mouseenter", () => showRelTip(box, n, side));
   box.addEventListener("mouseleave", hideRelTip);
   return box;
@@ -588,8 +680,11 @@ function renderSide() {
   $("#chronicle").replaceChildren(...(m.chronicle.length ? m.chronicle : [{ when: "", text: "（尚無）" }])
     .map((c) => el("li", null, `${c.when ? c.when + "　" : ""}${c.text}`)));
 
-  // 右欄：在場人物（同行者在左欄）、未登場角色。敵方與墓地 0.6.0 起才有資料
-  const here = v.npcs.filter((n) => n.present && !n.party);
+  // 右欄：敵方（戰鬥中）、在場人物（同行者在左欄，敵方的具名人物在敵方面板）、未登場角色、墓地
+  renderCombat(v);
+  renderGraveyard(v);
+  const foeRefs = new Set((v.combat?.enemies || []).map((u) => u.ref));
+  const here = v.npcs.filter((n) => n.present && !n.party && !foeRefs.has(n.ref));
   $("#npcs").replaceChildren(...(here.length ? here.map((n) => npcCard(n, "left"))
     : [el("div", "small", party.length ? "（除了同行者，這裡沒有別人）" : "（這裡沒有別人）")]));
   // 未登場角色：不在場的人物（不顯示位置，保留巧遇感），可以安排出場
