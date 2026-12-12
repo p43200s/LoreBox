@@ -931,7 +931,7 @@ class WebUITests(unittest.TestCase):
         wait_file(lambda: world_json()["sheet"]["attrs"][0]["tiers"][1] == [35, "強壯"], "分級")
         self.assertEqual(p.js(f"document.querySelector('{attr} .sub-btn').textContent"), "孱弱・強壯・英勇・無雙")
         p.click('#scr-workshop tr[data-fp="sheet.status.2"] .sub-btn')            # 異常狀態（標籤型）
-        p.wait(f"document.querySelectorAll('{sub} tr[data-fp^=\"options.\"]').length === 3", 5)
+        p.wait(f"document.querySelectorAll('{sub} tr[data-fp^=\"options.\"]').length === 4", 5)
         p.click(f'{sub} tr[data-fp="options.1"] .sub-btn')                         # 龍炎灼傷：持續與效果
         p.wait(f"document.querySelectorAll('{sub}').length === 2", 5)
         self.assertEqual(p.js(f"document.querySelectorAll('{sub}')[1].querySelector('tr[data-fp^=\"per_slot.\"] input').value"), "self.status.生命")

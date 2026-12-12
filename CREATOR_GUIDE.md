@@ -938,8 +938,8 @@
 
 ```json
 [
-    {"name": "斬擊", "hit": {"bonus": "self.力量 // 10", "vs": {"bonus": "foe.敏捷 // 10"}}, "damage": "d8 + self.力量 // 20"},
-    {"name": "包紮", "target": "ally", "heal": "d6 + 2", "when": "foe.status.生命 < 20", "priority": 5}
+    {"name": "斬擊", "hit": {"bonus": "self.力量 // 10", "vs": {"bonus": "foe.敏捷 // 10"}}, "damage": "roll('1d8') + self.力量 // 20"},
+    {"name": "包紮", "target": "ally", "heal": "roll('1d6') + 2", "when": "foe.status.生命 < 20", "priority": 5}
 ]
 ```
 

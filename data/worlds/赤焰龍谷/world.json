@@ -65,7 +65,8 @@
                         "lasts": {"time": 2},
                         "per_slot": {"self.status.生命": -5}
                     },
-                    {"name": "神聖祝福", "check": 1, "lasts": {"time": 4}}
+                    {"name": "神聖祝福", "check": 1, "lasts": {"time": 4}},
+                    {"name": "瀕死", "check": -3, "lasts": {"time": 1}}
                 ]
             }
         ],
@@ -140,6 +141,13 @@
             "ticks": 1
         }
     ],
+    "combat": {
+        "mode": "龍巢決戰",
+        "hp": "生命",
+        "initiative": "self.武勇",
+        "power": "self.武勇 + self.魔導 // 2 + self.status.生命 // 2",
+        "dying": {"status": "異常狀態", "option": "瀕死"}
+    },
     "factions": [
         {
             "name": "王國",

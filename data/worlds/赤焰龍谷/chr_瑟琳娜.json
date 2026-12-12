@@ -12,5 +12,6 @@
     "status": {"魔力": 90},
     "attrs": {"武勇": 20, "魔導": 65, "魅力": 60},
     "skills": {"元素魔法": 30},
-    "schedule": {"default": "神殿"}
+    "schedule": {"default": "神殿"},
+    "combat_moves": ["治癒禱言", "杖擊"]
 }

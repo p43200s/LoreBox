@@ -1,5 +1,12 @@
 [
     {
+        "name": "火蜥蜴來援",
+        "when": "mode == '龍巢決戰' and npcs.伊格尼斯.status.生命 <= 60",
+        "effects": {"spawn": {"火蜥蜴": 2}},
+        "chronicle": false,
+        "fact": "伊格尼斯發出震耳的咆哮，兩隻火蜥蜴從熔岩池中爬出來助陣"
+    },
+    {
         "name": "討伐成功",
         "when": "npcs.伊格尼斯.status.生命 <= 0",
         "effects": {"flags.巨龍已討伐": true, "mode": "exit"},

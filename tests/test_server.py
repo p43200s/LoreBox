@@ -266,6 +266,21 @@ class ServerTests(unittest.TestCase):
         view = next(e for e in events if e["type"] == "state")["view"]
         self.assertEqual(next(t for t in view["player"]["items"] if t["name"] == "聖水")["count"], 1)
         self.assertEqual(next(e for e in events if e["type"] == "verdict")["turn"]["item_name"], "聖水")
+        # 戰況：紅龍在敵方、主角與同行者在己方；指揮同行者下一回合的招式，取消後回到自動出招
+        cb = view["combat"]
+        self.assertIn(cb["tier"], ("碾壓", "優勢", "均衡", "劣勢", "絕望"))
+        self.assertEqual(cb["enemies"][0]["ref"], "npc:伊格尼斯")
+        self.assertTrue(all(u["foe"] and u["name"].startswith("火蜥蜴") for u in cb["enemies"][1:]))   # 紅龍生命 ≤ 60 時來援
+        self.assertEqual(cb["allies"][0]["ref"], "self")
+        mate = next(u for u in cb["allies"] if u.get("moves"))
+        move = next(m for m in mate["moves"] if any(t["ref"] == "npc:伊格尼斯" for t in m["targets"]))
+        view = self.api("/api/order", {"npc": mate["id"], "move": move["id"], "target": "npc:伊格尼斯"})
+        order = next(u for u in view["combat"]["allies"] if u["id"] == mate["id"])["order"]
+        self.assertEqual((order["move_name"], order["target_name"]), (move["name"], "伊格尼斯"))
+        with self.assertRaises(ApiError):
+            self.api("/api/order", {"npc": mate["id"], "move": "沒有這招", "target": "npc:伊格尼斯"})
+        view = self.api("/api/order_cancel", {"npc": mate["id"]})
+        self.assertIsNone(next(u for u in view["combat"]["allies"] if u["id"] == mate["id"])["order"])
         self.api("/api/new", {"scenario": _paths.SID})
 
     def test_a5_workshop_home(self):

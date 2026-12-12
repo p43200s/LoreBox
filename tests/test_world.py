@@ -96,6 +96,10 @@ def world_problems() -> list[str]:
     need(lambda: s.builtin("invite")["requires"] == "npc.stance != '敵對' and npc.信任 >= 20",
          "「邀請同行」條件是「不敵對且信任 ≥ 20」", "test_format、test_rules PartyTests")
     need(lambda: list(s.modes) == ["龍巢決戰"], "唯一的模式是「龍巢決戰」", "test_format")
+    need(lambda: s.combat["mode"] == "龍巢決戰" and s.combat["dying"] == {"status": "異常狀態", "option": "瀕死"},
+         "戰鬥模式是「龍巢決戰」，瀕死是異常狀態的「瀕死」", "test_combat、test_format CombatFormatTest、test_server")
+    need(lambda: s.characters["伊格尼斯"]["combat_moves"] and s.characters["莉莉絲"]["combat_moves"]
+         and "火蜥蜴" in s.enemies, "紅龍與莉莉絲會招式、有敵人「火蜥蜴」", "test_combat、test_server、web_ui")
     # 地點、物品、事件
     need(lambda: s.objects["補給箱"][0] == "橡木酒館" and s.objects["補給箱"][1]["item"] == "治療藥水"
          and "巨龍懸賞令" in s.objects, "橡木酒館有「補給箱」（可撿起治療藥水）與「巨龍懸賞令」", "test_rules、test_format")

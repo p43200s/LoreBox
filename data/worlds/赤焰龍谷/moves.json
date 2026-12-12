@@ -1,0 +1,11 @@
+[
+    {"name": "龍爪撕裂", "desc": "巨爪橫掃，撕開鎧甲", "hit": {"bonus": "self.武勇 // 20", "dc": 9}, "damage": "roll('1d6') + 6"},
+    {"name": "灼熱龍息", "desc": "噴出能融化精鋼的烈焰", "hit": {"bonus": "self.魔導 // 20", "dc": 11}, "damage": "roll('2d6') + 8", "priority": 1},
+    {"name": "火蜥蜴噬咬", "desc": "帶著熔岩熱度的利齒", "hit": {"dc": 8}, "damage": "roll('1d6') + 2"},
+    {"name": "騎士劍技", "desc": "穩健的長劍連斬", "hit": {"bonus": "self.武勇 // 20", "dc": 8}, "damage": "roll('1d6') + self.武勇 // 15"},
+    {"name": "戰錘重擊", "desc": "矮人鍛造的戰錘全力砸下", "hit": {"bonus": "self.武勇 // 25", "dc": 9}, "damage": "roll('1d8') + 3"},
+    {"name": "穿雲箭", "desc": "瞄準鱗甲縫隙的一箭", "hit": {"bonus": "self.武勇 // 20", "dc": 8}, "damage": "roll('1d6') + 3"},
+    {"name": "火球術", "desc": "凝聚元素之力的火球", "hit": {"bonus": "self.魔導 // 20", "dc": 9}, "damage": "roll('1d6') + self.魔導 // 15"},
+    {"name": "治癒禱言", "desc": "祈求聖光癒合傷口", "target": "ally", "heal": "roll('1d6') + 10", "when": "foe.status.生命 < 50", "priority": 5},
+    {"name": "杖擊", "desc": "以法杖敲擊", "damage": "roll('1d4')"}
+]

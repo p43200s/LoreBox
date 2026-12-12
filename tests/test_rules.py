@@ -718,6 +718,7 @@ class SampleWorldTests(unittest.TestCase):
     def test_holy_water_combo(self):
         st = new_state(self.ch2, rng=rng())
         st["location"] = "燼滅龍巢"
+        st["party"].clear()                                             # 同行者會自動出招，影響紅龍的生命
         resolve(self.ch2, st, "挑戰遠古紅龍", "npc:伊格尼斯", rng())
         act = find_action(self.ch2, st, "潑灑聖水")
         self.assertEqual(target_options(self.ch2, st, act), [])        # 沒有聖水：不能用

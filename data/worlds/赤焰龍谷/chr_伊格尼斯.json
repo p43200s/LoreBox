@@ -12,5 +12,6 @@
     "status": {"生命": 100, "魔力": 100},
     "attrs": {"武勇": 95, "魔導": 90, "魅力": 50},
     "skills": {"元素魔法": 90},
-    "schedule": {"default": "燼滅龍巢"}
+    "schedule": {"default": "燼滅龍巢"},
+    "combat_moves": ["龍爪撕裂", "灼熱龍息"]
 }

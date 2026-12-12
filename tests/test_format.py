@@ -385,15 +385,26 @@ class CombatFormatTest(unittest.TestCase):
             load_scenario(self.data, SID)
         return str(cm.exception)
 
+    def strip_world(self):
+        """拿掉範例世界自己的戰鬥設定（招式、敵人、人物的招式、火蜥蜴來援），從頭寫測試用的。"""
+        edit(self.data, "world.json", lambda w: w.pop("combat") and None)
+        edit(self.data, "events.json", lambda e: [x for x in e if "spawn" not in x.get("effects", {})])
+        for f in self.wd.glob("chr_*.json"):
+            edit(self.data, f.name, lambda c: c.pop("combat_moves", None) and None)
+        self.write("moves.json", [])
+        self.write("enemies.json", [])
+
     def test_valid(self):
+        self.strip_world()
         edit(self.data, "world.json", lambda w: w.update(combat={"mode": "龍巢決戰", "hp": "生命", "initiative": "self.敏捷",
                                                                    "dying": {"status": "異常狀態", "option": "龍炎灼傷"}}))
         self.write("moves.json", [{"name": "斬擊", "hit": {"bonus": "self.力量 // 10", "vs": {"bonus": "foe.敏捷 // 10"}},
-                                   "damage": "d6 + self.力量 // 20"},
-                                  {"name": "包紮", "target": "ally", "heal": "d4", "when": "foe.status.生命 < 30", "priority": 5}])
+                                   "damage": "roll('1d6') + self.力量 // 20"},
+                                  {"name": "包紮", "target": "ally", "heal": "roll('1d4')", "when": "foe.status.生命 < 30", "priority": 5}])
+        self.write("enemies.json", [])
         self.write("scn_集結啟程__enemies.json", [{"name": "山賊", "status": {"生命": 20}, "combat_moves": ["斬擊"], "flee_at": 5}])
         edit(self.data, "chr_巴林.json", lambda c: c.update(combat_moves=["斬擊", "包紮"], on_defeat="captured"))
-        edit(self.data, "scn_集結啟程__actions.json", lambda a: a + [{"name": "吹哨", "target": "here", "effects": {"spawn": {"山賊": "1 + d2"}}}])
+        edit(self.data, "scn_集結啟程__actions.json", lambda a: a + [{"name": "吹哨", "target": "here", "effects": {"spawn": {"山賊": "1 + roll('1d2')"}}}])
         scen = load_scenario(self.data, SID)
         self.assertEqual(list(scen.moves), ["斬擊", "包紮"])
         self.assertEqual(scen.enemies["山賊"]["flee_at"], 5)
@@ -402,6 +413,7 @@ class CombatFormatTest(unittest.TestCase):
         self.assertIsNone(load_scenario(self.data, f"{W}.屠龍遠征").enemies.get("山賊"))   # 劇本專屬的只在那個劇本
 
     def test_errors(self):
+        self.strip_world()
         self.write("moves.json", [{"name": "斬擊", "target": "敵人"}])
         self.assertIn("有招式或敵人，但 world.json 沒有 combat", self.errors())
         edit(self.data, "world.json", lambda w: w.update(combat={"mode": "沒有", "hp": "異常狀態", "tiers": [1, 2, 3, 4],

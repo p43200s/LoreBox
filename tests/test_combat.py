@@ -27,13 +27,12 @@ def edit(data, name: str, fn) -> None:
 
 
 def setup_world(data, **combat_extra):
-    """赤焰龍谷加上戰鬥：龍巢決戰當戰鬥模式、異常狀態多一個「瀕死」（持續一個時段）；
-    招式都一定命中、傷害固定，結果不靠骰子。"""
+    """赤焰龍谷的戰鬥設定換成測試用的：招式都一定命中、傷害固定，結果不靠骰子；
+    拿掉紅龍的招式與火蜥蜴來援，只測雜兵。"""
     def world(w):
         w["combat"] = {"mode": "龍巢決戰", "hp": "生命", "initiative": "self.武勇",
                        "dying": {"status": "異常狀態", "option": "瀕死"}, **combat_extra}
         w["modes"][0].pop("exit_when", None)
-        w["sheet"]["status"][2]["options"].append({"name": "瀕死", "check": -3, "lasts": {"time": 1}})
     edit(data, "world.json", world)
     edit(data, "moves.json", lambda _: [
         {"name": "斬擊", "damage": "30"},
@@ -46,6 +45,11 @@ def setup_world(data, **combat_extra):
         {"name": "傭兵", "status": {"生命": 40}, "factions": ["王國"], "combat_moves": ["短刀"]},
     ])
     edit(data, f"chr_{P}.json", lambda c: c.update(combat_moves=["斬擊", "重擊"]))
+    edit(data, "chr_伊格尼斯.json", lambda c: c.update(combat_moves=["短刀"]))
+    edit(data, "chr_巴林.json", lambda c: c.update(combat_moves=["短刀"]))
+    edit(data, "chr_希爾薇.json", lambda c: c.update(combat_moves=["短刀"]))
+    edit(data, "chr_瑟琳娜.json", lambda c: c.update(combat_moves=["治療術"]))
+    edit(data, "events.json", lambda e: [x for x in e if x["name"] != "火蜥蜴來援"])
     edit(data, f"chr_{ALLY}.json", lambda c: c.update(combat_moves=["治療術", "短刀"]))
     edit(data, "actions.json", lambda a: a + [
         {"name": "吹哨", "target": "here", "time": 0, "effects": {"spawn": {"山賊": "2 + 1"}}},
