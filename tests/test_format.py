@@ -135,6 +135,11 @@ class LenientLoadTest(unittest.TestCase):
         text = "\n".join(scen.disabled)
         self.assertIn("物品「金幣」", text)
         self.assertIn("行動「喝酒請客」", text)
+        # world.json 引用到它的設定只停用那一部分：不能買賣（商店的人物照常）、獎勵表少了金幣的兩項
+        self.assertIsNone(scen.trade["currency"])
+        self.assertIn("巴林", scen.characters)
+        self.assertIn("trade.currency", text)
+        self.assertEqual([r["name"] for r in scen.world["generate"]["quest"]["rewards"]], ["一瓶治療藥水"])
 
     def test_only_the_broken_exit_is_removed(self):
         edit(self.data, "loc_村莊廣場.json", lambda loc: loc["exits"].append({"to": "不存在的地方"}))
@@ -454,6 +459,7 @@ class CombatFormatTest(unittest.TestCase):
             edit(self.data, f.name, lambda c: c.pop("moves", None) and None)
         self.write("moves.json", [])
         self.write("enemies.json", [])
+        self.write("scn_屠龍遠征__quests.json", [])   # 「營地的隱患」要擊退火蜥蜴
 
     def test_valid(self):
         self.strip_world()

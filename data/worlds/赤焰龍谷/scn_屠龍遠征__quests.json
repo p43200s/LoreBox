@@ -1,0 +1,24 @@
+[
+    {
+        "name": "討伐紅龍",
+        "desc": "登上斷崖山道，闖進燼滅龍巢，終結遠古紅龍伊格尼斯。",
+        "stages": [
+            {"type": "reach", "location": "燼滅龍巢", "text": "闖進燼滅龍巢"},
+            {"type": "defeat", "npc": "伊格尼斯", "text": "擊敗伊格尼斯"}
+        ],
+        "fact": "伊格尼斯倒下了，橡木鎮的懸賞令終於可以撕下"
+    },
+    {
+        "name": "營地的隱患",
+        "desc": "馬可說火蜥蜴三天兩頭從山道溜下來偷貨，願意出錢請人清剿。",
+        "giver": "馬可",
+        "start": false,
+        "offer": true,
+        "stages": [
+            {"type": "defeat", "enemy": "火蜥蜴", "count": 2, "text": "擊退兩隻火蜥蜴"}
+        ],
+        "deadline": {"time": 16},
+        "effects": {"inv.金幣": 30},
+        "fact": "馬可數了三十枚金幣給{player.name}：「這下貨總算能安穩過夜了。」"
+    }
+]

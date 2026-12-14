@@ -115,6 +115,23 @@ def world_problems() -> list[str]:
     need(lambda: (_paths.DATA / "worlds" / _paths.WORLD / "events.json").is_file(), "有 events.json", "test_rules、test_format")
     need(lambda: (_paths.DATA / "worlds" / _paths.WORLD / "scn_集結啟程__relations.json").is_file(),
          "有 scn_集結啟程__relations.json", "test_memory_workshop")
+    # 交易、任務、贈禮、AI 新增（0.9.0）
+    need(lambda: s.trade["currency"] == "金幣" and [x["item"] for x in s.characters["巴林"]["shop"]]
+         == ["精鋼長劍", "矮人圓盾", "治療藥水"] and s.characters["巴林"]["shop"][0]["price"] == "35 - npc.信任 // 10"
+         and s.characters["巴林"]["on_give"][0]["items"] == ["矮人烈酒"],
+         "貨幣是金幣；巴林賣精鋼長劍（35－信任//10）、矮人圓盾、治療藥水，收到矮人烈酒加信任",
+         "test_trade_quests SampleWorldContentTests")
+    need(lambda: [q["id"] for q in s.quests] == ["集結勇士", "巴林的酒", "龍鱗之劍"]
+         and s.quests[1].get("offer") and s.quests[2].get("hidden"),
+         "第一章任務：集結勇士（開局進行中）、巴林的酒（可接）、龍鱗之劍（隱藏，拿到礦石才接下）",
+         "test_trade_quests SampleWorldContentTests")
+    need(lambda: next(e for e in s.events if e["name"] == "夜半龍嘯").get("interrupt") is False
+         and any(e["name"] == "莉莉絲的護符" for e in s.events) and s.items and "use" in next(
+             it for it in s.items if it["id"] == "精靈護符"),
+         "夜半龍嘯不打斷睡眠；莉莉絲信任 35 以上送精靈護符（可使用）",
+         "test_custom InterruptTests、test_trade_quests SampleWorldContentTests")
+    need(lambda: s.world["generate"]["quest"]["enabled"] is True and s.enemies["火蜥蜴"].get("loot"),
+         "AI 可以新增任務（generate.quest.enabled）；火蜥蜴有掉落物", "test_create")
     # 第二章
     try:
         s2 = load_scenario(_paths.DATA, _paths.SID2)

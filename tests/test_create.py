@@ -128,6 +128,7 @@ class CreateTests(unittest.TestCase):
 
     def test_quest_disabled_by_default(self):
         data = _paths.copy_data(self)
+        edit(data, "world.json", lambda w: w.pop("generate") and None)   # 範例世界開了任務：拿掉 generate 看預設
         g = Game(load_scenario(data, SID), None, appinfo.default_config())
         with self.assertRaises(InvalidAction) as cm:
             g.create_entity("quest", {"name": "補漁網", "stages": [{"type": "talk", "npc": "莉莉絲"}]})

@@ -134,7 +134,8 @@ class InterruptTests(unittest.TestCase):
     ROAR = "夜半龍嘯"
 
     def setUp(self):
-        self.data = _paths.copy_data(self)
+        self.data = _paths.copy_data(self)   # 範例世界的龍吟設成不打斷；這裡改回預設（打斷）
+        edit_events(self.data, lambda evs: next(e for e in evs if e["name"] == self.ROAR).pop("interrupt", None))
 
     def run_wait(self, target_slot: int):
         from game_rules import resolve

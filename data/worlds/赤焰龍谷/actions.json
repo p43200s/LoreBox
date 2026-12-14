@@ -125,16 +125,6 @@
         "fact": "{player.name}裹著斗篷在營火旁小睡了一陣，精神恢復了不少"
     },
     {
-        "name": "向行商買藥水",
-        "hint": "向營地的行商購買治療藥水",
-        "target": "npc",
-        "ticks": 1,
-        "requires": "npc.id == '馬可' and inv.金幣 >= 12",
-        "cost": {"inv.金幣": -12},
-        "effects": {"inv.治療藥水": 1},
-        "fact": "{npc.name}收下金幣，從貨架上取出一瓶治療藥水遞給{player.name}"
-    },
-    {
         "name": "躲避風暴",
         "hint": "灰燼風暴來襲時，找岩縫躲起來等風暴過去",
         "target": "here",

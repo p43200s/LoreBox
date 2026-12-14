@@ -276,6 +276,23 @@ class MiniWorldTests(unittest.TestCase):
         g2.undo()
         self.assertFalse(g2.state.get("ending"))
 
+    def test_custom_protagonist_and_created(self):
+        """沒有任何數值與描述欄位的世界：自創主角（原本唯一的人物變成 NPC）、AI 新增人物與物品、存讀檔。"""
+        import game_cards as cards
+        self.assertEqual(cards.blank_card(self.scen), {"name": "", "gender": "", "brief": "", "desc": {}})
+        g = Game(self.scen, None, config(), custom={"name": "Visitor"})
+        self.assertEqual(g.state["player"]["id"], cards.CUSTOM_ID)
+        self.assertIn("keeper", g.state["npcs"])
+        npc = g.create_entity("character", {"name": "Gull Man"})["id"]
+        item = g.create_entity("item", {"name": "Old Map", "archetype": "線索"})["id"]
+        self.assertIn(npc, g.state["npcs"])
+        g.play("x", lambda t: None, forced={"action": "等待", "target": "here"})
+        path = g.save(self.data / "saves" / "c.json")
+        g2 = Game.load(path, self.data, None, config())
+        self.assertEqual(g2.state["player"]["name"], "Visitor")
+        self.assertIn(item, {it["id"] for it in g2.scen.items})
+        self.assertEqual(g2.remove_created(npc), ["Gull Man"])
+
 
 class GameTests(unittest.TestCase):
     def setUp(self):

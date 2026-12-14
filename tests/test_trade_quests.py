@@ -287,18 +287,86 @@ class QuestValidationTests(unittest.TestCase):
                     "enemy（敵人範本）或 npc（具名人物）其中一個", "deadline（期限）"):
             self.assertIn(msg, err)
         scen = load_scenario(data, SID, strict=False)
-        self.assertEqual([q["id"] for q in scen.quests], ["好任務"])
+        self.assertIn("好任務", [q["id"] for q in scen.quests])
+        self.assertNotIn("壞任務", [q["id"] for q in scen.quests])
         self.assertTrue(any("壞任務" in n for n in scen.disabled))
 
     def test_trade_format_errors(self):
         data = _paths.copy_data(self)
         edit(data, "world.json", lambda w: w.update(trade={"currency": "鑽石", "sell_ratio": 2}))
-        edit(data, "chr_巴林.json", lambda c: c.update(shop=[{"item": "寒冰卷軸"}], inventory={"龍鱗": 1}))
+        edit(data, "chr_巴林.json", lambda c: c.update(shop=[{"item": "屠龍聖劍"}], inventory={"龍鱗": 1}))
         with self.assertRaises(ValueError) as cm:
             load_scenario(data, SID)
         err = str(cm.exception)
         for msg in ("trade.currency：沒有物品「鑽石」", "sell_ratio", "也沒有 value", "inventory：沒有物品「龍鱗」"):
             self.assertIn(msg, err)
+
+
+class SampleWorldContentTests(unittest.TestCase):
+    """範例世界本身的任務、商店、贈禮實際走一遍（不改世界）。"""
+
+    def setUp(self):
+        self.scen = load_scenario(_paths.DATA, SID)
+        self.st = new_state(self.scen, rng=random.Random(1))
+        self.rng = random.Random(3)
+
+    def builtin(self, b):
+        return next(a["id"] for a in self.scen.actions if a.get("builtin") == b)
+
+    def go_forge(self):
+        self.st["location"] = "黑鐵鍛造坊"
+        refresh_npc_locations(self.scen, self.st)
+
+    def test_main_quest_active_and_offers(self):
+        vis = {q["id"]: q for q in quests.visible(self.scen, self.st)}
+        self.assertEqual(self.st["quests"]["集結勇士"]["status"], "active")
+        self.assertTrue(vis["巴林的酒"]["offer"])
+        self.assertNotIn("龍鱗之劍", vis)                                        # 隱藏：拿到礦石前看不到
+
+    def test_forge_shop_and_drink_quest(self):
+        st, scen = self.st, self.scen
+        self.go_forge()
+        buy = self.builtin("buy")
+        st["inv"]["金幣"] = 20
+        opts = target_options(scen, st, find_action(scen, st, buy))
+        self.assertIn("ware:巴林.治療藥水", opts)
+        self.assertNotIn("ware:巴林.精鋼長劍", opts)                              # 買不起的不列
+        self.assertEqual(trade.buy_price(scen, st, "巴林", scen.characters["巴林"]["shop"][0]), 34)
+        quests.accept(scen, st, "巴林的酒")
+        st["inv"]["矮人烈酒"] = 2
+        trust = st["rel"]["巴林"]["亞瑟"]["信任"]
+        res = resolve(scen, st, self.builtin("give"), "offer:巴林.矮人烈酒", self.rng)
+        self.assertEqual(st["rel"]["巴林"]["亞瑟"]["信任"], trust + 8)
+        self.assertEqual(st["quests"]["巴林的酒"]["status"], "active")           # 接下的那一回合交付不算
+        resolve(scen, st, self.builtin("give"), "offer:巴林.矮人烈酒", self.rng)
+        self.assertEqual(st["quests"]["巴林的酒"]["status"], "done")
+        self.assertEqual(st["inv"]["治療藥水"], 2)
+        self.assertTrue(res["facts"])
+
+    def test_buy_sword_when_trusted(self):
+        st, scen = self.st, self.scen
+        self.go_forge()
+        st["inv"]["金幣"] = 40
+        st["rel"]["巴林"]["亞瑟"]["信任"] = 50                                   # 熟客價 30
+        resolve(scen, st, self.builtin("buy"), "ware:巴林.精鋼長劍", self.rng)
+        self.assertEqual((st["inv"]["精鋼長劍"], st["inv"]["金幣"]), (1, 10))
+        self.assertNotIn("ware:巴林.精鋼長劍", target_options(scen, st, find_action(scen, st, self.builtin("buy"))))
+
+    def test_lilith_gift_and_amulet(self):
+        st, scen = self.st, self.scen
+        st["rel"]["莉莉絲"]["亞瑟"]["信任"] = 40
+        st["player"]["status"]["異常狀態"] = "龍炎灼傷"
+        res = resolve(scen, st, self.builtin("look"), "self", self.rng)    # 等待的話莉莉絲正午就走了
+        self.assertEqual(st["inv"]["精靈護符"], 1)
+        self.assertTrue(any("護符" in f for f in res["facts"]))
+        resolve(scen, st, self.builtin("use"), "item:精靈護符", self.rng)
+        self.assertEqual(st["player"]["status"]["異常狀態"], "正常")
+        self.assertEqual(st["inv"].get("精靈護符", 0), 0)
+
+    def test_ore_reveals_sword_quest(self):
+        self.st["inv"]["龍鱗礦石"] = 1
+        resolve(self.scen, self.st, "等待", "here", self.rng)
+        self.assertEqual(self.st["quests"]["龍鱗之劍"]["status"], "active")
 
 
 if __name__ == "__main__":

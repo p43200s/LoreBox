@@ -1,0 +1,42 @@
+[
+    {
+        "name": "集結勇士",
+        "desc": "村長艾德蒙在廣場召集討伐紅龍的勇士。聽完召集、找到願意同行的夥伴，就從北門出發。",
+        "giver": "艾德蒙",
+        "stages": [
+            {"type": "talk", "npc": "艾德蒙", "text": "到村莊廣場聽村長艾德蒙的召集"},
+            {"type": "custom", "when": "len(party) >= 1", "text": "找到願意同行的夥伴"},
+            {"type": "reach", "location": "北門哨站", "text": "到北門哨站整隊"}
+        ],
+        "effects": {"inv.金幣": 20},
+        "fact": "守衛轉交了艾德蒙預付的懸賞金：二十枚金幣，袋口用王國的火漆封著"
+    },
+    {
+        "name": "巴林的酒",
+        "desc": "巴林抱怨酒館的麥酒淡得像水，想喝一口道地的矮人烈酒。霍格的店裡有賣。",
+        "giver": "巴林",
+        "start": false,
+        "offer": true,
+        "stages": [
+            {"type": "deliver", "item": "矮人烈酒", "npc": "巴林"}
+        ],
+        "deadline": {"time": 8},
+        "fail_when": "not npcs.巴林.alive",
+        "effects": {"inv.治療藥水": 1},
+        "fact": "巴林從架上抓了一瓶治療藥水丟給{player.name}：「拿去，別死得太早。」",
+        "fail_fact": "巴林等不到他的烈酒，嘟囔著再也不指望冒險者"
+    },
+    {
+        "name": "龍鱗之劍",
+        "desc": "有了龍鱗礦石，巴林就能鍛造專剋龍鱗的屠龍聖劍——前提是他信得過你。",
+        "giver": "巴林",
+        "start": "inv.龍鱗礦石 >= 1",
+        "hidden": true,
+        "stages": [
+            {"type": "relation", "npc": "巴林", "stat": "信任", "value": 25, "text": "讓巴林信得過你"},
+            {"type": "custom", "when": "inv.屠龍聖劍 >= 1", "text": "請巴林用龍鱗礦石鍛造屠龍聖劍"}
+        ],
+        "fail_when": "not npcs.巴林.alive",
+        "fact": "{player.name}握住屠龍聖劍，劍身的破甲符文映著爐火微微發亮"
+    }
+]

@@ -819,6 +819,14 @@ def _prune(scen: Scenario, owners: set) -> None:
     scen.keywords = [x for x in scen.keywords if not has("keyword", x["id"])]
     scen.items = [x for x in scen.items if not has("item", x["id"])]
     scen.quests = [x for x in scen.quests if not has("quest", x["id"])]
+    if has("currency"):   # 貨幣的物品被停用：不能買賣（商店照樣檢查、照樣可以贈送、索取、偷竊）
+        scen.world["trade"] = {k: v for k, v in scen.world["trade"].items() if k != "currency"}
+        scen.__dict__["_currency_pruned"] = True
+    gen = scen.world.get("generate")
+    for kind, key in (("item", "archetypes"), ("quest", "rewards")):   # AI 新增事物的原型、獎勵：只停用有錯的那一個
+        lst = gen.get(kind, {}).get(key) if isinstance(gen, dict) and isinstance(gen.get(kind), dict) else None
+        if isinstance(lst, list):
+            gen[kind][key] = [x for i, x in enumerate(lst) if not has(key, i)]
     if isinstance(scen.meta.get("endings"), list):
         scen.meta["endings"] = [x for x in scen.meta["endings"] if not has("ending", x.get("id"))]
     if isinstance(scen.relations, list):
@@ -1194,8 +1202,9 @@ def _check_trade(scen: Scenario, e: list[str]) -> None:
         e.append("world.json 的 trade 必須是物件")
         return
     check_keys(tr, TRADE_KEYS, "world.json trade", e)
-    if "currency" in tr and tr["currency"] not in {it["id"] for it in scen.items}:
-        e.append(f"world.json trade.currency：沒有物品「{tr['currency']}」（貨幣是一個物品，例如金幣）")
+    with _Guard(e, "world.json trade.currency", ("currency",), scen):   # 貨幣停用＝不能買賣，其餘照常
+        if "currency" in tr and tr["currency"] not in {it["id"] for it in scen.items}:
+            e.append(f"world.json trade.currency：沒有物品「{tr['currency']}」（貨幣是一個物品，例如金幣）")
     r = tr.get("sell_ratio", DEFAULT_SELL_RATIO)
     if not (isinstance(r, (int, float)) and not isinstance(r, bool) and 0 <= r <= 1):
         e.append("world.json trade.sell_ratio（收購價是售價的幾成）必須是 0～1 的數字")
@@ -1405,7 +1414,7 @@ def _check_card_trade(scen: Scenario, card: dict, who: str, e: list[str]) -> Non
         if not isinstance(shop, list):
             e.append(f"{who} 的 shop 必須是陣列：[{{\"item\": 物品, \"price\": 售價, \"stock\": 庫存}}]")
         else:
-            if scen.trade["currency"] is None:
+            if scen.trade["currency"] is None and not scen.__dict__.get("_currency_pruned"):
                 e.append(f"{who} 的 shop：world.json 的 trade 沒有指定 currency（貨幣），沒辦法買賣")
             seen = set()
             for i, s in enumerate(shop):

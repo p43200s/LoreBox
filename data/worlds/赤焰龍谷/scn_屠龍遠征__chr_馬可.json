@@ -10,5 +10,10 @@
         "說話方式": "笑臉迎人，一開口就是「這可是最後一瓶了」。"
     },
     "attrs": {"武勇": 25, "魔導": 10, "魅力": 60},
-    "schedule": {"default": "山腳營地"}
+    "schedule": {"default": "山腳營地"},
+    "inventory": {"金幣": 80},
+    "shop": [
+        {"item": "治療藥水", "price": 12, "stock": 3},
+        {"item": "聖水", "price": 18, "stock": 1}
+    ]
 }

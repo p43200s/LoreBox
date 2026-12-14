@@ -19,6 +19,7 @@
         "when": "'深夜' in time.crossed and not flags.巨龍已討伐",
         "once": false,
         "chronicle": false,
+        "interrupt": false,
         "fact": "深夜時分，北方燼滅火山的方向傳來一聲低沉的龍吟，遠處夜空被龍息映得一片通紅。"
     },
     {
@@ -49,5 +50,12 @@
         "chronicle": false,
         "effects": {"player.status.生命": -6},
         "fact": "夾著火星的灰燼打在{player.name}身上，嗆得人幾乎喘不過氣"
+    },
+    {
+        "name": "莉莉絲的護符",
+        "npc": "莉莉絲",
+        "when": "npc.location == location and npc.信任 >= 35",
+        "effects": {"inv.精靈護符": 1},
+        "fact": "莉莉絲從頸間解下一枚刻著月紋的銀護符，塞進{player.name}手裡：「火焰會怕它的。收著吧，別讓我後悔。」"
     }
 ]

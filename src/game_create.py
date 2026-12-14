@@ -31,7 +31,7 @@ from pathlib import Path
 
 import game_items as items
 import game_quests as quests
-from game_scenario import (LASTS_KEYS, Scenario, _check_effects, _check_id_list, _check_stats, check_duration,
+from game_scenario import (LASTS_KEYS, Scenario, _Guard, _check_effects, _check_id_list, _check_stats, check_duration,
                            check_keys, classify_file, file_name, make_id)
 from game_cards import CUSTOM_ID
 from game_state import npc_entry, present_npcs
@@ -71,7 +71,7 @@ def archetypes(scen: Scenario) -> list[dict]:
 
 
 def validate(scen: Scenario, e: list[str]) -> None:
-    """world.json 的 generate（世界設定，錯了不能略過）。"""
+    """world.json 的 generate（世界設定，錯了不能略過；只有物品原型、任務獎勵可以單獨停用）。"""
     g = scen.world.get("generate")
     if g is None:
         return
@@ -107,23 +107,25 @@ def validate(scen: Scenario, e: list[str]) -> None:
                     e.append(f"{w}.template.indoor 必須是 true 或 false")
                 check_duration(t, f"{w}.template", e)
         names = {a["name"] for a in BUILTIN_ARCHETYPES}
-        for i, a in enumerate(s.get("archetypes") or []):
+        for i, a in enumerate(s.get("archetypes") or []):   # 有錯的原型、獎勵只停用那一個（遊玩時）
             aw = f"{w}.archetypes[{i}]"
-            if not (isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"].strip()):
-                e.append(f"{aw}：必須是寫了 name 的物件")
-                continue
-            check_keys(a, ARCHETYPE_KEYS, aw, e)
-            if a["name"] in names:
-                e.append(f"{aw}：原型名稱「{a['name']}」重複（內建原型有 雜物、線索、鑰匙）")
-            names.add(a["name"])
-            items.check_item_fields(scen, a, aw, e)
+            with _Guard(e, aw, ("archetypes", i), scen):
+                if not (isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"].strip()):
+                    e.append(f"{aw}：必須是寫了 name 的物件")
+                    continue
+                check_keys(a, ARCHETYPE_KEYS, aw, e)
+                if a["name"] in names:
+                    e.append(f"{aw}：原型名稱「{a['name']}」重複（內建原型有 雜物、線索、鑰匙）")
+                names.add(a["name"])
+                items.check_item_fields(scen, a, aw, e)
         for i, r in enumerate(s.get("rewards") or []):
             rw = f"{w}.rewards[{i}]"
-            if not (isinstance(r, dict) and isinstance(r.get("name"), str) and r["name"].strip()):
-                e.append(f"{rw}：必須是寫了 name 的物件")
-                continue
-            check_keys(r, REWARD_KEYS, rw, e)
-            _check_effects(scen, r.get("effects", {}), f"{rw} 的 effects", e)
+            with _Guard(e, rw, ("rewards", i), scen):
+                if not (isinstance(r, dict) and isinstance(r.get("name"), str) and r["name"].strip()):
+                    e.append(f"{rw}：必須是寫了 name 的物件")
+                    continue
+                check_keys(r, REWARD_KEYS, rw, e)
+                _check_effects(scen, r.get("effects", {}), f"{rw} 的 effects", e)
         if "deadline" in s:
             d = s["deadline"]
             if not (isinstance(d, dict) and d and set(d) <= set(LASTS_KEYS)):
