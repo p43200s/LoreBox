@@ -22,6 +22,14 @@ DATA = {
         "load_timeout": 300,      # 等待模型載入的上限（秒）
         "request_timeout": 180,   # 等待模型回應的上限（秒），超過就當作失敗
     },
+    "narrative": {
+        "source": "local",   # 敘事來源：local 本機模型、api 連線 API、manual 手動拋接、none 無 AI（見 eng_narrative）
+        "api": {
+            "base_url": "",  # OpenAI 相容網址，例如 https://generativelanguage.googleapis.com/v1beta/openai
+            "model": "",
+            "timeout": 120,
+        },
+    },
     "sampling": {
         "intent": {
             "temperature": 0.1,

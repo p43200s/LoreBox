@@ -47,6 +47,9 @@ WEB = SRC                            # 網頁檔（web_*.html／.js／.css）也
 # 玩家設定檔放在 data\（屬於玩家資料）。刪除或損毀時，從 src\ 內附的預設資料自動重建
 CONFIG = DATA / "config.json"
 DEFAULT_CONFIG = SRC / "default_config.py"
+# 連線 API 的金鑰（eng_narrative）：不寫進 config.json，畫面不顯示全文，tool_pack_context 不打包。
+# LOREBOX_SECRETS 只給自動化測試用
+SECRETS = Path(os.environ.get("LOREBOX_SECRETS") or DATA / "secrets.json")
 # 模型清單：預設清單跟著程式（唯讀），玩家自己加入的另存一份（不存在＝空清單）
 # LOREBOX_CATALOG／LOREBOX_USER_MODELS 只給自動化測試用
 DEFAULT_CATALOG = Path(os.environ.get("LOREBOX_CATALOG") or SRC / "default_models_catalog.py")

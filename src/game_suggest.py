@@ -113,3 +113,20 @@ def normalize_suggestions(raw: dict, options: dict, state: dict, other: str) -> 
             continue
         out.append({"text": text, "action": action, "target": target})
     return out
+
+
+def action_suggestions(scen: Scenario, state: dict, limit: int = 8) -> list[dict]:
+    """不能呼叫模型時（無 AI、手動拋接）的建議：直接列出目前可用的行動與對象（點下去一定合法）。
+    先列以在場人物為對象的，再列其他的；每個行動最多兩個對象，總數最多 limit 個。"""
+    from game_rules import option_name
+    other = other_action_id(scen)
+    first, rest = [], []
+    for a, refs in available_actions(scen, state):
+        if a["id"] == other:
+            continue
+        for ref in refs[:2]:
+            name = option_name(scen, state, a, ref)
+            opt = {"text": f"{a['name']}：{name}" if name and ref not in ("self",) else a["name"],
+                   "action": a["id"], "target": ref}
+            (first if ref.startswith("npc:") else rest).append(opt)
+    return (first + rest)[:limit]

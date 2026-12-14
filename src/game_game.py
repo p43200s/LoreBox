@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
+import eng_narrative as nar
 from eng_llm import LLMClient, LLMError
 import game_cards as cards
 import game_combat as combat
@@ -23,7 +24,7 @@ import game_suggest as sug
 import sys_appinfo as appinfo
 import sys_saves as saves
 from game_prompts import (build_intent_request, build_narrator_messages, build_turn_message, guard_go, layered,
-                          normalize_intent, normalize_item, other_action_id, present_cards_text)
+                          normalize_intent, normalize_item, other_action_id, plain_narration, present_cards_text)
 from game_rules import InvalidAction, resolve
 from game_scenario import Scenario, effect_target, is_tag, load_scenario
 from game_state import build_ctx, new_state, time_text, update_ages
@@ -90,7 +91,10 @@ class Game:
     def parse_intent(self, text: str) -> dict:
         other = other_action_id(self.scen)
         if self.llm is None:
-            return {"action": other, "target": "self", "source": "offline", "note": "離線模式請用 /do 指令"}
+            return {"action": other, "target": "self", "source": "offline", "note": "無 AI 模式請點選行動"}
+        if not nar.can_json(self.llm):   # 手動拋接：意圖用左鍵行動或行動清單，直接打字的當作「其他」
+            return {"action": other, "target": "self", "source": "relay",
+                    "note": "手動拋接模式不解析輸入，沒有點選行動時當作「其他」"}
         msgs, schema, options = build_intent_request(
             self.scen, self.state, text, self.turns[-1]["narration"],
             with_reason=bool(self.cfg.get("game", {}).get("intent_reason", False)))
@@ -156,8 +160,8 @@ class Game:
                                player_input=record["input"], force_ids=record["result"].get("revealed", []))
         msgs = self._fit_budget(record, scan, lore)
         self.last_messages = msgs
-        if self.llm is None:  # 離線模式：直接以裁定事實代替敘事，用於測試數值與 UI
-            text = "\n".join(record["result"]["facts"]) or "（無事發生）"
+        if self.llm is None:  # 無 AI：裁定的事實由程式排成段落
+            text = plain_narration(self.scen, self.state, record["result"])
             on_token(text)
             return text
         t0 = time.monotonic()
@@ -166,6 +170,8 @@ class Game:
             sampling = {**sampling, "max_tokens": max(sampling.get("max_tokens", 1024), 2048)}
         text = self.llm.stream(msgs, sampling, on_token, stop)
         st = self.llm.last_stats
+        if self.llm.kind == "manual":
+            record["relay"] = {"notes": list(self.llm.last_notes)}
         record["narrate_stats"] = {
             "seconds": round(time.monotonic() - t0, 2),
             "prompt_tokens": st.get("prompt_n"), "cached_tokens": st.get("cache_n"),
@@ -486,12 +492,15 @@ class Game:
     # === 劇情建議 ===
 
     def suggest(self, count: int = 3) -> list[dict]:
-        """產生下一步建議選項 [{text, action, target}]，同時存在 self.suggestions。"""
-        if self.llm is None:
-            raise LLMError("離線模式無法產生建議")
+        """產生下一步建議選項 [{text, action, target}]，同時存在 self.suggestions。
+        不能做 JSON 呼叫的來源（無 AI、手動拋接）改列出目前可用的行動。"""
         if self.state.get("ending"):
             self.suggestions = []
             return []
+        if not nar.can_json(self.llm):
+            self.suggestions = sug.action_suggestions(self.scen, self.state)
+            self.last_suggest_info = {"hints": [], "seconds": 0, "kind": "actions"}
+            return self.suggestions
         self.wait_memory()
         hints = sug.pick_hints(self.scen, self.state)
         msgs, schema, options = sug.build_suggest_request(
@@ -508,7 +517,7 @@ class Game:
 
     def _maybe_summarize(self) -> None:
         """視窗累積到門檻時，在背景執行緒把最舊的幾回合壓進摘要；玩家閱讀與輸入時同步進行。"""
-        if self.llm is None:
+        if not nar.can_json(self.llm):
             return
         rng = mem.pending_chunk(len(self.turns), self.sections, self.mem_cfg)
         if not rng:

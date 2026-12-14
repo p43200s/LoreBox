@@ -499,3 +499,22 @@ def build_narrator_messages(scen: Scenario, state: dict, nsfw: bool, window: lis
         turn_message = f"【前情摘要】\n{summary}\n\n" + turn_message
     msgs.append({"role": "user", "content": turn_message})
     return msgs
+
+
+# === 無 AI 模式 ===
+
+def plain_narration(scen: Scenario, state: dict, result: dict) -> str:
+    """無 AI 模式的敘事：一行行動與結果，接著把裁定的事實排成一段（結局回合再接上結局文字）。"""
+    if result.get("builtin") == "other":
+        head = "（沒有選擇行動，時間靜靜流過。）"
+    else:
+        target = f"——{result['target_name']}" if result.get("target_name") else ""
+        used = f"（使用{result['item_name']}）" if result.get("item_name") else ""
+        oc = result.get("check") and OUTCOME_TEXT[result["check"]["outcome"]]
+        head = f"〔{result['action_name']}{target}{used}" + (f"：{oc}" if oc else "") + "〕"
+    facts = [str(f).strip().rstrip("。．.") for f in result.get("facts", []) if str(f).strip()]
+    body = "。".join(facts) + "。" if facts else "什麼事也沒有發生。"
+    text = f"{head}\n{body}"
+    if result.get("ending"):
+        text += f"\n\n【{result['ending']['name']}】\n{result['ending'].get('text', '')}".rstrip()
+    return text
