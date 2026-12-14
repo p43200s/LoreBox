@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from eng_llm import LLMClient, LLMError
+import game_cards as cards
 import game_combat as combat
 import game_create as create
 import game_export
@@ -49,8 +50,9 @@ class Game:
         # 第 0 筆是開場白；之後每筆是一回合的完整紀錄（含回合結束後的狀態快照）
         self.turns: list[dict] = [{"turn": 0, "input": "", "at": self._at(self.initial_state),
                                    "narration": scen.opening_for(self.initial_state["player"]["id"])}]
-        # 前情摘要的歷史：[{upto, text}]，turns[:upto] 已被摘要；保留歷史是為了撤回時能退回舊摘要
-        self.summaries: list[dict] = []
+        # 節（每次壓縮的那一段回合）與給說書人的合併摘要，見 game_memory；撤回時一起退回
+        self.sections: list[dict] = []
+        self.digest: dict = mem.digest_of([])
         self.last_messages: list[dict] = []
         self.memory_log: list[str] = []
         self.memory_error = ""   # 最近一次摘要失敗的原因（成功後清空；畫面提示用）
@@ -192,7 +194,7 @@ class Game:
         lore = list(lore)
         n_chron = mc["chronicle_entries"]
         absent_only = None
-        window = self.turns[mem.window_start(self.summaries):]
+        window = self.turns[mem.window_start(self.sections):]
         budget, trimmed = self.prompt_budget(), []
 
         def build():
@@ -263,8 +265,9 @@ class Game:
         redo = self.redo_stack
         self._commit()   # （會清空重做紀錄：先留著，再把這一步加回去）
         with self._mem_lock:
-            self.redo_stack = redo + [{"turn": removed, "summaries": list(self.summaries)}]
-            self.summaries = mem.trim_summaries_after_undo(self.summaries, len(self.turns))
+            self.redo_stack = redo + [{"turn": removed, "sections": list(self.sections), "digest": self.digest}]
+            self.sections = mem.trim_sections_after_undo(self.sections, len(self.turns))
+            self.digest = mem.digest_of(self.sections)
         return removed
 
     def redo(self) -> dict | None:
@@ -280,7 +283,7 @@ class Game:
         self.state["overrides"] = overrides
         rec["state"]["overrides"] = copy.deepcopy(overrides)
         with self._mem_lock:
-            self.summaries = step["summaries"]
+            self.sections, self.digest = step["sections"], step["digest"]
         self.suggestions = []
         if rec.get("legacy"):
             rec.pop("legacy")
@@ -364,6 +367,19 @@ class Game:
         out = create.apply_review(self.scen, self.state, review)
         self._commit()
         return out
+
+    def remove_created(self, eid: str) -> list[str]:
+        """玩家移除一項 AI 新增事物（依賴它的 AI 任務一起移除），回傳移除了的名稱。"""
+        try:
+            names = create.remove(self.scen, self.state, eid)
+        except create.CreateError as e:
+            raise InvalidAction(str(e)) from e
+        self._commit()
+        return names
+
+    def export_card(self, folder: Path, name: str = "") -> Path:
+        """目前主角存成人物卡（data/cards）。"""
+        return cards.export_card(self.scen, self.state, folder, name)
 
     def save_as_world(self, data_dir: Path, name: str) -> str:
         """原世界＋保留下來的生成物另存成新世界，回傳新世界 ID（原世界不動）。"""
@@ -465,7 +481,7 @@ class Game:
 
     @property
     def summary(self) -> str:
-        return self.summaries[-1]["text"] if self.summaries else ""
+        return self.digest["text"]
 
     # === 劇情建議 ===
 
@@ -494,7 +510,7 @@ class Game:
         """視窗累積到門檻時，在背景執行緒把最舊的幾回合壓進摘要；玩家閱讀與輸入時同步進行。"""
         if self.llm is None:
             return
-        rng = mem.pending_chunk(len(self.turns), self.summaries, self.mem_cfg)
+        rng = mem.pending_chunk(len(self.turns), self.sections, self.mem_cfg)
         if not rng:
             return
         start, end = rng
@@ -510,7 +526,9 @@ class Game:
                 if not text:
                     raise LLMError("摘要為空")
                 with self._mem_lock:
-                    self.summaries.append({"upto": end, "text": text})
+                    if mem.window_start(self.sections) == start and len(self.turns) >= end:   # 期間沒有撤回
+                        self.sections = [*self.sections, mem.make_section(self.scen, self.sections, start, end, chunk[-1], text)]
+                        self.digest = mem.digest_of(self.sections)
                 self.memory_log.append(f"第 {start}～{end - 1} 回合已壓進摘要（{len(text)} 字，{time.monotonic() - t0:.1f}s）")
                 self.memory_error = ""
             except Exception as e:  # 失敗時不前進，下回合自動重試
@@ -527,11 +545,12 @@ class Game:
         self._mem_thread = None
 
     def memory_status(self) -> dict:
-        start = mem.window_start(self.summaries)
+        start = mem.window_start(self.sections)
         return {
             "window": (start, len(self.turns) - 1),
             "summary": self.summary,
-            "summary_count": len(self.summaries),
+            "summary_count": len(self.sections),
+            "sections": [{k: s[k] for k in ("from", "to", "title")} for s in self.sections],
             "busy": self._mem_thread is not None and self._mem_thread.is_alive(),
             "chronicle": self.state.get("chronicle", []),
             "log": self.memory_log[-5:],
@@ -551,7 +570,7 @@ class Game:
 
     def to_dict(self) -> dict:
         with self._mem_lock:
-            summaries = list(self.summaries)
+            sections, digest = list(self.sections), dict(self.digest)
         s = self.state
         return {"version": saves.SAVE_VERSION, "app_version": appinfo.VERSION, "scenario": self.scen.id,
                 "game_id": self.game_id, "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -560,7 +579,7 @@ class Game:
                 "summary": {"player": s["player"]["name"], "turns": len(self.turns) - 1,
                             "ending": (s.get("ending") or {}).get("name")},
                 "initial_state": self.initial_state, "turns": self.turns,
-                "summaries": summaries}
+                "sections": sections, "digest": digest}
 
     def autosave(self, path: Path) -> bool:
         """寫自動存檔。還沒玩過任何回合的新局不覆蓋別局的自動存檔（開新局後沒送出就關掉，上一局還在）；
@@ -596,7 +615,8 @@ class Game:
             notes.append(saves.WORLD_CHANGED_NOTE)
         g = cls(scen, llm, cfg, state=data["initial_state"])
         g.turns = data["turns"]
-        g.summaries = data.get("summaries", [])
+        g.sections = data.get("sections", [])
+        g.digest = data.get("digest") or mem.digest_of(g.sections)
         g.state = copy.deepcopy(g.turns[-1].get("state", g.initial_state))
         g.upgraded_from = upgraded[0] if upgraded else None
         g.load_notes = ([CHANGED_PREFIX + "；".join(notes)] if notes else []) + list(scen.disabled)

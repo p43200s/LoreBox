@@ -131,7 +131,7 @@ def write_legacy(pkg: dict, folder: Path) -> Path:
 
 
 def find_legacy(folder: Path, scen: Scenario) -> list[dict]:
-    """這個劇本（continues）可以接續的傳承包，新的在前：[{path, scenario_name, protagonist, ending, time}]。"""
+    """這個劇本（continues）可以接續的傳承包，新的在前：[{path, scenario_name, protagonist, protagonist_name, ending, time}]。"""
     cont = set(scen.meta.get("continues") or [])
     out = []
     if not cont or not folder.is_dir():
@@ -143,6 +143,7 @@ def find_legacy(folder: Path, scen: Scenario) -> list[dict]:
             continue
         if pkg.get("version") == LEGACY_VERSION and pkg.get("world") == scen.world_id and pkg.get("scenario") in cont:
             out.append({"path": p, "scenario_name": pkg.get("scenario_name", ""), "protagonist": pkg.get("protagonist", ""),
+                        "protagonist_name": (pkg.get("player") or {}).get("name", ""),
                         "ending": (pkg.get("ending") or {}).get("name", ""), "time": pkg.get("time", "")})
     out.sort(key=lambda x: x["time"], reverse=True)
     return out

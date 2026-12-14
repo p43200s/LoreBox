@@ -134,6 +134,25 @@ class CreateTests(unittest.TestCase):
         self.assertIn("不讓 AI 新增任務", str(cm.exception))
         g.create_entity("location", {"name": "河邊小屋"})             # 人物、物品、地點預設開啟
 
+    def test_player_remove(self):
+        """玩家移除生成物：已互動的也能移除；依賴它的 AI 任務一起移除；站在被移除的地點時回到出口連著的地點。"""
+        here = self.st["location"]
+        npc = self.g.create_entity("character", {"name": "老漁夫"})["id"]
+        qid = self.g.create_entity("quest", {"name": "補漁網", "giver": npc,
+                                             "stages": [{"type": "talk", "npc": npc}]})["id"]
+        lid = self.g.create_entity("location", {"name": "河邊小屋"})["id"]
+        self.play("前往", f"exit:{lid}")
+        self.assertEqual(self.g.remove_created(npc), ["老漁夫", "補漁網"])
+        self.assertNotIn(npc, self.scen.characters)
+        self.assertNotIn(qid, self.st["quests"])
+        self.assertFalse(any(q["id"] == qid for q in self.scen.quests))
+        self.assertEqual(self.g.remove_created(lid), ["河邊小屋"])          # 已互動（走進去過）也能移除
+        self.assertEqual(self.st["location"], here)
+        self.assertNotIn(lid, self.scen.locations)
+        with self.assertRaises(InvalidAction):
+            self.g.remove_created("莉莉絲")                                   # 世界原有的人物不能移除
+        self.play("等待", "here")                                            # 移除後照常進行
+
     def test_undo_and_save_load(self):
         self.play("等待", "here")
         cid = self.g.create_entity("character", {"name": "老漁夫"})["id"]

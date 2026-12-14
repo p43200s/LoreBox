@@ -26,13 +26,15 @@ class MemoryTests(unittest.TestCase):
     def test_summary_window(self):
         self.assertIsNone(mem.pending_chunk(6, [], CFG))         # 1 開場＋5 回合，未超過 4＋2
         self.assertEqual(mem.pending_chunk(7, [], CFG), (0, 2))
-        self.assertIsNone(mem.pending_chunk(8, [{"upto": 2}], CFG))   # 已摘要到 2：原文 6 回合，未超過
-        self.assertEqual(mem.pending_chunk(9, [{"upto": 2}], CFG), (2, 4))
+        self.assertIsNone(mem.pending_chunk(8, [{"from": 0, "to": 2}], CFG))   # 第一節到 2：原文 6 回合，未超過
+        self.assertEqual(mem.pending_chunk(9, [{"from": 0, "to": 2}], CFG), (2, 4))
 
-    def test_undo_trims_summaries(self):
-        s = [{"upto": 2}, {"upto": 4}]
-        self.assertEqual(mem.trim_summaries_after_undo(s, 5), s)
-        self.assertEqual(mem.trim_summaries_after_undo(s, 4), [{"upto": 2}])
+    def test_undo_trims_sections(self):
+        s = [{"from": 0, "to": 2, "text": "甲"}, {"from": 2, "to": 4, "text": "甲乙"}]
+        self.assertEqual(mem.trim_sections_after_undo(s, 5), s)
+        self.assertEqual(mem.trim_sections_after_undo(s, 4), s[:1])
+        self.assertEqual(mem.digest_of(s[:1]), {"upto_section": 1, "text": "甲"})
+        self.assertEqual(mem.digest_of([]), {"upto_section": 0, "text": ""})
 
     def test_key_hit_with_exclude(self):
         self.assertTrue(mem.key_hit(["殘煙"], None, "她彈起《殘煙》"))

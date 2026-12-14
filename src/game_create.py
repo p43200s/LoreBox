@@ -418,6 +418,32 @@ def apply_review(scen: Scenario, state: dict, review: dict) -> list[dict]:
     return out
 
 
+def remove(scen: Scenario, state: dict, eid: str) -> list[str]:
+    """玩家移除一項生成物（不管有沒有互動過）。依賴它的 AI 任務（發布者、階段對象是它）一起移除。
+    回傳移除了的名稱；不是生成物時丟出 CreateError。"""
+    x = find(state, eid)
+    if x is None:
+        raise CreateError(f"「{eid}」不是 AI 新增的事物")
+    names = [x["def"]["name"]]
+    _remove(scen, state, x)
+    for q in [y for y in state["created"] if y["kind"] == "quest" and _mentions(y["def"], eid)]:
+        names.append(q["def"]["name"])
+        _remove(scen, state, q)
+    for into in list(state.get("aliases", {})):
+        if into == eid:
+            del state["aliases"][into]
+    sync(scen, state)
+    return names
+
+
+def _mentions(obj, eid: str) -> bool:
+    if isinstance(obj, dict):
+        return any(_mentions(v, eid) for v in obj.values())
+    if isinstance(obj, list):
+        return any(_mentions(v, eid) for v in obj)
+    return obj == eid
+
+
 def _remove(scen: Scenario, state: dict, x: dict) -> None:
     eid = x["id"]
     state["created"] = [y for y in state["created"] if y["id"] != eid]
@@ -443,6 +469,10 @@ def _remove(scen: Scenario, state: dict, x: dict) -> None:
                 y["place"] = x["link"]["from"]
             if y["kind"] == "character" and y["def"].get("schedule", {}).get("default") == eid:
                 y["def"]["schedule"]["default"] = x["link"]["from"]
+        if state.get("location") == eid:   # 主角正在那裡：回到出口連著的地點
+            state["location"] = x["link"]["from"]
+        if state["player"].get("home") == eid:
+            state["player"]["home"] = x["link"]["from"]
         for h in state["npcs"].values():
             if h.get("location") == eid:
                 h["location"] = "away"

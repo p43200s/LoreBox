@@ -7,6 +7,13 @@
 
 近期原文採「分段」視窗而非逐回合滑動：累積到 recent + chunk 回合時，才把最舊的 chunk
 回合壓進摘要。中間幾回合的 prompt 前綴保持不變，llama-server 的 prompt cache 才能持續命中。
+
+每次壓縮的那一段回合是一「節」（章＝劇本）。存檔存節的列表與給說書人的合併摘要：
+    sections: [{from, to, title, text, review}]   turns[from:to] 是這一節；title 由程式產生；
+                                                   review 是節檢查的結果（0.10.0，之前是 None）
+    digest:   {upto_section, text}                 說書人收到的前情摘要，涵蓋前 upto_section 節
+0.9.0 的摘要請求仍是「既有摘要＋新回合 → 整份新摘要」，所以每節的 text 暫時是到這一節為止的整份摘要，
+合併摘要就是最後一節的 text；0.10.0 改成每節只寫自己的摘要、合併摘要由各節接起來（digest_of 跟著改）。
 """
 from game_expr import ExprError, evaluate
 from game_scenario import Scenario
@@ -35,22 +42,41 @@ def estimate_tokens(msgs: list[dict]) -> int:
 
 # === 視窗 ===
 
-def window_start(summaries: list[dict]) -> int:
+def window_start(sections: list[dict]) -> int:
     """turns[0] 是開場白；turns[:start] 已壓進摘要，turns[start:] 以原文送出。"""
-    return summaries[-1]["upto"] if summaries else 0
+    return sections[-1]["to"] if sections else 0
 
 
-def pending_chunk(n_turns: int, summaries: list[dict], cfg: dict) -> tuple[int, int] | None:
-    """需要摘要時回傳要壓縮的 turns 範圍 (start, end)。"""
-    start = window_start(summaries)
+def pending_chunk(n_turns: int, sections: list[dict], cfg: dict) -> tuple[int, int] | None:
+    """需要壓縮成新的一節時回傳 turns 範圍 (start, end)。"""
+    start = window_start(sections)
     if n_turns - start > cfg["recent_turns"] + cfg["summary_chunk"]:
         return start, start + cfg["summary_chunk"]
     return None
 
 
-def trim_summaries_after_undo(summaries: list[dict], n_turns: int) -> list[dict]:
-    """撤回到已摘要的範圍時，丟棄涵蓋了被撤回回合的摘要（至少保留 1 回合原文）。"""
-    return [s for s in summaries if s["upto"] < n_turns]
+def trim_sections_after_undo(sections: list[dict], n_turns: int) -> list[dict]:
+    """撤回到已壓縮的範圍時，丟棄涵蓋了被撤回回合的節（至少保留 1 回合原文）。"""
+    return [s for s in sections if s["to"] < n_turns]
+
+
+def section_title(scen: Scenario, number: int, last_turn: dict) -> str:
+    """節標題：「第 3 節・第二天傍晚・橡木酒館」（這一節最後一回合結束時的時間與地點）。"""
+    st = last_turn.get("state")
+    if not st:
+        return f"第 {number} 節"
+    loc = scen.locations.get(st.get("location"), {}).get("name", st.get("location", ""))
+    return "・".join(x for x in (f"第 {number} 節", time_text(scen, st), loc) if x)
+
+
+def make_section(scen: Scenario, sections: list[dict], start: int, end: int, last_turn: dict, text: str) -> dict:
+    return {"from": start, "to": end, "title": section_title(scen, len(sections) + 1, last_turn),
+            "text": text, "review": None}
+
+
+def digest_of(sections: list[dict]) -> dict:
+    """給說書人的合併摘要。0.9.0：最後一節的 text 就是整份摘要（見模組說明）。"""
+    return {"upto_section": len(sections), "text": sections[-1]["text"] if sections else ""}
 
 
 # === 關鍵字與秘密 ===

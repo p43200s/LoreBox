@@ -341,7 +341,7 @@ class GameTests(unittest.TestCase):
         self.assertFalse(self.game.nsfw)
 
     def test_save_version_check(self):
-        for v in (0, None, "1"):
+        for v in (0, None, "1", 2):
             with self.subTest(v=v), self.assertRaises(ValueError):
                 saves.check_version({"version": v})
         with self.assertRaises(ValueError):
@@ -406,6 +406,52 @@ class GameTests(unittest.TestCase):
         self.game.wait_memory()
         self.assertEqual(self.game.memory_status()["error"], "")
         self.assertEqual(self.game.summary, "摘要")
+
+    def test_sections(self):
+        """每次壓縮成一節：標題由程式產生（節最後一回合的時間與地點）；撤回到已壓縮的回合時節與合併摘要一起退回，
+        重做時回來；存讀檔保留；舊版存檔不支援。"""
+        from game_state import time_text
+        g = self.game
+        g.cfg["game"]["memory"].update(recent_turns=1, summary_chunk=1)
+
+        class LLM:
+            n = 0
+            def complete(self, msgs, sampling):
+                LLM.n += 1
+                return f"摘要{LLM.n}"
+        for _ in range(3):
+            g.play("測試", lambda t: None, forced=self.first_action())
+        g.llm = LLM()
+        g._maybe_summarize()
+        g.wait_memory()
+        g._maybe_summarize()
+        g.wait_memory()
+        self.assertEqual([(s["from"], s["to"]) for s in g.sections], [(0, 1), (1, 2)])
+        last = g.turns[1]["state"]
+        loc = g.scen.locations[last["location"]]["name"]
+        self.assertEqual(g.sections[1]["title"], f"第 2 節・{time_text(g.scen, last)}・{loc}")
+        self.assertEqual(g.sections[0]["title"], "第 1 節")                      # 開場白沒有狀態快照
+        self.assertIsNone(g.sections[0]["review"])
+        self.assertEqual(g.digest, {"upto_section": 2, "text": "摘要2"})
+        self.assertEqual(g.memory_status()["summary_count"], 2)
+        path = g.save(_paths.temp_dir(self) / f"{SID}__s.json")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertNotIn("summaries", data)
+        g2 = Game.load(path, _paths.DATA, None, appinfo.default_config())
+        self.assertEqual((g2.sections, g2.digest), (g.sections, g.digest))
+        g.undo()                                                                 # 剩 3 份紀錄：兩節都還留著（至少留 1 回合原文）
+        self.assertEqual(len(g.sections), 2)
+        g.undo()                                                                 # 剩 2 份紀錄：第二節（到 2）退回
+        self.assertEqual(len(g.sections), 1)
+        self.assertEqual(g.digest, {"upto_section": 1, "text": "摘要1"})
+        g.redo()
+        g.redo()
+        self.assertEqual(len(g.sections), 2)
+        self.assertEqual(g.summary, "摘要2")
+        data["version"] = 2
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "舊版的存檔"):
+            Game.load(path, _paths.DATA, None, appinfo.default_config())
 
     def test_load_after_world_changed(self):
         """世界刪改過人物、地點、物品、欄位、時段後，舊存檔仍讀得進來，並說明做了哪些調整。"""

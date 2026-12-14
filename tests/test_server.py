@@ -162,6 +162,32 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(all(t["ref"].startswith("offer:") for t in give["targets"]))
         self.assertIn("（給", give["targets"][0]["name"])
 
+    def test_a4_custom_protagonist_and_created(self):
+        """自創主角開新局、人物卡匯出入；建立與移除 AI 新增事物。"""
+        q = urllib.parse.quote(_paths.SID)
+        blank = self.api(f"/api/card_blank?scenario={q}")
+        self.assertEqual(blank["card"]["name"], "")
+        with self.assertRaises(ApiError):                                  # 沒填名字
+            self.api("/api/new", {"scenario": _paths.SID, "custom": blank["card"]})
+        card = {**blank["card"], "name": "流浪劍客", "brief": "背著斷劍的旅人"}
+        st = self.api("/api/new", {"scenario": _paths.SID, "custom": card})
+        self.assertEqual(st["player"]["name"], "流浪劍客")
+        out = self.api("/api/card_export", {"name": "測試劍客"})
+        self.assertEqual(out["file"], "測試劍客.json")
+        self.assertIn("測試劍客.json", [c["file"] for c in self.api("/api/cards")["cards"]])
+        imp = self.api("/api/card_import", {"file": out["file"], "scenario": _paths.SID})
+        self.assertEqual((imp["card"]["name"], imp["notes"]), ("流浪劍客", []))
+        with self.assertRaises(ApiError):
+            self.api("/api/card_import", {"file": "../saves/autosave.json", "scenario": _paths.SID})
+        res = self.api("/api/create", {"kind": "character", "fields": {"name": "老漁夫", "brief": "補網的老人"}})
+        cid = res["created"]["id"]
+        self.assertIn(cid, [x["id"] for x in res["view"]["created"]])
+        res = self.api("/api/created_remove", {"id": cid})
+        self.assertEqual(res["removed"], ["老漁夫"])
+        self.assertEqual(res["view"]["created"], [])
+        with self.assertRaises(ApiError):
+            self.api("/api/created_remove", {"id": cid})
+
     def test_a2_card_summon_export(self):
         """人物檢視與修改、安排出場佇列、回合的 at、故事匯出、開新局預覽、全域預設。"""
         self.api("/api/new", {})

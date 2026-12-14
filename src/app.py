@@ -19,7 +19,7 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
                      ware:<人物>.<物品>（購買、索取、偷竊）、offer:<人物>.<物品>（出售、贈送）
   POST /api/reroll                    NDJSON 串流
   POST /api/stop | /api/undo | /api/redo | /api/suggest | /api/settings | /api/save | /api/load
-  POST /api/new      {scenario, protagonist, player_name, legacy}   player_name：這一局主角的名字（留空＝人物卡的名字）；
+  POST /api/new      {scenario, protagonist, player_name, legacy, custom}   custom：自創主角的人物卡（給了就以 $custom 當主角）；player_name：這一局主角的名字（留空＝人物卡的名字）；
                      legacy：data/legacy 裡的傳承包檔名（劇本有 continues 時可選）
   POST /api/settings {debug}                       除錯資訊（只限這次執行）；遊戲設定一律走 /api/config
   GET  /api/card?id=<人物>            人物檢視：描述、數值、雙向關係（不含位置）
@@ -30,6 +30,12 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/quest_abandon {quest} | /api/quest_abandon_cancel {quest}   放棄進行中的任務（下一回合開始時生效，等同失敗）
   POST /api/quest_accept {quest} | /api/quest_accept_cancel {quest}     接下可接（offer）的任務（下一回合開始時生效）
   POST /api/save_as_world {name}      原世界＋這一局保留下來的 AI 新增事物另存成新世界 {world}（原世界不動）
+  POST /api/create {kind, fields}     建立 AI 新增事物（character／item／location／quest）→ {created: {id, fact…}, view}
+  POST /api/created_remove {id}       移除一項 AI 新增事物（依賴它的 AI 任務一起移除）→ {removed: [名稱], view}
+  GET  /api/cards                     data/cards 的人物卡 {cards: [{file, name, world, brief, time}]}
+  GET  /api/card_blank?scenario=<劇本>  自創主角的空白人物卡 {card, fields}（fields 是 sheet.desc 的描述欄位）
+  POST /api/card_import {file, scenario}   人物卡轉成這個劇本的自創主角人物卡 {card, notes}（跨世界只帶文字）
+  POST /api/card_export {name}        目前主角存成 data/cards/<名稱>.json {file}（同名不覆蓋）
   POST /api/export   {format, with_input, with_rolls}   故事匯出到 data/exports
   POST /api/export_legacy {file}      傳承包（data/legacy 的檔名）複製到 data/exports
   POST /api/open_exports              用檔案總管開啟 data/exports
@@ -103,6 +109,7 @@ from game_prompts import OUTCOME_TEXT  # noqa: E402
 from game_rules import (InvalidAction, RuleError, actions_now, dice_rules, learned_skills,  # noqa: E402
                         is_temporary, make_ref, mode_name, option_name, success_chance, summon_block, target_name,
                         target_options, visible, with_item_options)
+import game_cards  # noqa: E402
 from game_cards import CUSTOM_ID  # noqa: E402
 import game_create as create  # noqa: E402
 import game_quests as quests  # noqa: E402
@@ -126,6 +133,7 @@ import eng_models as models  # noqa: E402
 from eng_server import LlamaServer, ServerError  # noqa: E402
 
 DATA, SAVES, LOGS, WEB, LEGACY = appinfo.DATA, appinfo.SAVES, appinfo.LOGS, appinfo.WEB, appinfo.LEGACY   # 路徑都在 sys_appinfo.py
+CARDS = appinfo.CARDS
 AUTOSAVE = appinfo.AUTOSAVE   # 自動存檔只有一份（不分劇本），每回合直接覆蓋
 BIN = appinfo.BIN   # 執行環境（Python、llama.cpp、模型）
 # LOREBOX_* 環境變數只給自動化測試用（指到暫存資料夾與本機的假下載伺服器）
@@ -191,7 +199,8 @@ def scenario_catalog() -> list[dict]:
             if scen.meta.get("continues"):   # 接續的章節：列出可帶入的傳承（新的在前）
                 item["continues"] = [titles.get(f"{wid}.{c}", c) for c in scen.meta["continues"]]
                 item["legacy"] = [{"file": x["path"].name, "scenario_name": x["scenario_name"],
-                                   "protagonist": x["protagonist"], "ending": x["ending"], "time": x["time"]}
+                                   "protagonist": x["protagonist"], "protagonist_name": x["protagonist_name"],
+                                   "ending": x["ending"], "time": x["time"]}
                                   for x in game_export.find_legacy(LEGACY, scen)]
         except (ValueError, FileNotFoundError) as e:
             item["error"] = str(e)
@@ -1058,6 +1067,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(app.card_view(cid))
             if path == "/api/config":
                 return self.send_json(app.config_view())
+            if path == "/api/cards":
+                return self.send_json({"cards": game_cards.list_cards(CARDS)})
+            if path == "/api/card_blank":
+                scen = load_scenario(DATA, self.query().get("scenario", ""), strict=False)
+                return self.send_json({"card": game_cards.blank_card(scen), "fields": scen.desc_defs})
             if path.startswith("/api/workshop/"):
                 return self.workshop_get(path[len("/api/workshop/"):], self.query())
             if path == "/api/setup":
@@ -1279,7 +1293,7 @@ class Handler(BaseHTTPRequestHandler):
     def locked_post(self, path: str, body: dict):
         app = self.app
         # 開新局、讀檔、刪存檔在沒有可玩的劇本時也能用；其他操作需要進行中的遊戲（沒有時回報原因）
-        g = app._game if path in ("/api/new", "/api/load", "/api/delete_save") else app.game
+        g = app._game if path in ("/api/new", "/api/load", "/api/delete_save", "/api/card_import") else app.game
         if path in ("/api/undo", "/api/redo"):
             rec = g.undo() if path == "/api/undo" else g.redo()
             if rec is None:
@@ -1352,6 +1366,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(app.view())
         if path == "/api/save_as_world":
             return self.send_json({"world": g.save_as_world(DATA, str(body.get("name") or ""))})
+        if path == "/api/create":
+            fields = body.get("fields")
+            if not isinstance(fields, dict):
+                return self.error("fields 必須是物件")
+            out = g.create_entity(str(body.get("kind") or ""), fields)
+            app.autosave()
+            return self.send_json({"created": out, "view": app.view()})
+        if path == "/api/created_remove":
+            names = g.remove_created(str(body.get("id") or ""))
+            app.autosave()
+            return self.send_json({"removed": names, "view": app.view()})
+        if path == "/api/card_import":
+            p = CARDS / str(body.get("file") or "")
+            if not p.is_file() or p.resolve().parent != CARDS.resolve():
+                return self.error("找不到這張人物卡")
+            scen = load_scenario(DATA, str(body.get("scenario") or ""), strict=False)
+            try:
+                card, notes = game_cards.import_card(scen, game_cards.read_card_file(p))
+            except (OSError, ValueError) as e:
+                return self.error(f"人物卡讀不進來：{e}")
+            return self.send_json({"card": card, "notes": notes})
+        if path == "/api/card_export":
+            p = g.export_card(CARDS, clean_name(body.get("name")))
+            return self.send_json({"file": p.name})
         if path in ("/api/quest_abandon", "/api/quest_abandon_cancel"):
             qid = str(body.get("quest") or "")
             if path == "/api/quest_abandon":
@@ -1393,8 +1431,15 @@ class Handler(BaseHTTPRequestHandler):
                 if not lp.is_file() or lp.resolve().parent != LEGACY.resolve():
                     return self.error("找不到這份傳承")
                 legacy = game_export.read_legacy(lp)
-            app.game = Game(load_scenario(DATA, sid, strict=False), app.llm, app.cfg, protagonist=body.get("protagonist") or "",
-                            player_name=clean_name(body.get("player_name")), legacy=legacy)
+            custom = body.get("custom")   # 自創主角的人物卡（見 /api/card_blank、/api/card_import）
+            if custom is not None and not isinstance(custom, dict):
+                return self.error("自創主角的人物卡格式不對")
+            try:
+                game = Game(load_scenario(DATA, sid, strict=False), app.llm, app.cfg, protagonist=body.get("protagonist") or "",
+                            player_name=clean_name(body.get("player_name")), legacy=legacy, custom=custom)
+            except ValueError as e:   # 人物卡不合規定、主角不在劇本裡：目前的遊戲不受影響
+                return self.error(str(e))
+            app.game = game
             app.load_problem = ""
             return self.send_json(app.view())
         return self.error("not found", 404)

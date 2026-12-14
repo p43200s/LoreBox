@@ -97,9 +97,11 @@
   - **已完成（0.9.0-5）**：新模組 `game_cards.py`（`blank_card`、`validate_card`、`prepare`、`export_card`、`list_cards`、`import_card`；`sheet` 簽章比對能力值、技能、狀態的定義）；人物卡存在 `state["custom_card"]`，由 `create.sync` 疊到記憶體裡的 Scenario；`new_state(custom=…)`、`Game(custom=…)`；`protagonist: "$custom"` 加傳承包時用傳承包的 `custom_card`。匯出不覆蓋同名檔（加 `-2`）；原主角也能匯出。API 在 ⑨。
 - [x] **⑦ 等待被事件打斷**（原修訂版項目）：等待與長途移動改成逐個時段推進，事件成立就停下（避免「睡到天亮卻錯過半夜的襲擊」），和時間推進的程式一起改。**2026-12-14 定案**：會產生敘事事實的事件才打斷；純數值變化（例如每時段扣體力）不打斷。
   - **已完成（0.9.0-5）**：移動以外的行動依時段交界切段推進，途中只檢查 `day`／`slot` 事件；有 `fact` 的事件、開始戰鬥或主角倒下就停下，說書人收到「的「行動」因此中斷了」，回合結果的 `ticks` 是實際經過的時間。事件新增 `interrupt: false`（照樣觸發但不打斷，給純氣氛的事件）。**移動不打斷**：路上沒有地點可以停。行動效果在一開始生效，被打斷不收回。
-- [ ] **⑧ 存檔格式**：新增的狀態欄位（任務、NPC 物品、`created` 與互動紀錄、自創主角卡）；**節**的結構（見下）；`SAVE_VERSION` 加一，不寫升級函式；`reconcile` 認得新欄位。
+- [x] **⑧ 存檔格式**：新增的狀態欄位（任務、NPC 物品、`created` 與互動紀錄、自創主角卡）；**節**的結構（見下）；`SAVE_VERSION` 加一，不寫升級函式；`reconcile` 認得新欄位。
   - **節**（2026-12-14 定案）：「章」維持一個劇本；每次壓縮大綱的那一段回合就是一「節」。存檔改存節的列表 `sections: [{from, to, title, text, review}]`（`text` 是這一節自己的摘要，`review` 是節檢查的結果）與給 AI 的合併摘要 `digest: {upto_section, text}`，取代現在的 `summaries`（每次把舊摘要和新回合合成一份）。標題由程式產生：「第 3 節・第二天傍晚・橡木酒館」（節最後一回合的時間與地點）。撤回到已壓縮的回合時，節、合併摘要與該節的生成物判定一起退回。
-- [ ] **⑨ `game_game.py`／`app.py`**：上述功能的 API（交易、任務、建立 AI 新增事物、移除 AI 新增事物、自創主角開新局、人物卡匯出入）。前端這一版不改。
+  - **已完成（0.9.0-6）**：`SAVE_VERSION = 3`、`MIN_SAVE_VERSION = 3`（第 2 版提示「舊版的存檔，請開新局」）；`UPGRADES` 清空；使用者的 `autosave.json` 已用一次性腳本轉換（原檔留 `autosave.v2.bak`）。節的標題、撤回、重做、存讀檔都已接上（`game_memory.section_title`／`make_section`／`trim_sections_after_undo`／`digest_of`）。**暫時的差異**：摘要請求要到 0.10.0 才改，現在仍是「既有摘要＋新回合 → 整份新摘要」，所以每節的 `text` 暫時存到那一節為止的整份摘要、`digest` 等於最後一節；0.10.0 改成每節只寫自己的摘要時，只要改 `digest_of`。`review` 在 0.10.0 之前是 `null`。`reconcile` 補上 0.9.0 新欄位、清掉指向不存在項目的別名。
+- [x] **⑨ `game_game.py`／`app.py`**：上述功能的 API（交易、任務、建立 AI 新增事物、移除 AI 新增事物、自創主角開新局、人物卡匯出入）。前端這一版不改。
+  - **已完成（0.9.0-6）**：`POST /api/create`、`/api/created_remove`（玩家移除不看互動紀錄，依賴它的 AI 任務一起移除，站在被移除的地點時退回出口連著的地點）、`GET /api/cards`、`GET /api/card_blank`、`POST /api/card_import`、`/api/card_export`、`/api/new` 的 `custom`；傳承清單多了 `protagonist_name`。交易不另開 API：買賣、贈送、索取、偷竊都是行動，走 `/api/turn`；任務的接下、放棄在 0.9.0-3／-4 已有。
 - [ ] **⑩ 世界轉換與文件**：赤焰龍谷改用新格式，加上任務、巴林的鍛造坊（武器、藥水）、酒館老闆或莉莉絲的贈禮、`generate` 範本與物品原型；太虛仙途、星見學園直接轉換；`mini` 測試世界同步。`CREATOR_GUIDE.md`、`CREATOR_SCHEMA.json`、`tests\test_world.py` 與各測試。
 
 ### 0.10.0：AI 層（敘事來源、生成器、提示詞全面整修）
