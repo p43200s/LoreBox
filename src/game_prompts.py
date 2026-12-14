@@ -63,10 +63,34 @@ def action_lines(scen: Scenario, state: dict, avail: list, skip: str = "") -> li
             for a, refs in avail if a["id"] != skip]
 
 
+INPUT_MODES = ("act", "say", "narrate")   # 輸入模式：行動、對話（對象限在場人物，有交談焦點時鎖定焦點）、敘事（不解析）
+
+
+def narrow_for_say(scen: Scenario, state: dict, avail: list) -> list:
+    """對話模式的候選：只留以在場人物為對象的行動（有交談焦點時只留焦點），加上「其他」。"""
+    focus = {f"npc:{c}" for c in state.get("focus", [])}
+    out = []
+    for a, refs in avail:
+        if a.get("builtin") == "other":
+            out.append((a, refs))
+            continue
+        npcs = [r for r in refs if r.startswith("npc:")]
+        if focus and any(r in focus for r in npcs):
+            npcs = [r for r in npcs if r in focus]
+        if npcs:
+            out.append((a, npcs))
+    return out
+
+
 def build_intent_request(scen: Scenario, state: dict, player_input: str, last_narration: str,
-                         with_reason: bool = False) -> tuple[list[dict], dict, dict]:
-    """回傳 (messages, json_schema, options)。options: action_id -> 可選目標串列。"""
+                         with_reason: bool = False, mode: str = "act") -> tuple[list[dict], dict, dict]:
+    """回傳 (messages, json_schema, options)。options: action_id -> 可選目標串列。
+    mode 是 say（對話）時縮小候選：只有以在場人物為對象的行動。"""
     avail = available_actions(scen, state)
+    if mode == "say":
+        narrowed = narrow_for_say(scen, state, avail)
+        if any(a.get("builtin") != "other" for a, _ in narrowed):
+            avail = narrowed
     taken = {a["id"] for a, _ in avail}
     options = {intent_id(a, taken): refs for a, refs in avail}   # 退出行動以名稱為鍵，parse_intent 換回內部 id
     other = other_action_id(scen)
@@ -289,7 +313,21 @@ def factions_text(scen: Scenario) -> str:
     return "\n".join(lines) + (f"\n陣營關係（沒列出的是中立）：{'；'.join(pairs)}" if pairs else "")
 
 
-def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool = False) -> str:
+def locations_layered(scen: Scenario, full_locations_max: int) -> bool:
+    """地點多時分層：系統 prompt 只放一行名稱清單（整局不變），目前地點與相鄰地點的完整描述放每回合訊息。"""
+    return len(scen.locations) > full_locations_max
+
+
+def nearby_text(scen: Scenario, state: dict) -> str:
+    """每回合訊息的【附近地點】：目前地點＋走得到的地點的完整描述（地點分層時）。"""
+    here = state["location"]
+    ids = [here] + [lid for lid in geo.open_exits(scen, state, build_ctx(scen, state)) if lid != here] \
+        if geo.has_map(scen) else [here]
+    return "\n".join(_location_text(scen, lid) for lid in ids if lid in scen.locations)
+
+
+def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool = False,
+                          loc_layer: bool = False) -> str:
     m = scen.meta
     pname = state["player"]["name"]
     pcard = card(scen, state, state["player"]["id"])
@@ -302,7 +340,11 @@ def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool =
         chars.append("（在場人物的完整資料見每回合的【在場人物資料】）")
     else:
         chars = [card_text(scen, card(scen, state, cid), age=state["npcs"][cid].get("age")) for cid in main]
-    locs = "\n".join(_location_text(scen, lid) for lid in scen.locations)
+    if loc_layer:
+        locs = "、".join(geo.place_label(scen, lid) for lid in scen.locations) + \
+            "\n（目前地點與附近地點的詳細描述見每回合的【附近地點】）"
+    else:
+        locs = "\n".join(_location_text(scen, lid) for lid in scen.locations)
     leg = state.get("legacy") or {}
     left = leg.get("left_behind") or []
     left = (f"\n上一章同行的{'、'.join(left)}沒有和主角一起踏上這一章的旅程（若被問起，自然交代他們的去向）"
@@ -384,7 +426,7 @@ def _npc_status_line(scen: Scenario, state: dict, cid: str) -> str:
 
 def build_turn_message(scen: Scenario, state: dict, player_input: str, result: dict,
                        chronicle: str = "", lore: str = "", cards: str = "",
-                       absent_only: set[str] | None = None, foreshadow: str = "") -> str:
+                       absent_only: set[str] | None = None, foreshadow: str = "", nearby: str = "") -> str:
     """cards：分層時在場人物的完整人物卡。absent_only：容量不足時只列這些不在場人物（None 表示全部）。
     foreshadow：可以暗示、不可說破的方向與未解伏筆（foreshadow_text）。"""
     """本回合的 user 訊息：情境＋大事記＋相關設定（關鍵字）＋玩家輸入＋系統裁定（resolve 之後的狀態）。
@@ -436,6 +478,7 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
     return (
         f"【目前情境】{time_text(scen, state)}，{geo.place_label(scen, state['location'])}\n"
         + environment_text(scen, state)
+        + (f"【附近地點】\n{nearby}\n" if nearby else "")
         + (f"【從這裡可前往】{exits}\n" if exits else "")
         + (f"【這裡看得到的東西】{things}\n" if things else "")
         + f"【在場人物現況】{who}\n"
@@ -497,10 +540,11 @@ def _ending_instruction(ending: dict) -> str:
 
 
 def build_narrator_messages(scen: Scenario, state: dict, nsfw: bool, window: list[dict],
-                            summary: str, turn_message: str, layer: bool = False) -> list[dict]:
+                            summary: str, turn_message: str, layer: bool = False,
+                            loc_layer: bool = False) -> list[dict]:
     """window：以原文送出的回合 [{turn, input, narration}]。window[0] 為開場白時從故事開頭送起；
     否則把前情摘要併入第一則 user 訊息。過去回合只保留玩家輸入與正文以節省 context。"""
-    msgs = [{"role": "system", "content": build_narrator_system(scen, state, nsfw, layer)}]
+    msgs = [{"role": "system", "content": build_narrator_system(scen, state, nsfw, layer, loc_layer)}]
     for i, h in enumerate(window):
         if h.get("turn", 0) == 0 and not h.get("input"):
             user = "（故事開始）"

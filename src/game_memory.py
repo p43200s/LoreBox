@@ -32,6 +32,7 @@ DEFAULT_MEMORY_CFG = {
     "lore_scan_turns": 2,     # 關鍵字掃描最近幾回合的敘事
     "lore_max_entries": 4,
     "full_cards_max": 6,      # 人物（不含主角）超過這個數目時，系統 prompt 只放一行簡介，在場人物才給完整人物卡
+    "full_locations_max": 8,  # 地點超過這個數目時，系統 prompt 只放名稱清單，附近地點的描述放每回合訊息
     "review": "ai",           # 節檢查生成物：ai 由模型判定（程式做最後決定）；touched 只看互動紀錄（小模型判定不好時）
 }
 THREADS_MAX = 6               # 未解伏筆最多留幾條
@@ -54,10 +55,13 @@ def window_start(sections: list[dict]) -> int:
     return sections[-1]["to"] if sections else 0
 
 
-def pending_chunk(n_turns: int, sections: list[dict], cfg: dict) -> tuple[int, int] | None:
-    """需要壓縮成新的一節時回傳 turns 範圍 (start, end)。"""
+def pending_chunk(n_turns: int, sections: list[dict], cfg: dict, early: bool = False) -> tuple[int, int] | None:
+    """需要壓縮成新的一節時回傳 turns 範圍 (start, end)。
+    early：說書人的 prompt 超出預算、已經略去最舊的一段原文時，不等視窗累積滿就先壓縮（至少留 1 回合原文）。"""
     start = window_start(sections)
     if n_turns - start > cfg["recent_turns"] + cfg["summary_chunk"]:
+        return start, start + cfg["summary_chunk"]
+    if early and n_turns - start > cfg["summary_chunk"] + 1:
         return start, start + cfg["summary_chunk"]
     return None
 

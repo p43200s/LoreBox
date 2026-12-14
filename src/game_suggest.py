@@ -33,13 +33,43 @@ def _numeric_progress(node: ast.AST, ctx: dict) -> list[float]:
     return out
 
 
+def _flag_quest_progress(scen: Scenario, state: dict, node: ast.AST, ctx: dict) -> list[float]:
+    """旗標（flags.x 成立為 1、否則 0）與任務條件（quests.q.status == 'done'：完成為 1，進行中依階段算，
+    其他為 0；quests.q.stage >= n 由數值門檻處理）的達成度。"""
+    out = []
+    for n in ast.walk(node):
+        if isinstance(n, ast.Compare) and len(n.ops) == 1 and isinstance(n.ops[0], ast.Eq):
+            left = ast.unparse(n.left)
+            parts = left.split(".")
+            if len(parts) == 3 and parts[0] == "quests" and parts[2] == "status":
+                try:
+                    ok = bool(evaluate(ast.unparse(n), ctx))
+                except ExprError:
+                    continue
+                q = next((q for q in scen.quests if q["id"] == parts[1]), None)
+                st = state.get("quests", {}).get(parts[1]) or {}
+                if ok:
+                    out.append(1.0)
+                elif q and st.get("status") == "active" and q.get("stages"):
+                    out.append(min(0.99, st.get("stage", 0) / len(q["stages"])))
+                else:
+                    out.append(0.0)
+        elif isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "flags":
+            try:
+                out.append(1.0 if evaluate(ast.unparse(n), ctx) else 0.0)
+            except ExprError:
+                continue
+    return out
+
+
 def event_progress(scen: Scenario, state: dict, ev: dict) -> float | None:
-    """事件條件的達成度：取所有數值門檻中最低者（瓶頸）。條件沒有數值門檻時回傳 None。"""
+    """事件條件的達成度：取所有數值門檻、旗標與任務條件中最低者（瓶頸）。條件裡都沒有這些時回傳 None。"""
     try:
         tree = compile_expr(ev["when"])
     except ExprError:
         return None
-    vals = _numeric_progress(tree.body, build_ctx(scen, state, ev.get("npc")))
+    ctx = build_ctx(scen, state, ev.get("npc"))
+    vals = _numeric_progress(tree.body, ctx) + _flag_quest_progress(scen, state, tree.body, ctx)
     return min(vals) if vals else None
 
 

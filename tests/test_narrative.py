@@ -461,3 +461,108 @@ class SectionTests(unittest.TestCase):
             api.complete([{"role": "user", "content": "x"}], appinfo.default_config()["sampling"]["narrate"])
         self.assertIn("temperature", sent)
         self.assertFalse({"min_p", "repeat_penalty", "dry_multiplier"} & set(sent))
+
+
+class SmallGpuTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = appinfo.default_config()
+        self.game = Game(load_scenario(_paths.DATA, _paths.SID), None, self.cfg)
+
+    def forced(self):
+        return GenerateTests.forced(self)
+
+    def test_presets_carry_memory_settings(self):
+        import sys_config as configfile
+        by_id = {p["id"]: p for p in configfile.PRESETS}
+        for tier in ("cpu", "4g"):
+            v = by_id[tier]["values"]
+            self.assertEqual((v["game.memory.recent_turns"], v["game.memory.summary_chunk"], v["game.suggestions"]),
+                             (3, 3, "manual"))
+        for p in configfile.PRESETS:                                              # 每個值都是合法的設定
+            for k, v in p["values"].items():
+                configfile.coerce(k, v, _paths.ROOT / "bin")
+
+    def test_vram_warning(self):
+        import eng_hardware as hw
+        four = {"gpus": [{"name": "GTX 1050 Ti", "vram_gb": 4}]}
+        self.assertEqual(hw.vram_warning(3.2, 4, 8192, "q8_0", 99, four), "")     # 4G 檔次的推薦組合不警告
+        self.assertIn("建議顯存 8 GB", hw.vram_warning(7.4, 8, 8192, "q8_0", 99, four))
+        self.assertIn("Context", hw.vram_warning(3.2, 4, 65536, "none", 99, four))
+        self.assertEqual(hw.vram_warning(7.4, 8, 8192, "q8_0", 0, four), "")      # 全部用 CPU
+        self.assertEqual(hw.vram_warning(7.4, 8, 8192, "q8_0", 99, {"gpus": []}), "")
+
+    def test_location_layering(self):
+        g = self.game
+        seen = {}
+
+        class LLM(FakeJsonLLM):
+            def stream(self, msgs, sampling, on_token, stop=None):
+                seen["msgs"] = msgs
+                return "故事。"
+        g.llm = LLM()
+        g.cfg["game"]["memory"]["full_locations_max"] = 100
+        g.play("", lambda t: None, forced=self.forced())
+        self.assertNotIn("【附近地點】", seen["msgs"][-1]["content"])
+        g.cfg["game"]["memory"]["full_locations_max"] = 1
+        g.play("", lambda t: None, forced=self.forced())
+        here = g.scen.locations[g.state["location"]]
+        self.assertIn("【附近地點】", seen["msgs"][-1]["content"])
+        self.assertIn(here["desc"][:20], seen["msgs"][-1]["content"])
+        self.assertNotIn(here["desc"][:20], seen["msgs"][0]["content"])          # 系統 prompt 只有名稱
+
+    def test_over_budget_compresses_early(self):
+        g = self.game
+        g.cfg["game"]["memory"].update(recent_turns=6, summary_chunk=2)
+        for _ in range(4):
+            g.play("", lambda t: None, forced=self.forced())
+        g.cfg["server"]["ctx_size"] = 3000                                       # 預算很小：要略去舊原文
+        g.play("", lambda t: None, forced=self.forced())
+        trimmed = g.turns[-1].get("trimmed", [])
+        self.assertTrue(any("提早壓縮" in t for t in trimmed), trimmed)
+        self.assertTrue(g._early_chunk)
+        g.llm = FakeJsonLLM({"summary": "早一點壓縮", "threads_resolved": [], "threads_new": [], "errors": []})
+        g._maybe_summarize(); g.wait_memory()
+        self.assertEqual([(s["from"], s["to"]) for s in g.sections], [(0, 2)])  # 視窗還沒滿 6＋2 就先壓縮
+        self.assertFalse(g._early_chunk)
+
+    def test_input_modes(self):
+        from game_prompts import build_intent_request
+        g = self.game
+        _, _, opts = build_intent_request(g.scen, g.state, "你好", "", mode="say")
+        other = g.scen.builtin("other")["id"]
+        for a, refs in opts.items():
+            if a != other:
+                self.assertTrue(refs and all(r.startswith("npc:") for r in refs), (a, refs))
+        g.llm = FakeJsonLLM()
+        intent = g.parse_intent("她輕聲哼起歌", mode="narrate")
+        self.assertEqual((intent["action"], intent["source"]), (other, "narrate"))
+        self.assertEqual(g.llm.calls, [])                                         # 敘事模式不呼叫模型
+
+    def test_progress_flags_and_quests(self):
+        import game_suggest as sug
+        g = self.game
+        ev = {"id": "x", "when": "flags.test_flag and player.武勇 >= 1"}
+        self.assertEqual(sug.event_progress(g.scen, g.state, ev), 0.0)
+        g.state["flags"]["test_flag"] = True
+        self.assertEqual(sug.event_progress(g.scen, g.state, ev), 1.0)
+        q = g.scen.quests[0]
+        ev = {"id": "y", "when": f"quests.{q['id']}.status == 'done'"}
+        g.state.setdefault("quests", {})[q["id"]] = {"status": "active", "stage": 0, "deadline": None}
+        self.assertEqual(sug.event_progress(g.scen, g.state, ev), 0.0)
+        if len(q["stages"]) > 1:
+            g.state["quests"][q["id"]]["stage"] = 1
+            self.assertAlmostEqual(sug.event_progress(g.scen, g.state, ev), 1 / len(q["stages"]))
+
+    def test_intent_eval_collect(self):
+        import tool_intent_eval as ev
+        g = self.game
+        g.play("我四處看看", lambda t: None, forced=self.forced())
+        g.turns[1]["intent"]["source"] = "llm"
+        tmp = _paths.temp_dir(self)
+        save = g.save(tmp / "eval.json")
+        cases = tmp / "intent_cases.json"
+        self.assertEqual(ev.collect(save, cases), 1)
+        self.assertEqual(ev.collect(save, cases), 0)                              # 同一回合不重複收
+        c = ev.load_cases(cases)[0]
+        self.assertEqual((c["input"], c["expected"]), ("我四處看看", None))
+        self.assertIn("location", c["state"])

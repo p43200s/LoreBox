@@ -606,10 +606,11 @@ function renderPresets() {
 
 function applyPreset(p) {
   const form = $("#env-form");
-  for (const f of byTab("params")) {
-    if (!(f.key in p.values)) continue;
-    setField(f, form.elements[f.key], p.values[f.key]);
-    if (p.values[f.key] !== f.value) pending[f.key] = p.values[f.key];
+  for (const [key, value] of Object.entries(p.values)) {   // 檔次也帶記憶參數與劇情建議（遊戲分頁的欄位不在這個表單）
+    const f = fieldOf(key);
+    if (!f) continue;
+    if (form.elements[key]) setField(f, form.elements[key], value);
+    if (value !== f.value) pending[key] = value;
   }
   if (!env.params_done) pending["setup.params_done"] = true;
   saver.later("config", writePending, 0);

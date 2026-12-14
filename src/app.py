@@ -105,7 +105,7 @@ import webbrowser  # noqa: E402
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
 
 from game_game import Game  # noqa: E402
-from game_prompts import OUTCOME_TEXT  # noqa: E402
+from game_prompts import INPUT_MODES, OUTCOME_TEXT  # noqa: E402
 from game_rules import (InvalidAction, RuleError, actions_now, dice_rules, learned_skills,  # noqa: E402
                         is_temporary, make_ref, mode_name, option_name, success_chance, summon_block, target_name,
                         target_options, visible, with_item_options)
@@ -425,15 +425,30 @@ class App:
                                "message": f"尚未安裝 {missing}（{appinfo.short_path(self.bin_dir)}）。請到主選單的「環境設定」安裝。"}
                 log(self.engine["message"])
                 return
+            warn = self._vram_warning()
+            if warn:
+                log(f"顯存警告：{warn}")
             self.server.start(on_status=status)
             self.llm = LLMClient(self.server.port, timeout=float(self.running_server.get("request_timeout", 180)),
                                  no_think=bool(self.running_server.get("disable_thinking", True)))
             if self._game:
                 self._game.llm = self.llm
-            self.engine = {"state": "ready", "message": "模型已就緒"}
+            self.engine = {"state": "ready", "message": "模型已就緒", **({"warning": warn} if warn else {})}
         except ServerError as e:
             self.engine = {"state": "error", "message": str(e)}
             log(f"引擎啟動失敗：{e}")
+
+    def _vram_warning(self) -> str:
+        """載入前估算顯存（模型檔大小、context、KV 量化），比對偵測到的顯示卡與模型目錄的 vram_min。"""
+        try:
+            sc = self.running_server or {}
+            size = self.server.model_path.stat().st_size / 1024 ** 3
+            entry = next((m for m in models.load_default() + models.load_user()
+                          if m.get("file") == self.server.model_path.name), {})
+            return hardware.vram_warning(size, entry.get("vram_min"), int(sc.get("ctx_size", 16384)),
+                                         str(sc.get("kv_cache_quant", "q8_0")), int(sc.get("gpu_layers", 99)))
+        except Exception:   # noqa: BLE001  估算失敗不影響載入
+            return ""
 
     def restart_engine(self) -> None:
         """停掉 llama-server，背景以目前設定重新載入。等目前的回合與摘要結束後才停。"""
@@ -1515,7 +1530,10 @@ class Handler(BaseHTTPRequestHandler):
                         text = text or f"（{body.get('label') or body['action']}）"
                     if not text:
                         raise InvalidAction("請輸入行動")
-                    rec = g.play(text, on_token, forced=forced, stop=stop, defer_memory=True,
+                    mode = str(body.get("mode") or "act")
+                    if mode not in INPUT_MODES:
+                        raise InvalidAction(f"不認得的輸入模式「{mode}」")
+                    rec = g.play(text, on_token, forced=forced, stop=stop, defer_memory=True, mode=mode,
                                  before_narrate=lambda r: send({"type": "verdict", "turn": turn_view(r)}))
                 # 回合已經定案：之後產生建議、整理記憶、存檔時，別的讀取請求拿回合結束後的畫面
                 app.view()

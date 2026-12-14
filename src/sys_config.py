@@ -54,6 +54,10 @@ FIELDS = [
      "min": 100, "max": 5000, "step": 100},
     {"key": "game.memory.chronicle_entries", "group": "長期記憶", "label": "大事記條數", "type": "int", "min": 0, "max": 100},
     {"key": "game.memory.lore_scan_turns", "group": "長期記憶", "label": "世界書掃描回合數", "type": "int", "min": 0, "max": 20},
+    {"key": "game.memory.full_cards_max", "group": "長期記憶", "label": "人物分層門檻", "type": "int", "min": 0, "max": 50,
+     "note": "人物多於這個數目時，系統 Prompt 只放一行簡介，在場人物才給完整資料"},
+    {"key": "game.memory.full_locations_max", "group": "長期記憶", "label": "地點分層門檻", "type": "int", "min": 0, "max": 100,
+     "note": "地點多於這個數目時，系統 Prompt 只放名稱，附近地點的描述放每回合訊息"},
     {"key": "game.memory.review", "group": "長期記憶", "label": "節檢查 AI 新增的事物", "type": "choice",
      "options": [["ai", "由模型判定（程式做最後決定）"], ["touched", "只看互動紀錄（小模型判定不好時）"]],
      "note": "沒互動過的新事物：由模型判斷要不要留；或經過一節就刪除"},
@@ -93,28 +97,29 @@ for _k in ("ui.font", "ui.story_font"):
     FIELDS_BY_KEY[_k]["options"] = [[f[0], f[1]] for f in FONTS]
 FIELD_MAP = FIELDS_BY_KEY
 
-# 硬體檔次的參數推薦值。models 是預設模型清單中建議的模型檔（依序，第一個是首選）
+# 硬體檔次的參數推薦值（模型參數＋記憶參數與劇情建議：4G 與 CPU 縮小原文視窗、劇情建議改手動，少一次呼叫）。
+# models 是預設模型清單中建議的模型檔（依序，第一個是首選）
 PRESETS = [
     {"id": "cpu", "label": "CPU", "desc": "沒有獨立顯示卡：全部用處理器運算，速度慢，只適合最小的模型（需要 8 GB 以上記憶體）",
-     "values": {"server.gpu_layers": 0, "server.ctx_size": 8192, "server.kv_cache_quant": "q8_0", "server.flash_attn": True},
+     "values": {"server.gpu_layers": 0, "server.ctx_size": 8192, "server.kv_cache_quant": "q8_0", "server.flash_attn": True, "game.memory.recent_turns": 3, "game.memory.summary_chunk": 3, "game.suggestions": "manual"},
      "models": ["gemma-4-E2B-it-Q4_K_M.gguf", "gemma-4-E2B-it-uncensored-Q4_K_M.gguf"]},
     {"id": "4g", "label": "4G", "desc": "顯存 4 GB（例如 GTX 1650、RTX 3050 筆電）",
-     "values": {"server.gpu_layers": 99, "server.ctx_size": 8192, "server.kv_cache_quant": "q8_0", "server.flash_attn": True},
+     "values": {"server.gpu_layers": 99, "server.ctx_size": 8192, "server.kv_cache_quant": "q8_0", "server.flash_attn": True, "game.memory.recent_turns": 3, "game.memory.summary_chunk": 3, "game.suggestions": "manual"},
      "models": ["gemma-4-E2B-it-Q4_K_M.gguf", "gemma-4-E2B-it-uncensored-Q4_K_M.gguf"]},
     {"id": "8g", "label": "8G", "desc": "顯存 6～8 GB（例如 RTX 2060、3060 Ti、4060）",
-     "values": {"server.gpu_layers": 99, "server.ctx_size": 16384, "server.kv_cache_quant": "q8_0", "server.flash_attn": True},
+     "values": {"server.gpu_layers": 99, "server.ctx_size": 16384, "server.kv_cache_quant": "q8_0", "server.flash_attn": True, "game.memory.recent_turns": 6, "game.memory.summary_chunk": 4, "game.suggestions": "auto"},
      "models": ["gemma-4-E4B-it-UD-Q4_K_XL.gguf", "Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf"]},
     {"id": "12g", "label": "12G", "desc": "顯存 12 GB（例如 RTX 3060 12G、4070）",
-     "values": {"server.gpu_layers": 99, "server.ctx_size": 16384, "server.kv_cache_quant": "q8_0", "server.flash_attn": True},
+     "values": {"server.gpu_layers": 99, "server.ctx_size": 16384, "server.kv_cache_quant": "q8_0", "server.flash_attn": True, "game.memory.recent_turns": 6, "game.memory.summary_chunk": 4, "game.suggestions": "auto"},
      "models": ["gemma-4-12b-it-UD-Q4_K_XL.gguf", "gemma4_12b_abliterated_Q4_K_M.gguf"]},
     {"id": "16g", "label": "16G", "desc": "顯存 16 GB（例如 RTX 4060 Ti 16G、4070 Ti Super、4080）",
-     "values": {"server.gpu_layers": 99, "server.ctx_size": 32768, "server.kv_cache_quant": "none", "server.flash_attn": True},
+     "values": {"server.gpu_layers": 99, "server.ctx_size": 32768, "server.kv_cache_quant": "none", "server.flash_attn": True, "game.memory.recent_turns": 6, "game.memory.summary_chunk": 4, "game.suggestions": "auto"},
      "models": ["gemma-4-12b-it-UD-Q4_K_XL.gguf", "gemma4_12b_abliterated_Q4_K_M.gguf"]},
     {"id": "24g", "label": "24G", "desc": "顯存 24 GB（例如 RTX 3090、4090）",
-     "values": {"server.gpu_layers": 99, "server.ctx_size": 32768, "server.kv_cache_quant": "q8_0", "server.flash_attn": True},
+     "values": {"server.gpu_layers": 99, "server.ctx_size": 32768, "server.kv_cache_quant": "q8_0", "server.flash_attn": True, "game.memory.recent_turns": 6, "game.memory.summary_chunk": 4, "game.suggestions": "auto"},
      "models": ["gemma-4-26B-A4B-it-UD-Q4_K_XL.gguf", "gemma-4-26B-A4B-it-abliterated.Q4_K_M.gguf"]},
     {"id": "32g", "label": "32G 以上", "desc": "顯存 32 GB 以上（例如 RTX 5090）",
-     "values": {"server.gpu_layers": 99, "server.ctx_size": 65536, "server.kv_cache_quant": "none", "server.flash_attn": True},
+     "values": {"server.gpu_layers": 99, "server.ctx_size": 65536, "server.kv_cache_quant": "none", "server.flash_attn": True, "game.memory.recent_turns": 6, "game.memory.summary_chunk": 4, "game.suggestions": "auto"},
      "models": ["gemma-4-26B-A4B-it-UD-Q4_K_XL.gguf", "gemma-4-26B-A4B-it-abliterated.Q4_K_M.gguf",
                 "Qwen4-35B-A3B-Q4_K_M.gguf", "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf"]},
 ]

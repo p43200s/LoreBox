@@ -25,7 +25,7 @@ import game_suggest as sug
 import sys_appinfo as appinfo
 import sys_saves as saves
 from game_prompts import (build_intent_request, build_narrator_messages, build_turn_message, foreshadow_text, guard_go,
-                          layered, normalize_intent, normalize_item, other_action_id, plain_narration,
+                          layered, locations_layered, nearby_text, normalize_intent, normalize_item, other_action_id, plain_narration,
                           present_cards_text, trim_to_sentence)
 from game_rules import InvalidAction, resolve
 from game_scenario import Scenario, effect_target, is_tag, load_scenario, narration_settings
@@ -62,6 +62,7 @@ class Game:
         self.suggestions: list[dict] = []
         self.last_suggest_info: dict = {}
         self._mem_lock = threading.Lock()
+        self._early_chunk = False   # 說書人 prompt 超出預算、略去了舊原文：下次背景摘要不等視窗滿就先壓縮
         self._mem_thread: threading.Thread | None = None
         # 撤回的回合（最近撤回的在最後）與撤回前的摘要，給「重做」用；任何其他改變都會清空。不寫進存檔
         self.redo_stack: list[dict] = []
@@ -90,8 +91,13 @@ class Game:
             return ex["id"]
         return action
 
-    def parse_intent(self, text: str) -> dict:
+    def parse_intent(self, text: str, mode: str = "act") -> dict:
+        """mode：act 行動（一般解析）、say 對話（候選只有以在場人物為對象的行動，有交談焦點時鎖定焦點）、
+        narrate 敘事（玩家只是在寫故事：不呼叫模型，當作「其他」）。"""
         other = other_action_id(self.scen)
+        if mode == "narrate":
+            keep = next((f"npc:{c}" for c in self.state.get("focus", []) if c in self.state["npcs"]), "self")
+            return {"action": other, "target": keep, "source": "narrate", "note": "敘事模式：不解析行動"}
         if self.llm is None:
             return {"action": other, "target": "self", "source": "offline", "note": "無 AI 模式請點選行動"}
         if not nar.can_json(self.llm):   # 手動拋接：意圖用左鍵行動或行動清單，直接打字的當作「其他」
@@ -99,7 +105,7 @@ class Game:
                     "note": "手動拋接模式不解析輸入，沒有點選行動時當作「其他」"}
         msgs, schema, options = build_intent_request(
             self.scen, self.state, text, self.turns[-1]["narration"],
-            with_reason=bool(self.cfg.get("game", {}).get("intent_reason", False)))
+            with_reason=bool(self.cfg.get("game", {}).get("intent_reason", False)), mode=mode)
         try:
             raw = self.llm.complete_json(msgs, schema, self.cfg["sampling"]["intent"])
             action, target, note = normalize_intent(raw, options, self.state, other)
@@ -114,7 +120,8 @@ class Game:
 
     def play(self, text: str, on_token: Callable[[str], None], forced: dict | None = None,
              stop: threading.Event | None = None,
-             before_narrate: Callable[[dict], None] | None = None, defer_memory: bool = False) -> dict:
+             before_narrate: Callable[[dict], None] | None = None, defer_memory: bool = False,
+             mode: str = "act") -> dict:
         """執行一回合。forced={"action": 行動 id, "target": 對象 ref, "item": 物品 id（組合互動，選填）}
         可跳過 LLM 意圖解析（指令模式、點選選單）。
         before_narrate(record) 在裁定完成、敘事開始前呼叫（UI 可先顯示擲骰結果）。
@@ -132,7 +139,7 @@ class Game:
             at = self._at(self.state)
             # 先讓送客的人離開、安排出場的人到，意圖解析才認得目前在場的人
             arrivals = rules.process_send_offs(self.scen, self.state) + rules.process_summons(self.scen, self.state)
-            intent = dict(forced, source="command") if forced else self.parse_intent(text)
+            intent = dict(forced, source="command") if forced else self.parse_intent(text, mode)
             intent["target"] = intent.get("target") or "self"
             seed = random.randrange(2**31)
             result = resolve(self.scen, self.state, intent["action"], intent["target"], random.Random(seed),
@@ -217,6 +224,8 @@ class Game:
         剛解鎖的秘密不會被裁掉。裁掉了什麼記在 record["trimmed"]，除錯面板看得到。"""
         mc, scen, st = self.mem_cfg, self.scen, self.state
         layer = layered(scen, st, mc["full_cards_max"])
+        loc_layer = locations_layered(scen, mc["full_locations_max"])
+        nearby = nearby_text(scen, st) if loc_layer else ""
         cards = present_cards_text(scen, st, layer)
         forced = set(record["result"].get("revealed", []))
         lore = list(lore)
@@ -231,8 +240,8 @@ class Game:
             turn_msg = build_turn_message(
                 scen, st, record["input"], record["result"],
                 chronicle=mem.format_chronicle(st, n_chron), lore=mem.format_lore(lore),
-                cards=cards, absent_only=absent_only, foreshadow=foreshadow)
-            return build_narrator_messages(scen, st, self.nsfw, window, self.summary, turn_msg, layer)
+                cards=cards, absent_only=absent_only, foreshadow=foreshadow, nearby=nearby)
+            return build_narrator_messages(scen, st, self.nsfw, window, self.summary, turn_msg, layer, loc_layer)
 
         while True:
             msgs = build()
@@ -249,8 +258,12 @@ class Game:
                 absent_only = {c for c in st["npcs"] if st["npcs"][c]["name"] in scan}
                 trimmed.append("不在場人物只列最近提到的")
             elif len(window) > 1:
-                window = window[1:]
-                trimmed.append("略去一回合舊原文")
+                # 一次略去一整段（summary_chunk 回合）並提早壓縮成一節：之後幾回合的前綴不變，prompt cache 才能命中
+                # （逐回合各裁一回合的話，每回合前綴都不同，快取每回合都失效）
+                n = min(mc["summary_chunk"], len(window) - 1)
+                window = window[n:]
+                trimmed.append(f"略去 {n} 回合舊原文（提早壓縮成一節）")
+                self._early_chunk = True
             else:
                 trimmed.append("已無可縮減的內容")
                 break
@@ -600,9 +613,10 @@ class Game:
         if not nar.can_json(self.llm):
             return
         mc = self.mem_cfg
-        rng = mem.pending_chunk(len(self.turns), self.sections, mc)
+        rng = mem.pending_chunk(len(self.turns), self.sections, mc, early=self._early_chunk)
         if not rng:
             return
+        self._early_chunk = False
         start, end = rng
         chunk = copy.deepcopy(self.turns[start:end])
         created = copy.deepcopy(self._chunk_created(chunk))

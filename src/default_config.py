@@ -65,6 +65,8 @@ DATA = {
             "chronicle_entries": 12,
             "lore_scan_turns": 2,
             "lore_max_entries": 4,
+            "full_cards_max": 6,
+            "full_locations_max": 8,
             "review": "ai",
         },
         "nsfw": False,

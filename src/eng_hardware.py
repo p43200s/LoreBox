@@ -147,6 +147,35 @@ def recommend(hw: dict) -> dict:
 _cache: dict | None = None
 
 
+KV_FACTOR = {"none": 1.0, "q8_0": 0.53, "q4_0": 0.28}
+
+
+def estimate_vram(model_gb: float, ctx: int, kv_quant: str) -> float:
+    """粗估載入模型需要的顯存（GB）：模型檔＋KV 快取（依 context 長度與量化）＋計算緩衝。
+    係數以 Gemma 4 E2B 在 4 GB 顯示卡（context 8192、q8_0）可以順跑為準。"""
+    per_1k = 0.02 + 0.008 * model_gb   # 每 1024 tokens 的 KV 快取（f16；小模型多半有 GQA，粗估）
+    return round(model_gb + ctx / 1024 * per_1k * KV_FACTOR.get(kv_quant, 1.0) + 0.3, 1)
+
+
+def vram_warning(model_gb: float, vram_min: float | None, ctx: int, kv_quant: str, gpu_layers: int,
+                 hw: dict | None = None) -> str:
+    """載入模型前的顯存警告（沒有問題或偵測不到顯示卡時是空字串）。"""
+    if gpu_layers <= 0 or model_gb <= 0:
+        return ""
+    gpus = (hw if hw is not None else detect()).get("gpus") or []
+    best = max(gpus, key=lambda g: g.get("vram_gb", 0), default=None)
+    if not best or not best.get("vram_gb"):
+        return ""
+    vram = best["vram_gb"]
+    need = estimate_vram(model_gb, ctx, kv_quant)
+    if vram_min and vram < vram_min:
+        return f"這個模型建議顯存 {vram_min:g} GB 以上，偵測到的顯示卡只有 {vram:g} GB：可能載入失敗或很慢，建議換小一點的模型"
+    if need > vram * 0.97:
+        return (f"估計需要約 {need:g} GB 顯存（模型＋{ctx} tokens 的 context），偵測到 {vram:g} GB：可能載入失敗或很慢，"
+                "可以調低 Context 長度、開啟 KV 快取量化，或調低 GPU 層數")
+    return ""
+
+
 def detect(refresh: bool = False) -> dict:
     """偵測硬體（結果會快取）：{gpus: [{name, vram_gb, vendor, driver?}], ram_gb, cpu, threads, recommend}。"""
     global _cache
