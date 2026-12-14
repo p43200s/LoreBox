@@ -380,7 +380,7 @@ class CLI:
         if self.game.upgraded_from:
             self.out(f"（舊格式存檔第 {self.game.upgraded_from} 版，已自動升級；原檔備份為 .bak）")
         if self.game.load_notes:
-            self.out("（世界設定在這局上次存檔後改過：" + "；".join(self.game.load_notes) + "）")
+            self.out("（" + "\n".join(self.game.load_notes) + "）")
         self.out(self.status_line())
 
 
@@ -421,7 +421,7 @@ def main() -> int:
     if not sid:   # 設定沒有指定劇本：用第一個載入得了的
         for cand in available:
             try:
-                load_scenario(DATA, cand)
+                load_scenario(DATA, cand, strict=False)
             except (ValueError, FileNotFoundError):
                 continue
             sid = cand
@@ -430,7 +430,7 @@ def main() -> int:
         print(f"找不到劇本「{sid}」。可用劇本：{', '.join(available) or '無'}")
         return 1
     try:
-        scen = load_scenario(DATA, sid)
+        scen = load_scenario(DATA, sid, strict=False)
     except (ValueError, FileNotFoundError) as e:
         print(e)
         return 1
@@ -453,7 +453,7 @@ def main() -> int:
         try:
             game = Game.load(AUTOSAVE, DATA, llm, cfg)
             if game.load_notes:
-                print("世界設定在這局上次存檔後改過：" + "；".join(game.load_notes))
+                print("\n".join(game.load_notes))
         except Exception as e:   # 原檔改名保留，不會被新局的自動存檔蓋掉
             kept = SAVES / f"autosave.讀取失敗-{time.strftime('%Y%m%d-%H%M%S')}.json"
             AUTOSAVE.replace(kept)

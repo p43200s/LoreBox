@@ -14,7 +14,7 @@ world／劇本的 items.json（劇本專屬的是 scn_<劇本>__items.json）：
 import re
 from collections.abc import Mapping
 
-from game_scenario import ID_PAT, ITEM_KEYS, Scenario, check_keys
+from game_scenario import ID_PAT, ITEM_KEYS, Scenario, check_keys, _Guard
 
 INV_REF = re.compile(rf"\binv\.({ID_PAT})")
 
@@ -86,12 +86,13 @@ def validate(scen: Scenario, errors: list[str]) -> None:
     field_ids = {f["id"] for f in scen.field_defs("item")}
     for iid, it in cat.items():
         where = f"物品「{it['name']}」"
-        check_keys(it, ITEM_KEYS, where, errors)
-        if "hidden" in it and not isinstance(it["hidden"], bool):
-            errors.append(f"{where}：hidden 必須是 true 或 false")
-        for k in it.get("fields") or {}:
-            if k not in field_ids:
-                errors.append(f"{where}：欄位「{k}」未在 world.json 的 fields.item 中定義")
+        with _Guard(errors, where, ("item", iid), scen):
+            check_keys(it, ITEM_KEYS, where, errors)
+            if "hidden" in it and not isinstance(it["hidden"], bool):
+                errors.append(f"{where}：hidden 必須是 true 或 false")
+            for k in it.get("fields") or {}:
+                if k not in field_ids:
+                    errors.append(f"{where}：欄位「{k}」未在 world.json 的 fields.item 中定義")
     starts = [("劇本的 start.items", scen.meta.get("start", {}).get("items", {}))]
     starts += [(f"劇本的 playable「{p['id']}」的 items", p["items"]) for p in scen.playable if "items" in p]
     for where, inv in starts:
@@ -99,13 +100,26 @@ def validate(scen: Scenario, errors: list[str]) -> None:
             errors.append(f"{where} 必須是 {{物品id: 數量}}")
             continue
         for iid, n in inv.items():
-            if iid not in cat:
-                errors.append(f"{where}：沒有物品「{iid}」")
-            if not (isinstance(n, int) and n >= 0):
-                errors.append(f"{where}：「{iid}」的數量必須是非負整數")
-    # 行動、事件、關鍵字、出口與環境物條件中引用的 inv.<id> 都必須是已定義的物品（提早抓到錯字）
-    text = json.dumps([scen.actions, scen.events, scen.keywords,
-                       [[loc.get("exits"), loc.get("objects")] for loc in scen.locations.values()],
-                       scen.meta.get("endings", []), list(scen.modes.values())], ensure_ascii=False)
-    for iid in sorted(set(INV_REF.findall(text)) - set(cat)):
-        errors.append(f"運算式或效果引用了未定義的物品「inv.{iid}」")
+            with _Guard(errors, where, ("start_item", iid), scen):
+                if iid not in cat:
+                    errors.append(f"{where}：沒有物品「{iid}」")
+                if not (isinstance(n, int) and n >= 0):
+                    errors.append(f"{where}：「{iid}」的數量必須是非負整數")
+    # 行動、事件、關鍵字、出口與環境物條件中引用的 inv.<id> 都必須是已定義的物品（提早抓到錯字）；
+    # 每個項目各自檢查，錯誤屬於那個項目（模式是世界設定，錯了不能略過）
+    owned = ([(("action", a["id"]), f"行動「{a['name']}」", a) for a in scen.actions]
+             + [(("event", x["id"]), f"事件「{x['name']}」", x) for x in scen.events]
+             + [(("keyword", x["id"]), f"關鍵字「{x['name']}」", x) for x in scen.keywords]
+             + [(("ending", x.get("id")), f"結局「{x.get('name')}」", x) for x in scen.meta.get("endings", [])
+                if isinstance(x, dict)]
+             + [(None, f"模式「{m.get('name')}」", m) for m in scen.modes.values()])
+    for lid, loc in scen.locations.items():
+        owned += [(("exit", lid, i), f"地點「{lid}」 的 exits[{i}]", x) for i, x in enumerate(loc.get("exits") or [])]
+        owned += [(("object", lid, o.get("id")), f"地點「{lid}」 的環境物「{o.get('name')}」", o)
+                  for o in loc.get("objects") or [] if isinstance(o, dict)]
+    for owner, where, obj in owned:
+        missing = sorted(set(INV_REF.findall(json.dumps(obj, ensure_ascii=False))) - set(cat))
+        if missing:
+            with _Guard(errors, where, owner, scen):
+                for iid in missing:
+                    errors.append(f"{where}：運算式或效果引用了未定義的物品「inv.{iid}」")

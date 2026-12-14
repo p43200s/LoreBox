@@ -102,6 +102,67 @@ class ValidationRobustnessTest(unittest.TestCase):
         self.assertTrue(any(f"事件「{world_event['name']}」" in w and "取代" in w for w in scenario_warnings(scen)))
 
 
+class LenientLoadTest(unittest.TestCase):
+    """遊玩模式（strict=False）：有錯的項目停用並提示，其餘照常可玩；停用後引用它的項目跟著停用；
+    不屬於任何單一項目的錯誤（開場地點、主角）仍然不能開局。工坊與測試用的 strict 模式照舊列出所有錯誤。"""
+
+    def setUp(self):
+        self.data = _paths.copy_data(self)
+
+    def load(self):
+        return load_scenario(self.data, SID, strict=False)
+
+    def test_clean_world_has_no_notes(self):
+        self.assertEqual(self.load().disabled, [])
+
+    def test_broken_event_is_disabled(self):
+        edit(self.data, "events.json", lambda xs: xs + [{"name": "壞掉的事件", "when": "1 +", "fact": "x"}])
+        with self.assertRaises(ValueError):
+            load_scenario(self.data, SID)   # strict：照舊拒絕
+        scen = self.load()
+        self.assertNotIn("壞掉的事件", [e["name"] for e in scen.events])
+        self.assertIn("火蜥蜴來援", [e["name"] for e in scen.events])
+        self.assertTrue(any("壞掉的事件" in n and n.startswith("已停用") for n in scen.disabled))
+
+    def test_cascade_from_disabled_item(self):
+        """物品有錯被停用 → 引用 inv.金幣 的行動也停用；沒引用的行動照常。"""
+        edit(self.data, "items.json", lambda xs: [{**x, "沒有這個欄位": 1} if x["name"] == "金幣" else x for x in xs])
+        scen = self.load()
+        names = [a["name"] for a in scen.actions]
+        self.assertNotIn("喝酒請客", names)
+        self.assertIn("請教劍術", names)
+        self.assertNotIn("金幣", [i["name"] for i in scen.items])
+        text = "\n".join(scen.disabled)
+        self.assertIn("物品「金幣」", text)
+        self.assertIn("行動「喝酒請客」", text)
+
+    def test_only_the_broken_exit_is_removed(self):
+        edit(self.data, "loc_村莊廣場.json", lambda loc: loc["exits"].append({"to": "不存在的地方"}))
+        scen = self.load()
+        self.assertIn("村莊廣場", scen.locations)
+        self.assertEqual([x["to"] for x in scen.locations["村莊廣場"]["exits"]], ["神殿", "北門哨站"])
+
+    def test_broken_character_disabled_with_references(self):
+        """配角人物卡有錯被停用；playable 不受影響時照常開局。"""
+        edit(self.data, "chr_霍格.json", lambda c: {**c, "schedule": {"default": "沒有這個地點"}})
+        scen = self.load()
+        self.assertNotIn("霍格", scen.characters)
+        self.assertTrue(any("霍格" in n for n in scen.disabled))
+
+    def test_fatal_errors_still_refuse(self):
+        edit(self.data, SCN, lambda m: {**m, "start": {**m["start"], "location": "不存在的地方"}})
+        with self.assertRaises(ValueError) as cm:
+            self.load()
+        self.assertIn("無法略過", str(cm.exception))
+
+    def test_game_shows_notes_once(self):
+        from game_game import Game
+        import sys_appinfo as appinfo
+        edit(self.data, "events.json", lambda xs: xs + [{"name": "壞掉的事件", "when": "1 +", "fact": "x"}])
+        g = Game(self.load(), None, appinfo.default_config())
+        self.assertTrue(any("壞掉的事件" in n for n in g.load_notes))
+
+
 class CardRefsTest(unittest.TestCase):
     def test_temporary_objects(self):
         """暫時物件被回收後 id 可能被重用：快取不能把舊物件的結果給新物件。"""

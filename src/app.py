@@ -176,7 +176,7 @@ def scenario_catalog() -> list[dict]:
         item = {"id": sid, "name": name, "playable": [], "world": wid, "world_name": worlds[wid][0],
                 "world_text": worlds[wid][1], "title": titles[sid]}
         try:
-            scen = load_scenario(DATA, sid)
+            scen = load_scenario(DATA, sid, strict=False)
             item["title"] = scen.name
             item["description"] = scen.meta.get("description", "")
             item["opening"] = scen.meta.get("opening", "")
@@ -215,7 +215,7 @@ def next_chapters(scen, protagonist: str) -> list[dict]:
         if sid == scen.id or not sid.startswith(scen.world_id + "."):
             continue
         try:
-            nxt = load_scenario(DATA, sid)
+            nxt = load_scenario(DATA, sid, strict=False)
         except (ValueError, FileNotFoundError):
             continue
         if me in (nxt.meta.get("continues") or []):
@@ -368,7 +368,7 @@ class App:
                 continue
             tried.add(sid)
             try:
-                g = Game(load_scenario(DATA, sid), None, self.cfg)
+                g = Game(load_scenario(DATA, sid, strict=False), None, self.cfg)
             except Exception as e:   # 這個劇本有錯誤：試下一個
                 errors.append(f"{sid}：{load_error_text(e)}")
                 continue
@@ -1365,7 +1365,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not lp.is_file() or lp.resolve().parent != LEGACY.resolve():
                     return self.error("找不到這份傳承")
                 legacy = game_export.read_legacy(lp)
-            app.game = Game(load_scenario(DATA, sid), app.llm, app.cfg, protagonist=body.get("protagonist") or "",
+            app.game = Game(load_scenario(DATA, sid, strict=False), app.llm, app.cfg, protagonist=body.get("protagonist") or "",
                             player_name=clean_name(body.get("player_name")), legacy=legacy)
             app.load_problem = ""
             return self.send_json(app.view())

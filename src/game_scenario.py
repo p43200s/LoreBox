@@ -271,6 +271,8 @@ class Scenario:
     enemies: dict[str, dict] = field(default_factory=dict)        # 敵人範本：id -> 定義（世界＋劇本）
     overrides: list[str] = field(default_factory=list)   # 劇本取代了世界同名的項目（「事件「新事件」」），給工坊提醒
     fingerprint: str = ""   # 這個劇本讀到的世界檔內容的雜湊（存檔記下，讀檔時判斷世界有沒有改過）
+    disabled: list[str] = field(default_factory=list)   # 遊玩模式（strict=False）停用的項目與原因，開局時提示玩家
+    _owners: dict = field(default_factory=dict, repr=False)   # 驗證錯誤的索引 -> 所屬項目（見 _Guard、_prune）
     _refs_cache: dict = field(default_factory=dict, repr=False)
     _calendar: Calendar | None = field(default=None, repr=False)
 
@@ -601,17 +603,20 @@ def _parse_fields(raw, errors: list[str]) -> dict[str, list[dict]]:
     return {g: _named(assign_ids(raw.get(g, []), f"world.json fields.{g}", errors)) for g in ("location", "item")}
 
 
-def load_scenario(data_dir: Path, scenario_id: str, all_characters: bool = False) -> Scenario:
+def load_scenario(data_dir: Path, scenario_id: str, all_characters: bool = False, strict: bool = True) -> Scenario:
     """all_characters：忽略 cast，讓世界的所有人物都出場（工坊用來檢查沒有出場的人物卡）。
-    劇本有錯誤時丟出 ValueError（列出所有錯誤）；找不到世界或劇本時丟出 FileNotFoundError。"""
+    strict（工坊、測試）：有任何錯誤就丟出 ValueError（列出所有錯誤）。
+    strict=False（遊玩）：有錯的行動、事件、結局、關鍵字、人物、關係、地點、出口、環境物、物品、招式、敵人
+    停用並記在 scen.disabled，其餘照常載入；只有不屬於任何單一項目的錯誤（世界設定、劇本設定、主角）才丟出 ValueError。
+    找不到世界或劇本時丟出 FileNotFoundError。"""
     try:
-        return _load_scenario(data_dir, scenario_id, all_characters)
+        return _load_scenario(data_dir, scenario_id, all_characters, strict)
     except (TypeError, AttributeError, KeyError, IndexError) as ex:   # 型別不對的內容讓載入器本身出錯
         raise ValueError(f"劇本「{scenario_id}」的格式有錯誤，無法載入：有欄位的型別不對"
                          f"（例如該寫物件、陣列的地方寫成了文字或數字）（{type(ex).__name__}：{ex}）") from ex
 
 
-def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool) -> Scenario:
+def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool, strict: bool = True) -> Scenario:
     world_id, sub = split_scenario_id(scenario_id)
     worlds = data_dir / "worlds"
     wroot = worlds / world_id
@@ -708,10 +713,68 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool) -> Sc
     scen = Scenario(scenario_id, wroot, meta, sheet, actions, events, characters, keywords, errors,
                     world_id=world_id, world=world, relations=relations, items=items, modes=modes, fields=fields,
                     factions=factions, moves=moves, enemies=enemies, fingerprint=r.fingerprint(), overrides=overrides)
+    if not strict:
+        _validate_lenient(scen, sc)
+        return scen
     _validate(scen, sc)   # 載入階段有錯也照樣檢查，錯誤一次列完
     if scen.errors:
         raise ValueError(f"劇本「{scenario_id}」有 {len(scen.errors)} 個錯誤：\n  - " + "\n  - ".join(scen.errors))
     return scen
+
+
+NOTE = ("note",)   # 只提醒、不停用的錯誤（例如出口被停用後變成死路的地點：遊玩時仍可以待在那裡）
+
+
+def _validate_lenient(scen: Scenario, raw_scenario: dict) -> None:
+    """遊玩用的驗證：停用有錯的項目後重新驗證（停用一個項目可能讓引用它的項目跟著出錯），直到沒有新的錯誤。
+    載入階段的錯誤（缺名稱、ID 重複、cast 列了不存在的人物、清單檔 JSON 壞掉）一律只提示：那些項目在載入時就已經略過了。"""
+    notes = [f"已略過：{m}" for m in scen.errors]
+    for _ in range(50):
+        scen.errors, scen._owners = [], {}
+        _validate(scen, raw_scenario)
+        if not scen.errors:
+            break
+        fatal = [m for i, m in enumerate(scen.errors) if i not in scen._owners]
+        if fatal:
+            raise ValueError(f"劇本「{scen.id}」有 {len(fatal)} 個無法略過的錯誤：\n  - " + "\n  - ".join(fatal))
+        owners = {o for o in scen._owners.values() if o != NOTE}
+        for i, m in enumerate(scen.errors):
+            if scen._owners[i] != NOTE:
+                notes.append(f"已停用：{m}")
+        if not owners:   # 只剩提醒
+            notes += [f"提醒：{m}" for i, m in enumerate(scen.errors) if scen._owners[i] == NOTE]
+            break
+        _prune(scen, owners)
+    scen.errors, scen._owners = [], {}
+    scen.disabled = list(dict.fromkeys(notes))
+
+
+def _prune(scen: Scenario, owners: set) -> None:
+    """拿掉驗證時出錯的項目（owners：("action", id)、("exit", 地點, 第幾個) 等，見 _validate 與各模組的 validate）。"""
+    has = lambda *o: o in owners
+    scen.actions = [a for a in scen.actions if not has("action", a["id"])]
+    scen.events = [x for x in scen.events if not has("event", x["id"])]
+    scen.keywords = [x for x in scen.keywords if not has("keyword", x["id"])]
+    scen.items = [x for x in scen.items if not has("item", x["id"])]
+    if isinstance(scen.meta.get("endings"), list):
+        scen.meta["endings"] = [x for x in scen.meta["endings"] if not has("ending", x.get("id"))]
+    if isinstance(scen.relations, list):
+        scen.relations = [x for i, x in enumerate(scen.relations) if not has("relation", i)]
+    for kind, table in (("character", scen.characters), ("move", scen.moves), ("enemy", scen.enemies),
+                        ("location", scen.meta["locations"])):
+        for k in [k for k in table if has(kind, k)]:
+            del table[k]
+    for lid, loc in scen.meta["locations"].items():
+        if isinstance(loc.get("exits"), list):
+            loc["exits"] = [x for i, x in enumerate(loc["exits"]) if not has("exit", lid, i)]
+        if isinstance(loc.get("objects"), list):
+            loc["objects"] = [o for o in loc["objects"] if not (isinstance(o, dict) and has("object", lid, o.get("id")))]
+    starts = [scen.meta.get("start", {}).get("items")] + [p.get("items") for p in scen.meta.get("playable") or []
+                                                          if isinstance(p, dict)]
+    for inv in starts:
+        if isinstance(inv, dict):
+            for iid in [i for i in inv if has("start_item", i)]:
+                del inv[iid]
 
 
 # === 驗證 ===
@@ -1401,7 +1464,7 @@ def _check_combat(scen: Scenario, default_dice: str, e: list[str]) -> None:
         e.append("有招式或敵人，但 world.json 沒有 combat（戰鬥設定）")
     for mid, mv in scen.moves.items():
         where = f"招式「{mv['name']}」"
-        with _Guard(e, where):
+        with _Guard(e, where, ("move", mid), scen):
             check_keys(mv, MOVE_KEYS, where, e)
             if mv.get("target", "foe") not in MOVE_TARGETS:
                 e.append(f"{where}：target 必須是 foe（敵方）、ally（己方）或 self（自己）")
@@ -1416,7 +1479,7 @@ def _check_combat(scen: Scenario, default_dice: str, e: list[str]) -> None:
                 e.append(f"{where}：priority（自動出招的優先度）必須是整數")
     for eid, en in scen.enemies.items():
         where = f"敵人「{en['name']}」"
-        with _Guard(e, where):
+        with _Guard(e, where, ("enemy", eid), scen):
             check_keys(en, ENEMY_KEYS, where, e)
             _check_stats(scen, en, where, e)
             if "factions" in en:
@@ -1463,20 +1526,27 @@ def _check_inherit(scen: Scenario, m: dict, e: list[str]) -> None:
 
 class _Guard:
     """驗證時遇到型別不對的內容（例如該寫物件卻寫成數字）不讓整個驗證當掉：
-    記一筆錯誤，跳過這一段剩下的檢查，其他段照常檢查。"""
+    記一筆錯誤，跳過這一段剩下的檢查，其他段照常檢查。
+    給了 owner（例如 ("action", id)）與 scen 時，這一段新增的錯誤都記成屬於這個項目（內層的 _Guard 優先），
+    遊玩模式（strict=False）會停用這個項目而不是拒絕載入整個劇本。"""
 
-    def __init__(self, e: list[str], where: str):
-        self.e, self.where = e, where
+    def __init__(self, e: list[str], where: str, owner: tuple | None = None, scen: "Scenario | None" = None):
+        self.e, self.where, self.owner, self.scen = e, where, owner, scen
 
     def __enter__(self):
+        self.start = len(self.e)
         return self
 
     def __exit__(self, kind, ex, tb):
+        handled = False
         if kind is not None and issubclass(kind, (TypeError, AttributeError, KeyError, IndexError, ValueError)):
             self.e.append(f"{self.where}：格式不正確，有欄位的型別不對（例如該寫物件、陣列的地方寫成了文字或數字）"
                           f"，這一段沒辦法完整檢查（{kind.__name__}：{ex}）")
-            return True
-        return False
+            handled = True
+        if self.owner is not None and self.scen is not None:
+            for i in range(self.start, len(self.e)):
+                self.scen._owners.setdefault(i, self.owner)
+        return handled
 
 
 def _label(obj, key: str = "name", default: str = "？") -> str:
@@ -1671,7 +1741,7 @@ def _validate(scen: Scenario, raw_scenario: dict) -> None:
             check(scen, e)
 
     for cid, card in scen.characters.items():
-        with _Guard(e, f"人物「{cid}」"):
+        with _Guard(e, f"人物「{cid}」", ("character", cid), scen):
             _check_card(scen, cid, card, e)
 
     with _Guard(e, "劇本的 playable"):
@@ -1685,7 +1755,7 @@ def _validate(scen: Scenario, raw_scenario: dict) -> None:
         e.append("relations 必須是陣列")
     else:
         for i, rel in enumerate(scen.relations):
-            with _Guard(e, f"relations 第 {i + 1} 筆"):
+            with _Guard(e, f"relations 第 {i + 1} 筆", ("relation", i), scen):
                 _check_relation(scen, i, rel, e)
 
     default_dice = "2d6"
@@ -1698,7 +1768,7 @@ def _validate(scen: Scenario, raw_scenario: dict) -> None:
 
     seen = set()
     for a in scen.actions:
-        with _Guard(e, f"行動「{_label(a, 'id')}」"):
+        with _Guard(e, f"行動「{_label(a, 'id')}」", None if a.get("builtin") == "other" else ("action", a["id"]), scen):
             if a["id"] in seen:
                 e.append(f"行動 id 重複：{a['id']}")
             seen.add(a["id"])
@@ -1709,7 +1779,7 @@ def _validate(scen: Scenario, raw_scenario: dict) -> None:
         _check_combat(scen, default_dice, e)
 
     for ev in scen.events:
-        with _Guard(e, f"事件「{_label(ev)}」"):
+        with _Guard(e, f"事件「{_label(ev)}」", ("event", ev["id"]), scen):
             _check_event(scen, ev, e)
 
     endings = m.get("endings", [])
@@ -1717,11 +1787,11 @@ def _validate(scen: Scenario, raw_scenario: dict) -> None:
         e.append("劇本的 endings 必須是陣列")
         endings = []
     for end in endings:
-        with _Guard(e, f"結局「{_label(end)}」"):
+        with _Guard(e, f"結局「{_label(end)}」", ("ending", _label(end, "id")), scen):
             _check_ending(scen, end, e)
 
     for entry in scen.keywords:
-        with _Guard(e, f"關鍵字「{_label(entry)}」"):
+        with _Guard(e, f"關鍵字「{_label(entry)}」", ("keyword", entry["id"]), scen):
             _check_keyword(scen, entry, e)
 
     import game_geo as geo   # 這兩個模組依賴本模組，於此延後 import

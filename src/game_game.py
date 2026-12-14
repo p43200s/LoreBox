@@ -26,6 +26,9 @@ from game_scenario import Scenario, effect_target, is_tag, load_scenario
 from game_state import build_ctx, new_state, time_text, update_ages
 
 
+CHANGED_PREFIX = "世界設定在這局上次存檔後改過："
+
+
 class Game:
     def __init__(self, scen: Scenario, llm: LLMClient | None, cfg: dict, state: dict | None = None,
                  protagonist: str = "", player_name: str = "", legacy: dict | None = None):
@@ -37,7 +40,8 @@ class Game:
         self.legacy_dir: Path = appinfo.LEGACY   # 結局時傳承包寫到這裡（測試可改）
         self.state = copy.deepcopy(self.initial_state)
         self.upgraded_from: int | None = None   # 讀檔時從哪個舊版本升級上來（UI 可提示）
-        self.load_notes: list[str] = []   # 讀檔時因為世界改過而做的調整（UI 提示一次）
+        # 開局或讀檔時要提示玩家的事（UI 提示一次）：世界有錯而停用的項目（scen.disabled）、讀檔時因為世界改過而做的調整
+        self.load_notes: list[str] = list(scen.disabled)
         self.game_id = uuid.uuid4().hex   # 這一局的識別碼（讀檔沿用）：判斷自動存檔是不是這一局的
         # 第 0 筆是開場白；之後每筆是一回合的完整紀錄（含回合結束後的狀態快照）
         self.turns: list[dict] = [{"turn": 0, "input": "", "at": self._at(self.initial_state),
@@ -514,7 +518,7 @@ class Game:
         data = json.loads(path.read_text(encoding="utf-8"))
         saves.check_version(data)
         saves.unpack(data)
-        scen = load_scenario(data_dir, saves.scenario_id(data))
+        scen = load_scenario(data_dir, saves.scenario_id(data), strict=False)
         upgraded = saves.upgrade(scen, data, path)
         # 世界改過時把每一份快照對齊目前的世界（撤回時也不會讀到不存在的人物或地點）；
         # 年齡由曆法計算，每次讀檔都依目前劇本重算（劇本修改了開場年齡時也會跟著更新）
@@ -529,7 +533,7 @@ class Game:
         g.summaries = data.get("summaries", [])
         g.state = copy.deepcopy(g.turns[-1].get("state", g.initial_state))
         g.upgraded_from = upgraded[0] if upgraded else None
-        g.load_notes = notes
+        g.load_notes = ([CHANGED_PREFIX + "；".join(notes)] if notes else []) + list(scen.disabled)
         g.game_id = data.get("game_id") or g.game_id
         return g
 

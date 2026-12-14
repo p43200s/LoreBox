@@ -12,7 +12,7 @@ import sys_saves as saves  # noqa: E402
 from eng_llm import LLMError
 from game_chrono import cn_number
 from game_expr import ExprError, Flags, evaluate, parse_dice, render, sum_distribution
-from game_game import Game
+from game_game import CHANGED_PREFIX, Game
 from game_rules import (InvalidAction, available_actions, check_text, classify, resolve, run_check, success_chance,
                         target_options)
 from game_scenario import list_scenarios, load_scenario
@@ -470,7 +470,7 @@ class GameTests(unittest.TestCase):
         card["brief"] = str(card.get("brief", "")) + "（改過）"   # 內容改了，結構沒變
         chr_file.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
         g2 = Game.load(path, data, None, config())
-        self.assertEqual(g2.load_notes, [saves.WORLD_CHANGED_NOTE])
+        self.assertEqual(g2.load_notes, [CHANGED_PREFIX + saves.WORLD_CHANGED_NOTE])
         g2.save(path)                                    # 用新世界存過一次之後就不再提示
         self.assertEqual(Game.load(path, data, None, config()).load_notes, [])
 

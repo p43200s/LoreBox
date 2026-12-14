@@ -30,7 +30,8 @@
 - item：撿起後變成哪個物品；撿走後記在 state["taken"]，不再出現。沒有 item 的環境物不能撿起。
 """
 from game_expr import ExprError, evaluate
-from game_scenario import EXIT_KEYS, LOCATION_KEYS, OBJECT_KEYS, Scenario, check_duration, check_keys, _check_expr
+from game_scenario import (EXIT_KEYS, LOCATION_KEYS, NOTE, OBJECT_KEYS, Scenario, check_duration, check_keys, _check_expr,
+                           _Guard)
 
 
 def has_map(scen: Scenario) -> bool:
@@ -97,41 +98,54 @@ def validate(scen: Scenario, errors: list[str]) -> None:
     item_ids = {it["id"] for it in scen.items}
     object_home: dict[str, str] = {}
     for lid, loc in scen.locations.items():
-        where = f"地點「{lid}」"
-        check_keys(loc, LOCATION_KEYS, where, errors)
-        if not loc.get("name"):
-            errors.append(f"{where}：缺少 name（必填）")
-        al = loc.get("aliases")
-        if al is not None and not (isinstance(al, list) and all(isinstance(x, str) and x.strip() for x in al)):
-            errors.append(f"{where}：aliases（別名）必須是文字清單，例如 [\"酒館\", \"旅店\"]")
-        if "indoor" in loc and not isinstance(loc["indoor"], bool):
-            errors.append(f"{where}：indoor 必須是 true 或 false")
-        if "area" in loc and not isinstance(loc["area"], str):
-            errors.append(f"{where}：area 必須是文字")
-        sd = loc.get("slot_desc")
-        if sd is not None:
-            if not isinstance(sd, dict):
-                errors.append(f"{where} 的 slot_desc：必須是 {{時段: 描述}}，例如 {{\"深夜\": \"…\"}}（沒寫的時段用 desc）")
-            else:
-                for slot, text in sd.items():
-                    if slot not in scen.time_slots:
-                        errors.append(f"{where} 的 slot_desc：「{slot}」不是時段（可用：{'、'.join(scen.time_slots)}）")
-                    elif not isinstance(text, str):
-                        errors.append(f"{where} 的 slot_desc 的 {slot}：描述必須是文字")
-        if "weather" in loc:
-            names = scen.calendar.weather_names()
-            if not names:
-                errors.append(f"{where} 的 weather：這個世界沒有天氣（先在 calendar 的 seasons、months 或 weather 寫天氣權重）")
-            elif loc["weather"] not in names:
-                errors.append(f"{where} 的 weather：「{loc['weather']}」不是天氣（只能用權重裡出現過的名稱："
-                              f"{'、'.join(names)}；只在這裡出現的天氣，可在權重裡寫 0）")
-        for k in loc.get("fields") or {}:
-            if k not in field_ids:
-                errors.append(f"{where}：欄位「{k}」未在 world.json 的 fields.location 中定義")
-        for i, o in enumerate(loc.get("objects") or []):
-            if not isinstance(o, dict) or not o.get("id"):
-                continue   # 名稱、id 的錯誤已在載入時記錄
-            ow = f"{where} 的 objects[{i}]（環境物「{o['name']}」）"
+        with _Guard(errors, f"地點「{lid}」", ("location", lid), scen):
+            _validate_location(scen, lid, loc, field_ids, item_ids, object_home, errors)
+    if has_map(scen) and not errors:
+        for lid, out in edges(scen).items():
+            if not out:
+                with _Guard(errors, f"地點「{lid}」", NOTE, scen):
+                    errors.append(f"地點「{lid}」沒有任何出口（劇本有地圖時，每個地點都要能離開）")
+
+
+def _validate_location(scen: Scenario, lid: str, loc: dict, field_ids, item_ids, object_home: dict,
+                       errors: list[str]) -> None:
+    """一個地點：自己的欄位錯誤屬於地點，環境物、出口的錯誤各自屬於那個環境物、出口（遊玩時只停用那一個）。"""
+    where = f"地點「{lid}」"
+    check_keys(loc, LOCATION_KEYS, where, errors)
+    if not loc.get("name"):
+        errors.append(f"{where}：缺少 name（必填）")
+    al = loc.get("aliases")
+    if al is not None and not (isinstance(al, list) and all(isinstance(x, str) and x.strip() for x in al)):
+        errors.append(f"{where}：aliases（別名）必須是文字清單，例如 [\"酒館\", \"旅店\"]")
+    if "indoor" in loc and not isinstance(loc["indoor"], bool):
+        errors.append(f"{where}：indoor 必須是 true 或 false")
+    if "area" in loc and not isinstance(loc["area"], str):
+        errors.append(f"{where}：area 必須是文字")
+    sd = loc.get("slot_desc")
+    if sd is not None:
+        if not isinstance(sd, dict):
+            errors.append(f"{where} 的 slot_desc：必須是 {{時段: 描述}}，例如 {{\"深夜\": \"…\"}}（沒寫的時段用 desc）")
+        else:
+            for slot, text in sd.items():
+                if slot not in scen.time_slots:
+                    errors.append(f"{where} 的 slot_desc：「{slot}」不是時段（可用：{'、'.join(scen.time_slots)}）")
+                elif not isinstance(text, str):
+                    errors.append(f"{where} 的 slot_desc 的 {slot}：描述必須是文字")
+    if "weather" in loc:
+        names = scen.calendar.weather_names()
+        if not names:
+            errors.append(f"{where} 的 weather：這個世界沒有天氣（先在 calendar 的 seasons、months 或 weather 寫天氣權重）")
+        elif loc["weather"] not in names:
+            errors.append(f"{where} 的 weather：「{loc['weather']}」不是天氣（只能用權重裡出現過的名稱："
+                          f"{'、'.join(names)}；只在這裡出現的天氣，可在權重裡寫 0）")
+    for k in loc.get("fields") or {}:
+        if k not in field_ids:
+            errors.append(f"{where}：欄位「{k}」未在 world.json 的 fields.location 中定義")
+    for i, o in enumerate(loc.get("objects") or []):
+        if not isinstance(o, dict) or not o.get("id"):
+            continue   # 名稱、id 的錯誤已在載入時記錄
+        ow = f"{where} 的 objects[{i}]（環境物「{o['name']}」）"
+        with _Guard(errors, ow, ("object", lid, o["id"]), scen):
             check_keys(o, OBJECT_KEYS, ow, errors)
             if o["id"] in object_home:
                 errors.append(f"{ow}：ID「{o['id']}」和地點「{object_home[o['id']]}」的環境物重複（環境物的 ID 在整個劇本中不能重複）")
@@ -140,11 +154,12 @@ def validate(scen: Scenario, errors: list[str]) -> None:
                 errors.append(f"{ow}：item「{o['item']}」不是物品")
             if "when" in o:
                 _check_expr(o["when"], f"{ow} 的 when", errors)
-        exits = loc.get("exits", [])
-        if not isinstance(exits, list):
-            errors.append(f"{where}：exits 必須是陣列")
-            continue
-        for i, ex in enumerate(exits):
+    exits = loc.get("exits", [])
+    if not isinstance(exits, list):
+        errors.append(f"{where}：exits 必須是陣列")
+        return
+    for i, ex in enumerate(exits):
+        with _Guard(errors, f"{where} 的 exits[{i}]", ("exit", lid, i), scen):
             to = ex.get("to") if isinstance(ex, dict) else None
             if to not in scen.locations or to == lid:
                 errors.append(f"{where} 的 exits[{i}]：出口的 to「{to}」不是其他地點")
@@ -154,7 +169,3 @@ def validate(scen: Scenario, errors: list[str]) -> None:
             check_duration(ex, ew, errors)
             if "when" in ex:
                 _check_expr(ex["when"], f"{ew} 的 when", errors)
-    if has_map(scen) and not errors:
-        for lid, out in edges(scen).items():
-            if not out:
-                errors.append(f"地點「{lid}」沒有任何出口（劇本有地圖時，每個地點都要能離開）")

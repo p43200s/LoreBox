@@ -1463,7 +1463,7 @@ function onShow() {
   refresh().then(() => {
     $("#input").focus();
     if (view?.upgraded_from) notice(`這個存檔是舊格式（第 ${view.upgraded_from} 版），已自動升級；原檔備份為 .bak。`);
-    if (view?.load_notes?.length) notice("世界設定在這局上次存檔後改過：" + view.load_notes.join("；"));
+    for (const n of view?.load_notes || []) notice(n);   // 停用的項目、讀檔時的調整，一則一行
   }).catch((e) => notice("無法連線遊戲伺服器：" + e.message));
 }
 
