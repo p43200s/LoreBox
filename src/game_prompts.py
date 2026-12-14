@@ -384,8 +384,9 @@ def _npc_status_line(scen: Scenario, state: dict, cid: str) -> str:
 
 def build_turn_message(scen: Scenario, state: dict, player_input: str, result: dict,
                        chronicle: str = "", lore: str = "", cards: str = "",
-                       absent_only: set[str] | None = None) -> str:
-    """cards：分層時在場人物的完整人物卡。absent_only：容量不足時只列這些不在場人物（None 表示全部）。"""
+                       absent_only: set[str] | None = None, foreshadow: str = "") -> str:
+    """cards：分層時在場人物的完整人物卡。absent_only：容量不足時只列這些不在場人物（None 表示全部）。
+    foreshadow：可以暗示、不可說破的方向與未解伏筆（foreshadow_text）。"""
     """本回合的 user 訊息：情境＋大事記＋相關設定（關鍵字）＋玩家輸入＋系統裁定（resolve 之後的狀態）。
     會變動的內容都放在 prompt 尾端，前面的系統設定與歷史才能命中 prompt cache。"""
     if result.get("builtin") == "other":
@@ -414,8 +415,11 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
             continue
         if cid not in present and (absent_only is None or cid in absent_only):
             loc = scen.locations.get(npc["location"])
-            absent.append(f"{npc['name']}（在{loc['name']}）" if loc else f"{npc['name']}（{away}）")
+            ident = _identity(scen, state, cid)
+            where = f"在{loc['name']}" if loc else away
+            absent.append(f"{npc['name']}（{ident + '，' if ident else ''}{where}）")
     between = relations.scene_lines(scen, state, present)
+    crowd = _crowd_hint(scen, state, present, between)
     exits = ""
     if geo.has_map(scen):
         here = state["location"]
@@ -441,6 +445,7 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
         + (f"【戰況】{battle}\n" if battle else "")
         + (f"【在場人物資料】\n{cards}\n" if cards else "")
         + (f"【在場人物之間的關係】{'；'.join(between)}\n" if between else "")
+        + (f"【同場提示】{crowd}\n" if crowd else "")
         + (f"【不在場（不可出現）】{'、'.join(absent)}\n" if absent else "")
         + (f"【已經過世（不可出現，只能被提起）】{'、'.join(dead)}\n" if dead else "")
         + (f"【主角陣營】{pfac}\n" if pfac else "")
@@ -449,6 +454,7 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
         + (f"【進行中的任務】{qs}\n" if (qs := quests.narrator_text(scen, state)) else "")
         + (f"\n【重要經歷（大事記）】\n{chronicle}\n" if chronicle else "")
         + (f"\n【相關設定】\n{lore}\n" if lore else "")
+        + (f"\n【可以暗示、不可說破的方向】\n{foreshadow}\n" if foreshadow else "")
         + f"\n【玩家輸入】{player_input}\n\n"
         f"【本回合裁定（必須遵守）】\n{verdict}\n{facts}\n\n"
         + (_ending_instruction(result["ending"]) if result.get("ending") else _continue_instruction(scen, state))
@@ -459,8 +465,10 @@ def _continue_instruction(scen: Scenario, state: dict) -> str:
     """每回合 user 訊息的最後一句：字數與時間緊貼在模型開始寫之前再提醒一次（只寫在系統 Prompt 的寫作規則裡，
     0.7.1 實測小模型常寫超過上限，也會照玩家說的「休息到晚上」自己把時間寫到深夜）。"""
     n = narration_settings(scen)["length"]
-    return (f"請接續故事，約 {n['min']}～{n['max']} 字。此刻是{time_text(scen, state)}：時間只推進到這裡，"
-            "玩家想跳過的時間若沒有出現在裁定裡就還沒過去，天色與作息照此刻描寫。")
+    return (f"請接續故事，約 {n['min']}～{n['max']} 字，寫到字數就收尾，不要超過 {n['max']} 字。"
+            f"此刻是{time_text(scen, state)}：時間只推進到這裡，"
+            "玩家想跳過的時間若沒有出現在裁定裡就還沒過去，天色與作息照此刻描寫。"
+            "結尾留下一個還沒解開的疑問、動靜或抉擇，讓人想知道接下來會怎樣。")
 
 
 def environment_text(scen: Scenario, state: dict) -> str:
@@ -525,3 +533,58 @@ def plain_narration(scen: Scenario, state: dict, result: dict) -> str:
     if result.get("ending"):
         text += f"\n\n【{result['ending']['name']}】\n{result['ending'].get('text', '')}".rstrip()
     return text
+
+
+# === 懸念與伏筆、旁人反應 ===
+
+def _identity(scen: Scenario, state: dict, cid: str) -> str:
+    """不在場人物的身分：簡介的第一個短句（「酒館老闆」），避免說書人編出同名的別人。"""
+    c = card(scen, state, cid)
+    brief = str(c.get("brief") or "").strip()
+    if not brief:
+        return ""
+    first = re.split(r"[，。,；;、]", brief, maxsplit=1)[0]
+    return first[:14]
+
+
+def _crowd_hint(scen: Scenario, state: dict, present: list[str], between: list[str]) -> str:
+    """兩人以上同場、彼此有關係或陣營敵對時，提醒說書人讓旁人搭腔或有所反應。"""
+    if len(present) < 2:
+        return ""
+    hostile = []
+    if scen.factions:
+        for i, a in enumerate(present):
+            for b in present[i + 1:]:
+                st, _ = relations.stance_detail(scen, state, a, b)
+                if st == "敵對":
+                    hostile.append(f"{state['npcs'][a]['name']}與{state['npcs'][b]['name']}")
+    if not between and not hostile:
+        return ""
+    return ("在場的其他人不是背景：依彼此的關係讓他們搭腔、插話、吃醋或互相提防"
+            + (f"（{'、'.join(hostile)}立場敵對）" if hostile else "") + "，但不要搶走主角的主導。")
+
+
+def foreshadow_text(scen: Scenario, state: dict, hints: list[dict], threads: list[str]) -> str:
+    """每回合訊息尾端的方向：最接近觸發的事件 hint、進行中任務的下一步、未解伏筆。只能暗示、不可說破。"""
+    import game_quests as qmod
+    lines = [f"- {h['hint']}" for h in hints[:2]]
+    for q in scen.quests:
+        st = state.get("quests", {}).get(q["id"])
+        if st and st["status"] == "active" and st["stage"] + 1 < len(q["stages"]):
+            lines.append(f"- 任務「{q['name']}」之後要：{qmod.stage_text(scen, state, q['stages'][st['stage'] + 1])}")
+    lines += [f"- 未解的伏筆：{t}" for t in threads[-3:]]
+    return "\n".join(lines)
+
+
+_SENTENCE_END = "。！？!?…」』）～—"
+
+
+def trim_to_sentence(text: str, keep: float = 0.6) -> str:
+    """寫到 max_tokens 被截斷時，收在最後一個完整的句子（剩下的少於 keep 時不截，保留原文）。"""
+    t = text.rstrip()
+    if not t or t[-1] in _SENTENCE_END:
+        return text
+    cut = max(t.rfind(ch) for ch in _SENTENCE_END)
+    if cut < 0 or cut + 1 < len(t) * keep:
+        return text
+    return t[:cut + 1]

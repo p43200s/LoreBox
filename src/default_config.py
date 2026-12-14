@@ -40,6 +40,9 @@ DATA = {
             "top_p": 0.92,
             "min_p": 0.05,
             "repeat_penalty": 1.08,
+            "dry_multiplier": 0.8,     # DRY 取樣器：壓低小模型重複用詞（llama.cpp 專用，連線 API 不送）
+            "dry_base": 1.75,
+            "dry_allowed_length": 2,
             "max_tokens": 1024,
         },
         "summary": {
@@ -62,6 +65,7 @@ DATA = {
             "chronicle_entries": 12,
             "lore_scan_turns": 2,
             "lore_max_entries": 4,
+            "review": "ai",
         },
         "nsfw": False,
         "show_numbers": True,

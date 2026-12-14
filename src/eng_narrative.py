@@ -114,8 +114,12 @@ class ApiClient(LLMClient):
         self.json_mode = "schema"   # 服務不支援 json_schema 時改用 json_object（Prompt 附上 Schema，再由程式驗證）
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "calls": 0}   # 這次執行累計的用量（費用提示）
 
+    # 只送 OpenAI 相容服務都認得的參數：min_p、repeat_penalty、dry_* 是 llama.cpp 專用的，有的服務遇到會回 400
+    API_KEYS = ("messages", "stream", "response_format", "temperature", "top_p", "max_tokens",
+                "presence_penalty", "frequency_penalty", "stop", "seed")
+
     def _request(self, payload: dict):
-        payload = {"model": self.model, **payload}
+        payload = {"model": self.model, **{k: v for k, v in payload.items() if k in self.API_KEYS}}
         if payload.get("stream"):
             payload["stream_options"] = {"include_usage": True}
         req = urllib.request.Request(

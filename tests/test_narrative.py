@@ -374,3 +374,90 @@ class GenerateTests(unittest.TestCase):
         text = build_narrator_system(g.scen, g.state, False)
         self.assertNotIn("自然登場", text)
         self.assertIn("只有「在場人物」能出現與說話", text)
+
+
+class SectionTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = appinfo.default_config()
+        self.cfg["game"]["memory"].update(recent_turns=1, summary_chunk=1)
+        self.game = Game(load_scenario(_paths.DATA, _paths.SID), None, self.cfg)
+
+    def forced(self):
+        return GenerateTests.forced(self)
+
+    def test_review_applied_at_next_turn(self):
+        import game_create as create
+        g = self.game
+        g.play("", lambda t: None, forced=self.forced())
+        g.llm = FakeJsonLLM({"characters": [{"name": "流浪詩人卡洛", "gender": "", "brief": "", "desc": {}}],
+                             "items": [], "locations": [], "quests": []})
+        poet = g.after_turn(suggest=False)["created"][0]["id"]
+        g.llm = None
+        g.play("", lambda t: None, forced=self.forced())
+        g.play("", lambda t: None, forced=self.forced())
+        g.llm = llm = FakeJsonLLM(
+            {"summary": "第一節", "threads_resolved": [], "threads_new": [], "errors": []},
+            {"summary": "第二節", "threads_resolved": [], "threads_new": ["詩人留下的謎語"],
+             "created": [{"id": poet, "verdict": "drop", "into": ""}], "errors": ["寫了拿到劍"]})
+        g._maybe_summarize(); g.wait_memory()
+        g._maybe_summarize(); g.wait_memory()
+        self.assertIn("created", llm.calls[1]["schema"]["properties"])             # 第二節（第 1 回合）要判定詩人
+        self.assertIn(poet, llm.calls[1]["msgs"][1]["content"])
+        self.assertIn(poet, g.state["npcs"])                                       # 背景完成時還不動狀態
+        g.llm = None
+        g.play("", lambda t: None, forced=self.forced())                           # 下一回合開始時套用
+        self.assertNotIn(poet, g.state["npcs"])
+        rv = g.sections[1]["review"]
+        self.assertTrue(rv["applied"])
+        self.assertEqual(rv["created"][0]["action"], "drop")
+        self.assertEqual(rv["errors"], ["寫了拿到劍"])
+        self.assertEqual(g.memory_status()["threads"], ["詩人留下的謎語"])
+        self.assertFalse(create.entries(g.state))
+
+    def test_foreshadow_and_length(self):
+        from game_prompts import trim_to_sentence
+        g = self.game
+        seen = {}
+
+        class LLM(FakeJsonLLM):
+            def stream(self, msgs, sampling, on_token, stop=None):
+                seen["msgs"], seen["sampling"] = msgs, sampling
+                return "她回頭看了你一眼。「明天再說吧。」然後她轉身走向"
+        g.llm = LLM()
+        g.sections = [{"from": 0, "to": 1, "title": "第 1 節", "text": "x", "threads": ["神秘的信"], "review": None}]
+        rec = g.play("", lambda t: None, forced=self.forced())
+        last = seen["msgs"][-1]["content"]
+        self.assertIn("【可以暗示、不可說破的方向】", last)
+        self.assertIn("未解的伏筆：神秘的信", last)
+        self.assertIn("結尾留下一個還沒解開的疑問", last)
+        from game_scenario import narration_settings
+        cap = int(narration_settings(g.scen)["length"]["max"] * 1.5) + 80
+        self.assertEqual(seen["sampling"]["max_tokens"], min(cap, self.cfg["sampling"]["narrate"]["max_tokens"]))
+        self.assertEqual(rec["narration"], "她回頭看了你一眼。「明天再說吧。」")          # 被截斷的尾巴收在完整句子
+        self.assertEqual(trim_to_sentence("短。很長很長很長很長很長很長"), "短。很長很長很長很長很長很長")   # 剩太少時不截
+
+    def test_manual_relay_section(self):
+        g = self.game
+        relay = g.llm = nar.ManualRelay()
+
+        def answer(p):
+            reply = "故事。\n【節摘要】主角在酒館打聽消息。" if "【節摘要】" in p["prompt"] else "故事。"
+            threading.Timer(0.02, relay.submit, args=(reply,)).start()
+        relay.on_prompt = answer
+        for _ in range(3):
+            g.play("", lambda t: None, forced=self.forced())
+        self.assertTrue(g.sections)
+        self.assertEqual(g.sections[0]["text"], "主角在酒館打聽消息。")
+        self.assertNotIn("_relay_section", g.turns[-1])
+
+    def test_api_sends_only_standard_params(self):
+        api = nar.ApiClient("http://127.0.0.1:1/v1", KEY, "m", timeout=1)
+        sent = {}
+
+        def fake(req, timeout=None):
+            sent.update(json.loads(req.data.decode("utf-8")))
+            raise OSError("stop")
+        with mock.patch("urllib.request.urlopen", fake), self.assertRaises(Exception):
+            api.complete([{"role": "user", "content": "x"}], appinfo.default_config()["sampling"]["narrate"])
+        self.assertIn("temperature", sent)
+        self.assertFalse({"min_p", "repeat_penalty", "dry_multiplier"} & set(sent))

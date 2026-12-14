@@ -54,6 +54,9 @@ FIELDS = [
      "min": 100, "max": 5000, "step": 100},
     {"key": "game.memory.chronicle_entries", "group": "長期記憶", "label": "大事記條數", "type": "int", "min": 0, "max": 100},
     {"key": "game.memory.lore_scan_turns", "group": "長期記憶", "label": "世界書掃描回合數", "type": "int", "min": 0, "max": 20},
+    {"key": "game.memory.review", "group": "長期記憶", "label": "節檢查 AI 新增的事物", "type": "choice",
+     "options": [["ai", "由模型判定（程式做最後決定）"], ["touched", "只看互動紀錄（小模型判定不好時）"]],
+     "note": "沒互動過的新事物：由模型判斷要不要留；或經過一節就刪除"},
     {"key": "game.memory.lore_max_entries", "group": "長期記憶", "label": "世界書每回合條目上限", "type": "int",
      "min": 0, "max": 20},
     # 介面設定（儲存後所有視窗立即套用）

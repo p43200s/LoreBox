@@ -204,7 +204,7 @@ class NarrationSettingsTest(unittest.TestCase):
         self.assertIn("以第三人稱敘事", system)
         self.assertIn("150～350 字", system)
         self.assertNotIn("10. ", system)
-        self.assertIn("巴林（不在附近）", turn)
+        self.assertRegex(turn, r"巴林（[^（）]*，不在附近）")   # 不在場人物附上身分
 
     def test_world_and_scenario_override(self):
         edit(self.data, "world.json", lambda w: {**w, "narration": {"person": "second", "rules": ["人物說話帶古風"],

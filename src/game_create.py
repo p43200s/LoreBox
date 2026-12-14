@@ -389,14 +389,17 @@ def note_turn(scen: Scenario, state: dict, npc: str | None, kind: str, rid: str 
 
 # === 節檢查 ===
 
-def apply_review(scen: Scenario, state: dict, review: dict) -> list[dict]:
+def apply_review(scen: Scenario, state: dict, review: dict, only: set[str] | None = None) -> list[dict]:
     """套用節檢查的建議（AI 提，程式決定）。review：{生成物 id: {"verdict": "keep"|"drop"|"merge", "into": id}}。
     已互動的一律保留；沒互動過、判定 drop 的刪除；判定 merge 而且 into 是同類別的另一個項目時刪除並把名稱記成別名。
-    所有還在的生成物都標成已檢查（上限重新計算）。回傳實際的處理 [{"id", "name", "action": keep|drop|merge, "into"?}]。"""
+    所有還在的生成物都標成已檢查（上限重新計算）；only 給了時只處理、只標記這些 id（節只檢查自己那幾回合新增的）。
+    回傳實際的處理 [{"id", "name", "action": keep|drop|merge, "into"?}]。"""
     out = []
     kinds_of = {**{c: "character" for c in scen.characters}, **{lid: "location" for lid in scen.locations},
                 **{it["id"]: "item" for it in scen.items}, **{q["id"]: "quest" for q in scen.quests}}
     for x in list(state.get("created", [])):
+        if only is not None and x["id"] not in only:
+            continue
         r = review.get(x["id"]) if isinstance(review, dict) else None
         verdict = r.get("verdict") if isinstance(r, dict) else "keep"
         name = x["def"]["name"]
@@ -415,7 +418,8 @@ def apply_review(scen: Scenario, state: dict, review: dict) -> list[dict]:
             _remove(scen, state, x)
             out.append({"id": x["id"], "name": name, "action": "drop"})
     for x in state.get("created", []):
-        x["reviewed"] = True
+        if only is None or x["id"] in only:
+            x["reviewed"] = True
     sync(scen, state)
     return out
 

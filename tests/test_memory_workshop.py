@@ -33,8 +33,34 @@ class MemoryTests(unittest.TestCase):
         s = [{"from": 0, "to": 2, "text": "甲"}, {"from": 2, "to": 4, "text": "甲乙"}]
         self.assertEqual(mem.trim_sections_after_undo(s, 5), s)
         self.assertEqual(mem.trim_sections_after_undo(s, 4), s[:1])
-        self.assertEqual(mem.digest_of(s[:1]), {"upto_section": 1, "text": "甲"})
-        self.assertEqual(mem.digest_of([]), {"upto_section": 0, "text": ""})
+        self.assertEqual(mem.digest_of(s[:1]), {"upto_section": 1, "early": None, "text": "甲"})
+        self.assertEqual(mem.digest_of([]), {"upto_section": 0, "early": None, "text": ""})
+        self.assertEqual(mem.digest_of(s)["text"], "甲\n甲乙")                        # 各節摘要接起來
+        early = {"upto": 1, "text": "早"}
+        self.assertEqual(mem.digest_of(s, early)["text"], "早\n甲乙")
+        self.assertIsNone(mem.digest_of(s[:0], early)["early"])                    # 涵蓋的節被撤回了
+
+    def test_condense_and_threads(self):
+        secs = [{"text": "一" * 300}, {"text": "二" * 300}, {"text": "三" * 300}]
+        d = mem.digest_of(secs)
+        self.assertEqual(mem.condense_range(d, secs, 800), 2)                         # 壓到剩下不超過六成
+        self.assertIsNone(mem.condense_range(d, secs, 1000))
+        self.assertIsNone(mem.condense_range(mem.digest_of(secs, {"upto": 2, "text": "早"}), secs, 300))
+        msgs = mem.build_condense_request(None, secs, 2, 800)
+        self.assertIn("一" * 300, msgs[1]["content"])
+        self.assertNotIn("三" * 300, msgs[1]["content"])
+        created = [{"id": "ai_甲", "kind": "character", "def": {"name": "甲"}}]
+        text, threads, review = mem.parse_section(
+            {"summary": "摘要", "threads_resolved": ["舊伏筆"], "threads_new": ["新伏筆", ""],
+             "created": [{"id": "ai_甲", "verdict": "drop", "into": ""}, {"id": "不存在", "verdict": "drop"}],
+             "errors": ["寫了拿到劍但背包裡沒有"]}, ["舊伏筆", "另一個"], created, "ai")
+        self.assertEqual((text, threads), ("摘要", ["另一個", "新伏筆"]))
+        self.assertEqual(review["verdicts"], {"ai_甲": {"verdict": "drop", "into": ""}})
+        self.assertEqual(review["errors"], ["寫了拿到劍但背包裡沒有"])
+        self.assertFalse(review["applied"])
+        _, _, review = mem.parse_section({"summary": "x", "created": [{"id": "ai_甲", "verdict": "keep"}]}, [],
+                                         created, "touched")
+        self.assertEqual(review["verdicts"], {"ai_甲": {"verdict": "drop"}})          # 只看互動紀錄：沒互動就刪
 
     def test_key_hit_with_exclude(self):
         self.assertTrue(mem.key_hit(["殘煙"], None, "她彈起《殘煙》"))

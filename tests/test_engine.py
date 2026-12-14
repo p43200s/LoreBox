@@ -388,6 +388,7 @@ class GameTests(unittest.TestCase):
 
         class StoppingLLM:   # 敘事進行到一半被取消
             last_stats = {}
+            kind = "local"
             def stream(self, msgs, sampling, on_token, stop=None):
                 on_token("寫到一半")
                 raise Cancelled("已取消")
@@ -410,10 +411,10 @@ class GameTests(unittest.TestCase):
 
         class LLM:
             fail = True
-            def complete(self, msgs, sampling):
+            def complete_json(self, msgs, schema, sampling):
                 if self.fail:
                     raise LLMError("模型沒有回應")
-                return "摘要"
+                return {"summary": "摘要", "threads_resolved": [], "threads_new": [], "errors": []}
         self.game.llm = llm = LLM()
         self.game._maybe_summarize()
         self.game.wait_memory()
@@ -433,9 +434,9 @@ class GameTests(unittest.TestCase):
 
         class LLM:
             n = 0
-            def complete(self, msgs, sampling):
+            def complete_json(self, msgs, schema, sampling):
                 LLM.n += 1
-                return f"摘要{LLM.n}"
+                return {"summary": f"摘要{LLM.n}", "threads_resolved": [], "threads_new": [f"伏筆{LLM.n}"], "errors": []}
         for _ in range(3):
             g.play("測試", lambda t: None, forced=self.first_action())
         g.llm = LLM()
@@ -448,8 +449,9 @@ class GameTests(unittest.TestCase):
         loc = g.scen.locations[last["location"]]["name"]
         self.assertEqual(g.sections[1]["title"], f"第 2 節・{time_text(g.scen, last)}・{loc}")
         self.assertEqual(g.sections[0]["title"], "第 1 節")                      # 開場白沒有狀態快照
-        self.assertIsNone(g.sections[0]["review"])
-        self.assertEqual(g.digest, {"upto_section": 2, "text": "摘要2"})
+        self.assertEqual(g.sections[0]["review"]["verdicts"], {})
+        self.assertEqual(g.sections[1]["threads"], ["伏筆1", "伏筆2"])                  # 未解伏筆逐節累積
+        self.assertEqual(g.digest, {"upto_section": 2, "early": None, "text": "摘要1\n摘要2"})   # 每節只寫自己的摘要
         self.assertEqual(g.memory_status()["summary_count"], 2)
         path = g.save(_paths.temp_dir(self) / f"{SID}__s.json")
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -460,11 +462,12 @@ class GameTests(unittest.TestCase):
         self.assertEqual(len(g.sections), 2)
         g.undo()                                                                 # 剩 2 份紀錄：第二節（到 2）退回
         self.assertEqual(len(g.sections), 1)
-        self.assertEqual(g.digest, {"upto_section": 1, "text": "摘要1"})
+        self.assertEqual(g.digest, {"upto_section": 1, "early": None, "text": "摘要1"})
+        self.assertEqual(g.memory_status()["threads"], ["伏筆1"])
         g.redo()
         g.redo()
         self.assertEqual(len(g.sections), 2)
-        self.assertEqual(g.summary, "摘要2")
+        self.assertEqual(g.summary, "摘要1\n摘要2")
         data["version"] = 2
         path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "舊版的存檔"):

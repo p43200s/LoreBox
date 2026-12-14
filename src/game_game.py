@@ -24,10 +24,11 @@ import game_rules as rules
 import game_suggest as sug
 import sys_appinfo as appinfo
 import sys_saves as saves
-from game_prompts import (build_intent_request, build_narrator_messages, build_turn_message, guard_go, layered,
-                          normalize_intent, normalize_item, other_action_id, plain_narration, present_cards_text)
+from game_prompts import (build_intent_request, build_narrator_messages, build_turn_message, foreshadow_text, guard_go,
+                          layered, normalize_intent, normalize_item, other_action_id, plain_narration,
+                          present_cards_text, trim_to_sentence)
 from game_rules import InvalidAction, resolve
-from game_scenario import Scenario, effect_target, is_tag, load_scenario
+from game_scenario import Scenario, effect_target, is_tag, load_scenario, narration_settings
 from game_state import build_ctx, new_state, time_text, update_ages
 
 
@@ -125,6 +126,7 @@ class Game:
             raise InvalidAction(f"故事已經結束（{self.state['ending']['name']}），可以撤回上一回合或開新局")
         self.suggestions = []
         self.load_notes = []   # 玩了一回合，讀檔時的調整說明不再提示
+        self.apply_reviews()   # 背景完成的節檢查在回合開始時套用（和回合之間的修改一樣寫進最新快照）
         snapshot = copy.deepcopy(self.state)
         try:
             at = self._at(self.state)
@@ -147,6 +149,7 @@ class Game:
             raise
         self.turns.append(record)
         self.redo_stack = []
+        self._relay_section(record)
         if result.get("ending"):
             self.save_legacy(record)
         if not defer_memory:
@@ -167,12 +170,30 @@ class Game:
             return text
         t0 = time.monotonic()
         sampling = self.cfg["sampling"]["narrate"]
-        if record["result"].get("ending"):   # 結局回合寫得比較長
+        ending = bool(record["result"].get("ending"))
+        if ending:   # 結局回合寫得比較長
             sampling = {**sampling, "max_tokens": max(sampling.get("max_tokens", 1024), 2048)}
+        else:        # 字數控制：依字數上限設軟上限（中文大約一字一 token，留五成餘裕）
+            cap = int(narration_settings(self.scen)["length"]["max"] * 1.5) + 80
+            sampling = {**sampling, "max_tokens": min(int(sampling.get("max_tokens", 1024)), cap)}
+        rng = None
+        kind = getattr(self.llm, "kind", "local")
+        if kind == "manual":   # 手動拋接沒有背景摘要：需要壓縮成新的一節時，請網頁版 AI 附上節摘要
+            rng = mem.pending_chunk(len(self.turns), self.sections, self.mem_cfg)
+            if rng:
+                self.llm.extra = mem.relay_section_request(rng, mem.section_chars(self.mem_cfg))
         text = self.llm.stream(msgs, sampling, on_token, stop)
         st = self.llm.last_stats
-        if self.llm.kind == "manual":
+        if kind == "manual":
             record["relay"] = {"notes": list(self.llm.last_notes)}
+            if rng and self.llm.last_blocks.get("節摘要"):
+                record["_relay_section"] = {"range": list(rng), "text": self.llm.last_blocks["節摘要"]}
+        elif not ending:
+            cut = trim_to_sentence(text)
+            if cut != text:   # 寫到上限被截斷：收在最後一個完整的句子（已經顯示的部分畫面以 done 的正文為準）
+                record["trimmed_tail"] = len(text) - len(cut)
+                text = cut
+        record["chars"] = len(text)
         record["narrate_stats"] = {
             "seconds": round(time.monotonic() - t0, 2),
             "prompt_tokens": st.get("prompt_n"), "cached_tokens": st.get("cache_n"),
@@ -204,11 +225,13 @@ class Game:
         window = self.turns[mem.window_start(self.sections):]
         budget, trimmed = self.prompt_budget(), []
 
+        foreshadow = foreshadow_text(scen, st, sug.pick_hints(scen, st), mem.threads_of(self.sections))
+
         def build():
             turn_msg = build_turn_message(
                 scen, st, record["input"], record["result"],
                 chronicle=mem.format_chronicle(st, n_chron), lore=mem.format_lore(lore),
-                cards=cards, absent_only=absent_only)
+                cards=cards, absent_only=absent_only, foreshadow=foreshadow)
             return build_narrator_messages(scen, st, self.nsfw, window, self.summary, turn_msg, layer)
 
         while True:
@@ -285,7 +308,7 @@ class Game:
         with self._mem_lock:
             self.redo_stack = redo + [{"turn": removed, "sections": list(self.sections), "digest": self.digest}]
             self.sections = mem.trim_sections_after_undo(self.sections, len(self.turns))
-            self.digest = mem.digest_of(self.sections)
+            self.digest = mem.digest_of(self.sections, self.digest.get("early"))
         return removed
 
     def redo(self) -> dict | None:
@@ -566,30 +589,55 @@ class Game:
     def start_memory(self) -> None:
         self._maybe_summarize()
 
+    def _chunk_created(self, chunk: list[dict]) -> list[dict]:
+        """這幾回合新增、還沒檢查過、還存在的生成物。"""
+        ids = [c["id"] for t in chunk for c in t.get("created", [])]
+        return [x for i in ids if (x := create.find(self.state, i)) and not x.get("reviewed")]
+
     def _maybe_summarize(self) -> None:
-        """視窗累積到門檻時，在背景執行緒把最舊的幾回合壓進摘要；玩家閱讀與輸入時同步進行。"""
+        """視窗累積到門檻時，在背景執行緒把最舊的幾回合壓縮成一節（摘要、伏筆、生成物判定、錯誤清單）；
+        合併摘要太長時再把最舊的幾節濃縮成「較早的經過」。玩家閱讀與輸入時同步進行。"""
         if not nar.can_json(self.llm):
             return
-        rng = mem.pending_chunk(len(self.turns), self.sections, self.mem_cfg)
+        mc = self.mem_cfg
+        rng = mem.pending_chunk(len(self.turns), self.sections, mc)
         if not rng:
             return
         start, end = rng
         chunk = copy.deepcopy(self.turns[start:end])
-        old = self.summary
-        msgs = mem.build_summary_request(self.scen, old, chunk, self.mem_cfg["summary_max_chars"])
+        created = copy.deepcopy(self._chunk_created(chunk))
+        threads = mem.threads_of(self.sections)
+        mode = mc.get("review", "ai")
+        msgs, schema = mem.build_section_request(self.scen, self.state, chunk, self.summary, threads, created,
+                                                 mem.section_chars(mc), with_review=mode != "touched")
         sampling = self.cfg["sampling"].get("summary", {"temperature": 0.3, "max_tokens": 1500})
+        llm = self.llm
 
         def work():
             t0 = time.monotonic()
             try:
-                text = self.llm.complete(msgs, sampling)
+                raw = llm.complete_json(msgs, schema, sampling)
+                text, new_threads, review = mem.parse_section(raw, threads, created, mode)
                 if not text:
                     raise LLMError("摘要為空")
                 with self._mem_lock:
-                    if mem.window_start(self.sections) == start and len(self.turns) >= end:   # 期間沒有撤回
-                        self.sections = [*self.sections, mem.make_section(self.scen, self.sections, start, end, chunk[-1], text)]
-                        self.digest = mem.digest_of(self.sections)
-                self.memory_log.append(f"第 {start}～{end - 1} 回合已壓進摘要（{len(text)} 字，{time.monotonic() - t0:.1f}s）")
+                    if mem.window_start(self.sections) != start or len(self.turns) < end:   # 期間撤回了
+                        return
+                    sec = mem.make_section(self.scen, self.sections, start, end, chunk[-1], text, new_threads, review)
+                    self.sections = [*self.sections, sec]
+                    self.digest = mem.digest_of(self.sections, self.digest.get("early"))
+                    upto = mem.condense_range(self.digest, self.sections, mc["summary_max_chars"])
+                    early, sections = self.digest.get("early"), list(self.sections)
+                self.memory_log.append(f"第 {start}～{end - 1} 回合壓縮成第 {len(sections)} 節"
+                                       f"（{len(text)} 字，{time.monotonic() - t0:.1f}s）")
+                if upto:
+                    etext = llm.complete(mem.build_condense_request(early, sections, upto, mc["summary_max_chars"]),
+                                         sampling)
+                    if etext:
+                        with self._mem_lock:
+                            if len(self.sections) >= upto:
+                                self.digest = mem.digest_of(self.sections, {"upto": upto, "text": etext})
+                        self.memory_log.append(f"前 {upto} 節濃縮成較早的經過（{len(etext)} 字）")
                 self.memory_error = ""
             except Exception as e:  # 失敗時不前進，下回合自動重試
                 self.memory_log.append(f"摘要失敗（下回合重試）：{e}")
@@ -597,6 +645,38 @@ class Game:
 
         self._mem_thread = threading.Thread(target=work, daemon=True)
         self._mem_thread.start()
+
+    def _relay_section(self, record: dict) -> None:
+        """手動拋接：網頁版 AI 在回應裡附了節摘要時直接做成一節（只看互動紀錄檢查生成物）。"""
+        got = record.pop("_relay_section", None)
+        if not got:
+            return
+        start, end = got["range"]
+        if mem.window_start(self.sections) != start or len(self.turns) < end:
+            return
+        chunk = self.turns[start:end]
+        created = self._chunk_created(chunk)
+        threads = mem.threads_of(self.sections)
+        _, new_threads, review = mem.parse_section({}, threads, created, "touched")
+        with self._mem_lock:
+            self.sections = [*self.sections, mem.make_section(self.scen, self.sections, start, end, chunk[-1],
+                                                              got["text"], new_threads, review)]
+            self.digest = mem.digest_of(self.sections, self.digest.get("early"))
+        self.memory_log.append(f"第 {start}～{end - 1} 回合壓縮成第 {len(self.sections)} 節（手動拋接）")
+
+    def apply_reviews(self) -> list[dict]:
+        """套用還沒套用的節檢查（AI 判定、程式決定），結果寫回該節的 review。回傳實際的處理。"""
+        out = []
+        with self._mem_lock:
+            pending = [s["review"] for s in self.sections if s.get("review") and not s["review"].get("applied")]
+        for rv in pending:
+            ids = set(rv.get("verdicts", {}))
+            done = create.apply_review(self.scen, self.state, rv.get("verdicts", {}), only=ids) if ids else []
+            rv["created"], rv["applied"] = done, True
+            out += done
+        if out:
+            self._commit()
+        return out
 
     def wait_memory(self) -> None:
         t = self._mem_thread
@@ -610,7 +690,9 @@ class Game:
             "window": (start, len(self.turns) - 1),
             "summary": self.summary,
             "summary_count": len(self.sections),
-            "sections": [{k: s[k] for k in ("from", "to", "title")} for s in self.sections],
+            "sections": [{"from": s["from"], "to": s["to"], "title": s["title"], "text": s.get("text", ""),
+                          "review": s.get("review")} for s in self.sections],
+            "threads": mem.threads_of(self.sections),
             "busy": self._mem_thread is not None and self._mem_thread.is_alive(),
             "chronicle": self.state.get("chronicle", []),
             "log": self.memory_log[-5:],
@@ -676,7 +758,7 @@ class Game:
         g = cls(scen, llm, cfg, state=data["initial_state"])
         g.turns = data["turns"]
         g.sections = data.get("sections", [])
-        g.digest = data.get("digest") or mem.digest_of(g.sections)
+        g.digest = {"early": None, **(data.get("digest") or mem.digest_of(g.sections))}
         g.state = copy.deepcopy(g.turns[-1].get("state", g.initial_state))
         g.upgraded_from = upgraded[0] if upgraded else None
         g.load_notes = ([CHANGED_PREFIX + "；".join(notes)] if notes else []) + list(scen.disabled)
