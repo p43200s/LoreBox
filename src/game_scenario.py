@@ -42,7 +42,7 @@ TARGET_KINDS = ("self", "skill", "here", "npc", "absent", "item", "object", "exi
 # 內建行動的種類：引擎依 builtin 決定特殊處理，而不是依 id
 BUILTINS = {"look": None, "go": "exit", "take": "object", "drop": "item", "wait": "here",
             "invite": "npc", "dismiss": "npc", "cover": "ally", "retreat": "ally", "other": None,
-            "buy": "npc", "sell": "npc", "give": "npc", "ask": "npc", "steal": "npc", "loot": "here"}   # 值：這種內建行動必須的 target（None＝不限）
+            "buy": "npc", "sell": "npc", "give": "npc", "ask": "npc", "steal": "npc", "loot": "here", "use": "item"}   # 值：這種內建行動必須的 target（None＝不限）
 # 交易類內建行動（game_trade）：對象是「人物＋物品」一組（ref 為 ware:人物.物品 或 offer:人物.物品），一步選定
 TRADE_BUILTINS = ("buy", "sell", "give", "ask", "steal")
 # 索取、偷竊的預設檢定：沒寫 check 時，依世界的預設骰子取最接近這個成功率的 dc（見 default_dc）
@@ -71,6 +71,7 @@ BUILTIN_ACTIONS = (
      "target": "npc", "time": 0},
     {"name": "偷竊", "builtin": "steal", "hint": "趁對方不注意，偷走對方身上的東西；失手會被發現",
      "target": "npc", "time": 0},
+    {"name": "使用", "builtin": "use", "hint": "使用身上能用的物品（喝下藥水、點燃火把……）", "target": "item", "time": 0},
     {"name": "搜刮", "builtin": "loot", "hint": "把倒下的敵人或遺體身上留下的東西全部搜刮帶走", "target": "here", "time": 0},
     {"name": "其他", "builtin": "other", "hint": "不屬於上述任何一種的行動、對話或觀察",
      "target": ["self", "here", "npc", "absent", "item", "object", "exit"], "time": 0},
@@ -88,7 +89,7 @@ NARRATION_DEFAULTS = {"style": "生動的小說筆法", "person": "third", "leng
                       "rules": [], "away_text": "不在附近"}
 WORLD_KEYS = ("name", "description", "setting", "narration", "calendar", "dice", "default_action_time",
               "default_action_ticks", "sheet", "fields", "modes", "factions", "faction_categories", "order", "combat",
-              "trade")
+              "trade", "generate")
 # 交易設定（world.json 的 trade）：貨幣（一個物品）、收購價是售價的幾成、偷竊失手時對方對主角的關係值變化
 TRADE_KEYS = ("currency", "sell_ratio", "steal_penalty")
 DEFAULT_SELL_RATIO = 0.5
@@ -126,7 +127,8 @@ CHECK_KEYS = ("dice", "bonus", "dc", "adv", "vs", "crit", "fumble")
 CHECK_VS_KEYS = ("dice", "bonus", "adv")
 EVENT_KEYS = ("id", "name", "when", "once", "npc", "check_on", "at", "chance", "kind", "cooldown", "chronicle",
               "hint", "effects", "fact")
-ITEM_KEYS = ("id", "name", "desc", "fields", "hidden", "value")
+ITEM_KEYS = ("id", "name", "desc", "fields", "hidden", "value", "use")
+USE_KEYS = ("effects", "fact", "consume")   # 物品的 use：內建行動「使用」的效果
 KEYWORD_KEYS = ("id", "name", "type", "keys", "exclude", "scan", "when", "always", "content", "about",
                 "reveal", "reveal_text")
 ENDING_KEYS = ("id", "name", "kind", "for", "when", "text")
@@ -1180,6 +1182,8 @@ def _check_world(scen: Scenario, e: list[str]) -> None:
             e.append(f"world.json {k} 必須是非負整數")
     _check_factions(scen, e)
     _check_trade(scen, e)
+    import game_create   # 依賴本模組，於此延後 import
+    game_create.validate(scen, e)
 
 
 def _check_trade(scen: Scenario, e: list[str]) -> None:

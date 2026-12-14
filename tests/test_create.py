@@ -1,0 +1,215 @@
+"""AI 新增的事物（game_create）：建立、疊到世界上、互動紀錄、節檢查、存讀檔與撤回、另存為新世界。不需要模型。"""
+import json
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 用 -I 執行時也找得到 _paths
+import _paths  # noqa: E402
+import game_create as create  # noqa: E402
+import game_quests as quests  # noqa: E402
+import sys_appinfo as appinfo  # noqa: E402
+from game_game import Game  # noqa: E402
+from game_rules import InvalidAction, find_action, target_options  # noqa: E402
+from game_scenario import load_scenario  # noqa: E402
+from game_state import present_npcs  # noqa: E402
+
+SID = _paths.SID
+W = _paths.WORLD
+
+GENERATE = {
+    "character": {"cap": 2, "template": {"attrs": {"武勇": 20}, "factions": ["王國"]}},
+    "item": {"archetypes": [{"name": "藥草", "desc": "可以嚼來止痛的草", "value": 3,
+                             "use": {"effects": {"player.status.生命": 10}, "fact": "{player.name}嚼了藥草"}}]},
+    "location": {"template": {"indoor": False, "time": 1}},
+    "quest": {"enabled": True, "rewards": [{"name": "小額酬金", "effects": {"inv.金幣": 20}}], "deadline": {"time": 8}},
+}
+
+
+def edit(data, name: str, fn) -> None:
+    p = data / "worlds" / W / name
+    obj = json.loads(p.read_text(encoding="utf-8"))
+    obj = fn(obj) or obj
+    p.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+
+
+class CreateTests(unittest.TestCase):
+    def setUp(self):
+        self.data = _paths.copy_data(self)
+        edit(self.data, "world.json", lambda w: w.update(generate=GENERATE))
+        self.scen = load_scenario(self.data, SID)
+        self.g = Game(self.scen, None, appinfo.default_config())
+
+    @property
+    def st(self):
+        return self.g.state
+
+    def play(self, action, target="self"):
+        return self.g.play("x", lambda t: None, forced={"action": action, "target": target})
+
+    def opts(self, action):
+        return target_options(self.scen, self.st, find_action(self.scen, self.st, action))
+
+    def test_character(self):
+        out = self.g.create_entity("character", {"name": "老漁夫", "brief": "在河邊補網的老人", "gender": "男",
+                                                 "desc": {"身分性格": "沉默寡言", "不存在的欄位": "x"}, "attrs": {"武勇": 99}})
+        cid = out["id"]
+        self.assertEqual(cid, "ai_老漁夫")
+        self.assertIn("新人物「老漁夫」出現在", out["fact"])
+        card = self.scen.characters[cid]
+        self.assertTrue(card["minor"])
+        self.assertEqual(card["attrs"], {"武勇": 20})                # 數值只來自範本，AI 給的不算
+        self.assertEqual(card["factions"], ["王國"])
+        self.assertNotIn("不存在的欄位", card["desc"])
+        self.assertIn(cid, present_npcs(self.st))
+        self.assertFalse(create.find(self.st, cid)["touched"])
+        with self.assertRaises(InvalidAction):
+            self.g.create_entity("character", {"name": "老漁夫"})     # 重名
+        with self.assertRaises(InvalidAction):
+            self.g.create_entity("character", {"name": "莉莉絲"})     # 和世界的人物重名
+        self.g.create_entity("character", {"name": "船夫"})
+        with self.assertRaises(InvalidAction) as cm:
+            self.g.create_entity("character", {"name": "漁婦"})       # cap 2
+        self.assertIn("上限", str(cm.exception))
+        self.play("其他", f"npc:{cid}")
+        self.assertTrue(create.find(self.st, cid)["touched"])
+
+    def test_item_object_take_and_use(self):
+        out = self.g.create_entity("item", {"name": "苦艾草", "desc": "苦得要命的野草", "archetype": "藥草"})
+        iid = out["id"]
+        self.assertNotIn(iid, self.st["inv"])                         # 不直接進背包
+        obj = f"object:{iid}_物"
+        self.assertIn(obj, self.opts("撿起"))
+        self.assertNotIn(f"item:{iid}", self.opts("使用"))
+        self.play("撿起", obj)
+        self.assertEqual(self.st["inv"][iid], 1)
+        self.assertTrue(create.find(self.st, iid)["touched"])
+        self.assertIn(f"item:{iid}", self.opts("使用"))
+        self.assertNotIn("item:金幣", self.opts("使用"))               # 沒有 use 的物品不能「使用」
+        self.st["player"]["status"]["生命"] = 50
+        rec = self.play("使用", f"item:{iid}")
+        self.assertEqual(self.st["player"]["status"]["生命"], 60)
+        self.assertNotIn(iid, self.st["inv"])
+        self.assertIn(f"{self.st['player']['name']}嚼了藥草", rec["result"]["facts"])
+        with self.assertRaises(InvalidAction):
+            self.g.create_entity("item", {"name": "神劍", "archetype": "神器"})   # 沒有這個原型
+
+    def test_location(self):
+        here = self.st["location"]
+        lid = self.g.create_entity("location", {"name": "河邊小屋", "desc": "破舊的木屋"})["id"]
+        self.assertIn(f"exit:{lid}", self.opts("前往"))
+        self.assertFalse(self.scen.locations[lid]["indoor"])
+        self.play("前往", f"exit:{lid}")
+        self.assertEqual(self.st["location"], lid)
+        self.assertTrue(create.find(self.st, lid)["touched"])
+        self.assertIn(f"exit:{here}", self.opts("前往"))
+
+    def test_quest_offer_accept(self):
+        npc = self.g.create_entity("character", {"name": "老漁夫"})["id"]
+        with self.assertRaises(InvalidAction):   # AI 的任務不能用自訂條件
+            self.g.create_entity("quest", {"name": "怪任務", "stages": [{"type": "custom", "when": "true", "text": "x"}]})
+        with self.assertRaises(InvalidAction):
+            self.g.create_entity("quest", {"name": "怪任務", "stages": [{"type": "talk", "npc": "沒有這人"}]})
+        qid = self.g.create_entity("quest", {"name": "補漁網", "desc": "幫老漁夫找回漁網", "giver": npc,
+                                             "reward": "小額酬金", "stages": [{"type": "talk", "npc": npc, "effects": {"x": 1}}]})["id"]
+        q = next(x for x in self.scen.quests if x["id"] == qid)
+        self.assertEqual(q["effects"], {"inv.金幣": 20})
+        self.assertNotIn("effects", q["stages"][0])                   # 階段只收類型與對象
+        view = next(x for x in quests.visible(self.scen, self.st) if x["id"] == qid)
+        self.assertTrue(view["offer"])
+        self.g.accept_quest(qid)
+        self.play("等待", "here")
+        self.assertEqual(self.st["quests"][qid]["status"], "active")
+        self.assertTrue(create.find(self.st, qid)["touched"])
+        gold = self.st["inv"]["金幣"]
+        self.play("其他", f"npc:{npc}")
+        self.assertEqual(self.st["quests"][qid]["status"], "done")
+        self.assertEqual(self.st["inv"]["金幣"], gold + 20)
+
+    def test_quest_disabled_by_default(self):
+        data = _paths.copy_data(self)
+        g = Game(load_scenario(data, SID), None, appinfo.default_config())
+        with self.assertRaises(InvalidAction) as cm:
+            g.create_entity("quest", {"name": "補漁網", "stages": [{"type": "talk", "npc": "莉莉絲"}]})
+        self.assertIn("不讓 AI 新增任務", str(cm.exception))
+        g.create_entity("location", {"name": "河邊小屋"})             # 人物、物品、地點預設開啟
+
+    def test_undo_and_save_load(self):
+        self.play("等待", "here")
+        cid = self.g.create_entity("character", {"name": "老漁夫"})["id"]
+        lid = self.g.create_entity("location", {"name": "河邊小屋"})["id"]
+        path = self.g.save(self.data / "saves" / f"{SID}__t.json")
+        g2 = Game.load(path, self.data, None, appinfo.default_config())
+        self.assertIn(cid, g2.scen.characters)
+        self.assertIn(cid, g2.state["npcs"])                          # 讀檔對齊時沒有被當成「已從世界移除」
+        self.assertIn(lid, g2.scen.locations)
+        self.assertFalse(any("老漁夫" in n for n in g2.load_notes))
+        g2.undo()                                                     # 生成物屬於最後一回合的狀態：撤回後消失
+        self.assertNotIn(cid, g2.scen.characters)
+        self.assertNotIn(lid, g2.scen.locations)
+        here = g2.state["location"]
+        self.assertFalse(any(x.get("to") == lid for x in g2.scen.locations[here].get("exits", [])))
+        g2.redo()
+        self.assertIn(cid, g2.scen.characters)
+        world = (self.data / "worlds" / W)
+        self.assertFalse(any("ai_" in p.name or "老漁夫" in p.read_text(encoding="utf-8") for p in world.iterdir()))
+
+    def test_review(self):
+        a = self.g.create_entity("character", {"name": "老漁夫"})["id"]
+        b = self.g.create_entity("character", {"name": "船夫"})["id"]
+        c = self.g.create_entity("item", {"name": "破漁網"})["id"]
+        d = self.g.create_entity("item", {"name": "舊金幣"})["id"]
+        e = self.g.create_entity("location", {"name": "河邊小屋"})["id"]
+        self.play("其他", f"npc:{a}")                                 # 互動過：一律保留
+        out = self.g.review_created({a: {"verdict": "drop"}, b: {"verdict": "drop"},
+                                     c: {"verdict": "merge", "into": "莉莉絲"},   # 不同類別：不合併
+                                     d: {"verdict": "merge", "into": "金幣"}, e: {"verdict": "keep"}})
+        actions = {x["id"]: x["action"] for x in out}
+        self.assertEqual(actions, {a: "keep", b: "drop", c: "keep", d: "merge", e: "keep"})
+        self.assertNotIn(b, self.scen.characters)
+        self.assertNotIn(b, self.st["npcs"])
+        self.assertNotIn(d, {it["id"] for it in self.scen.items})
+        self.assertEqual(self.st["aliases"], {"金幣": ["舊金幣"]})
+        self.assertTrue(all(x["reviewed"] for x in self.st["created"]))
+        self.g.create_entity("character", {"name": "漁婦"})            # 檢查過的不算上限
+        self.g.create_entity("character", {"name": "漁童"})
+
+    def test_save_as_world(self):
+        cid = self.g.create_entity("character", {"name": "老漁夫", "brief": "補網的老人"})["id"]
+        lid = self.g.create_entity("location", {"name": "河邊小屋", "desc": "破舊的木屋"})["id"]
+        self.play("前往", f"exit:{lid}")
+        iid = self.g.create_entity("item", {"name": "破漁網"})["id"]
+        before = {p.name: p.read_bytes() for p in (self.data / "worlds" / W).iterdir()}
+        wid = self.g.save_as_world(self.data, "冒險紀錄")
+        self.assertEqual({p.name: p.read_bytes() for p in (self.data / "worlds" / W).iterdir()}, before)   # 原世界不動
+        scen = load_scenario(self.data, f"{wid}.{SID.partition('.')[2]}")   # 嚴格載入：新世界沒有錯誤
+        self.assertEqual(scen.world_name, "冒險紀錄")
+        self.assertIn("老漁夫", scen.characters)                      # 去掉 ai_ 前綴，加進劇本的 cast
+        self.assertIn("河邊小屋", scen.locations)
+        self.assertIn("破漁網", {it["id"] for it in scen.items})
+        self.assertEqual(scen.objects["破漁網_物"][0], "河邊小屋")     # 還沒拿走的物品留在地點
+        here = self.g.initial_state["location"]
+        self.assertTrue(any(x["to"] == "河邊小屋" for x in scen.locations[here]["exits"]))
+        self.assertEqual(scen.characters["老漁夫"]["schedule"], {"default": here})
+        self.assertNotIn(cid, scen.characters)
+        self.assertNotIn(iid, json.dumps(scen.meta, ensure_ascii=False))
+        wid2 = self.g.save_as_world(self.data, "冒險紀錄")             # 同名自動改名
+        self.assertNotEqual(wid2, wid)
+        self.assertEqual(load_scenario(self.data, f"{wid2}.{SID.partition('.')[2]}").world_name, "冒險紀錄（2）")
+
+    def test_generate_validation(self):
+        data = _paths.copy_data(self)
+        edit(data, "world.json", lambda w: w.update(generate={
+            "character": {"cap": -1, "template": {"attrs": {"不存在": 1}}},
+            "item": {"archetypes": [{"name": "雜物"}, {"name": "壞的", "use": {"effects": {"沒有.這個": 1}}}]},
+            "monster": {}}))
+        with self.assertRaises(ValueError) as cm:
+            load_scenario(data, SID)
+        err = str(cm.exception)
+        for msg in ("generate.character.cap", "能力值「不存在」", "原型名稱「雜物」重複", "無效的效果欄位「沒有.這個」",
+                    "不認得的欄位「monster」"):
+            self.assertIn(msg, err)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -15,6 +15,7 @@ quests.json（世界）與 scn_<劇本>__quests.json（劇本專屬，同 id 取
 - name 必填、id 選填。desc 是任務說明（玩家與說書人都看得到）。giver 是委託人（選填，只用來顯示）。
 - start：沒寫＝開局就進行中；運算式＝條件成立的那一回合接下；false＝只能用效果接下（"quests.<任務>": "start"）。
 - hidden：true 時接下之前玩家完全看不到；false（預設）時尚未接下的任務會列為「可接」。
+- offer：true 時玩家可以自己在任務清單接下（下一回合開始時生效）。AI 新增的任務都是 offer。
 - stages：依序完成的階段。玩家只看得到已完成的階段與目前的階段，後面的不顯示。每個階段寫「類型＋對象」
   （程式依類型判定），when 是選填的額外條件（運算式，和類型的條件同時成立才算完成）：
     reach     location           到達地點
@@ -34,7 +35,8 @@ quests.json（世界）與 scn_<劇本>__quests.json（劇本專屬，同 id 取
 效果：quests.<任務> 寫 "start"（接下）、"next"（完成目前階段）、"done"（直接完成）、"fail"（失敗）。
 
 state["quests"] = {任務 id: {"status", "stage", "deadline": 刻度或 None, "warned", "base", "progress", "fresh"}}；
-state["kills"] = {敵人範本或人物 id: 累計擊敗數}（defeat 用）；state["abandons"] = [任務 id]（下一回合開始時放棄）。
+state["kills"] = {敵人範本或人物 id: 累計擊敗數}（defeat 用）；state["abandons"]、state["accepts"] = [任務 id]
+（下一回合開始時放棄、接下）。
 回合裁定期間的暫存 state["_quests"]（resolve 結束時移除）：效果造成的任務事實，以及這一回合的交談、交付紀錄。
 """
 from collections.abc import Mapping
@@ -43,7 +45,7 @@ from game_scenario import (LASTS_KEYS, Scenario, _check_expr, _check_id_list, _c
                            check_keys)
 from game_state import build_ctx, lasts_ticks, now_ticks
 
-QUEST_KEYS = ("id", "name", "desc", "giver", "hidden", "start", "stages", "deadline", "fail_when",
+QUEST_KEYS = ("id", "name", "desc", "giver", "hidden", "start", "offer", "stages", "deadline", "fail_when",
               "effects", "fact", "fail_effects", "fail_fact")
 STAGE_TYPES = {   # 類型 -> (必填欄位, 選填欄位)
     "reach": (("location",), ()),
@@ -110,6 +112,7 @@ def reconcile(scen: Scenario, state: dict) -> None:
             st["stage"] = len(q["stages"]) - 1
     state.setdefault("kills", {})
     state.setdefault("abandons", [])
+    state.setdefault("accepts", [])
 
 
 def _begin(scen: Scenario, state: dict, q: dict, st: dict, rng) -> None:
@@ -356,6 +359,21 @@ def abandon(scen: Scenario, state: dict, qid: str) -> None:
         q.append(qid)
 
 
+def accept(scen: Scenario, state: dict, qid: str) -> None:
+    """玩家接下 offer 的任務：下一回合開始時生效（送出前可以取消）。"""
+    q = by_id(scen).get(qid)
+    st = state.get("quests", {}).get(qid)
+    if q is None or st is None or st["status"] != "pending" or not q.get("offer"):
+        raise ValueError(f"「{qid}」不是可以接下的任務")
+    lst = state.setdefault("accepts", [])
+    if qid not in lst:
+        lst.append(qid)
+
+
+def cancel_accept(state: dict, qid: str) -> None:
+    state["accepts"] = [x for x in state.get("accepts", []) if x != qid]
+
+
 def cancel_abandon(state: dict, qid: str) -> None:
     state["abandons"] = [x for x in state.get("abandons", []) if x != qid]
 
@@ -369,6 +387,11 @@ def process_abandons(scen: Scenario, state: dict, rng, deltas: list[dict]) -> No
             _say(state, f"{state['player']['name']}放棄了任務「{known[qid]['name']}」")
             _fail(scen, state, known[qid], st, rng, deltas, "（主角放棄了）")
     state["abandons"] = []
+    for qid in state.get("accepts", []):
+        st = state["quests"].get(qid)
+        if qid in known and st and st["status"] == "pending":
+            _start(scen, state, known[qid], st, rng)
+    state["accepts"] = []
 
 
 # === 給畫面、說書人、運算式 ===
@@ -390,7 +413,9 @@ def visible(scen: Scenario, state: dict) -> list[dict]:
                     "status": st["status"], "status_label": STATUS_LABEL[st["status"]], "stages": stages,
                     "deadline": remaining_text(scen, dl - now) if dl is not None and st["status"] == "active" and dl > now
                     else "",
-                    "abandoning": q["id"] in state.get("abandons", [])})
+                    "abandoning": q["id"] in state.get("abandons", []),
+                    "offer": bool(q.get("offer")) and st["status"] == "pending",
+                    "accepting": q["id"] in state.get("accepts", [])})
     return out
 
 
@@ -443,8 +468,9 @@ def _check_quest(scen: Scenario, q: dict, where: str, e: list[str]) -> None:
     for k in ("desc", "fact", "fail_fact"):
         if k in q and not isinstance(q[k], str):
             e.append(f"{where}：{k} 必須是文字")
-    if "hidden" in q and not isinstance(q["hidden"], bool):
-        e.append(f"{where}：hidden 必須是 true 或 false")
+    for k in ("hidden", "offer"):
+        if k in q and not isinstance(q[k], bool):
+            e.append(f"{where}：{k} 必須是 true 或 false")
     if "giver" in q and q["giver"] not in scen.characters:
         e.append(f"{where}：giver（委託人）「{q['giver']}」不是出場人物")
     start = q.get("start", True)

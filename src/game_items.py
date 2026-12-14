@@ -6,6 +6,7 @@ world／劇本的 items.json（劇本專屬的是 scn_<劇本>__items.json）：
 ]
 - name 必填、id 選填（從名稱產生）。劇本的 items.json 與世界的合併，同 id 時劇本的取代世界的。
 - desc 與 fields（world.json 的 fields.item 定義）會隨持有物品一起給說書人參考；hidden 為 true 的物品不告訴說書人。
+- use（選填）：{"effects", "fact", "consume"}，內建行動「使用」套用它（consume 沒寫或 true 時用掉一個）。
 - value（選填）是基本價格：商店沒寫售價時用它，開店的人物也照它（乘上收購成數）收購（見 game_trade）。
 
 起始物品：劇本的 start.items，或 playable 項目的 items（指定主角專屬的起始物品）。
@@ -17,7 +18,7 @@ world／劇本的 items.json（劇本專屬的是 scn_<劇本>__items.json）：
 import re
 from collections.abc import Mapping
 
-from game_scenario import ID_PAT, ITEM_KEYS, Scenario, check_keys, _Guard
+from game_scenario import ID_PAT, ITEM_KEYS, USE_KEYS, Scenario, check_keys, _Guard
 
 INV_REF = re.compile(rf"\binv\.({ID_PAT})")
 
@@ -88,6 +89,39 @@ def change_facts(scen: Scenario, state: dict, deltas: list[dict]) -> list[str]:
     return out
 
 
+def check_item_fields(scen: Scenario, it: dict, where: str, errors: list[str]) -> None:
+    """物品與物品原型（world.json generate.item.archetypes）共用的欄位：desc、hidden、value、use。"""
+    from game_scenario import _check_outcome
+    if "desc" in it and not isinstance(it["desc"], str):
+        errors.append(f"{where}：desc 必須是文字")
+    if "hidden" in it and not isinstance(it["hidden"], bool):
+        errors.append(f"{where}：hidden 必須是 true 或 false")
+    if "value" in it and not (isinstance(it["value"], (int, float)) and not isinstance(it["value"], bool)
+                              and it["value"] >= 0):
+        errors.append(f"{where}：value（基本價格）必須是 0 以上的數字")
+    if "use" in it:
+        u = it["use"]
+        if not isinstance(u, dict):
+            errors.append(f"{where}：use 必須是 {{\"effects\", \"fact\", \"consume\"}}")
+            return
+        check_keys(u, USE_KEYS, f"{where} 的 use", errors)
+        if "consume" in u and not isinstance(u["consume"], bool):
+            errors.append(f"{where} 的 use：consume（用掉一個）必須是 true 或 false")
+        _check_outcome(scen, u, f"{where} 的 use", errors)
+
+
+def use_item(scen: Scenario, state: dict, iid: str, ctx: dict, rng, deltas: list[dict], facts: list[str]) -> None:
+    """內建行動「使用」：套用物品的 use（效果、事實），consume 沒寫或 true 時用掉一個。"""
+    import game_rules as R
+    it = catalog(scen)[iid]
+    u = it.get("use") or {}
+    where = f"物品「{it['name']}」的 use"
+    if u.get("consume", True):
+        R.apply_effects(scen, state, ctx, {f"inv.{iid}": -1}, rng, deltas, where)
+    R.apply_effects(scen, state, ctx, u.get("effects", {}), rng, deltas, where)
+    facts.append(R._render(u["fact"], ctx, rng, where) if u.get("fact") else f"{state['player']['name']}使用了{it['name']}")
+
+
 def validate(scen: Scenario, errors: list[str]) -> None:
     import json
     cat = catalog(scen)
@@ -96,11 +130,7 @@ def validate(scen: Scenario, errors: list[str]) -> None:
         where = f"物品「{it['name']}」"
         with _Guard(errors, where, ("item", iid), scen):
             check_keys(it, ITEM_KEYS, where, errors)
-            if "hidden" in it and not isinstance(it["hidden"], bool):
-                errors.append(f"{where}：hidden 必須是 true 或 false")
-            if "value" in it and not (isinstance(it["value"], (int, float)) and not isinstance(it["value"], bool)
-                                      and it["value"] >= 0):
-                errors.append(f"{where}：value（基本價格）必須是 0 以上的數字")
+            check_item_fields(scen, it, where, errors)
             for k in it.get("fields") or {}:
                 if k not in field_ids:
                     errors.append(f"{where}：欄位「{k}」未在 world.json 的 fields.item 中定義")

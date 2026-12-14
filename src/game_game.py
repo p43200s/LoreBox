@@ -13,6 +13,7 @@ from typing import Callable
 
 from eng_llm import LLMClient, LLMError
 import game_combat as combat
+import game_create as create
 import game_export
 import game_memory as mem
 import game_quests as quests
@@ -58,6 +59,16 @@ class Game:
         self._mem_thread: threading.Thread | None = None
         # 撤回的回合（最近撤回的在最後）與撤回前的摘要，給「重做」用；任何其他改變都會清空。不寫進存檔
         self.redo_stack: list[dict] = []
+
+    @property
+    def state(self) -> dict:
+        return self._state
+
+    @state.setter
+    def state(self, value: dict) -> None:
+        """換掉整份狀態（開局、撤回、重做、讀檔、裁定失敗還原）時，AI 新增的事物要重新疊到 scen 上。"""
+        self._state = value
+        create.sync(self.scen, value)
 
     def _at(self, state: dict) -> dict:
         """回合開始當下的時間與地點（故事區的分隔線、匯出故事都用它）。day、loc_id 給分隔線判斷跨日與移動。"""
@@ -322,6 +333,44 @@ class Game:
         self._commit()
         return self.state["send_offs"]
 
+    def accept_quest(self, qid: str) -> list[str]:
+        """接下可接的任務（offer）：下一回合開始時生效（送出前可以取消）。回傳目前要接下的任務。"""
+        try:
+            quests.accept(self.scen, self.state, qid)
+        except ValueError as e:
+            raise InvalidAction(str(e)) from e
+        self._commit()
+        return self.state["accepts"]
+
+    def cancel_accept_quest(self, qid: str) -> list[str]:
+        quests.cancel_accept(self.state, qid)
+        self._commit()
+        return self.state.setdefault("accepts", [])
+
+    # === AI 新增的事物（0.10.0 的生成器呼叫；見 game_create） ===
+
+    def create_entity(self, kind: str, fields: dict) -> dict:
+        """建立 AI 提的新事物（寫進目前狀態與最新快照；撤回這一回合時一起消失）。不合規定時丟出 InvalidAction。"""
+        try:
+            out = create.create_entity(self.scen, self.state, kind, fields)
+        except create.CreateError as e:
+            raise InvalidAction(str(e)) from e
+        self._commit()
+        return out
+
+    def review_created(self, review: dict) -> list[dict]:
+        """節檢查：套用 AI 對生成物的建議（程式做最後決定，見 create.apply_review）。"""
+        out = create.apply_review(self.scen, self.state, review)
+        self._commit()
+        return out
+
+    def save_as_world(self, data_dir: Path, name: str) -> str:
+        """原世界＋保留下來的生成物另存成新世界，回傳新世界 ID（原世界不動）。"""
+        try:
+            return create.save_as_world(data_dir, self.scen, self.state, name)
+        except create.CreateError as e:
+            raise InvalidAction(str(e)) from e
+
     def abandon_quest(self, qid: str) -> list[str]:
         """放棄進行中的任務：下一回合開始時生效，等同失敗（送出前可以取消）。回傳目前要放棄的任務。"""
         try:
@@ -539,6 +588,7 @@ class Game:
         # 年齡由曆法計算，每次讀檔都依目前劇本重算（劇本修改了開場年齡時也會跟著更新）
         notes: list[str] = []
         for st in saves.snapshots(data):
+            create.sync(scen, st)   # 先疊上這份快照的 AI 新增事物，對齊時才不會被當成「已從世界移除」
             notes = saves.reconcile(scen, st)   # 只留最後一份（目前進度）的說明
             update_ages(scen, st)
         if saves.world_changed(scen, data):   # 結構對齊之外，內容（行程、數值、事件條件…）也可能改了

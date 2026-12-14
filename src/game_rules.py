@@ -11,6 +11,7 @@
 import random
 
 import game_combat as combat
+import game_create as create
 import game_geo as geo
 import game_items as items
 import game_memory as memory
@@ -221,7 +222,10 @@ def _candidates(scen: Scenario, state: dict, action: dict, kind: str) -> list[st
         return [make_ref("skill", s) for s in learned_skills(scen, state["player"])]
     if kind == "item":
         only = action.get("items")
-        return [make_ref("item", i) for i, n in state.get("inv", {}).items() if n > 0 and (not only or i in only)]
+        cat = items.catalog(scen)
+        need_use = action.get("builtin") == "use"   # 「使用」：只列有 use 的物品
+        return [make_ref("item", i) for i, n in state.get("inv", {}).items() if n > 0 and (not only or i in only)
+                and (not need_use or cat.get(i, {}).get("use"))]
     if kind == "object":
         only = action.get("objects")
         ids = geo.visible_objects(scen, state, build_ctx(scen, state))
@@ -1231,6 +1235,11 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
         trade.perform(scen, state, action, rid, ok, ctx, rng, deltas, facts)
     elif action.get("builtin") == "loot":
         trade.loot(scen, state, ctx, rng, deltas, facts)
+    elif action.get("builtin") == "use":
+        if ok:
+            items.use_item(scen, state, rid, ctx, rng, deltas, facts)
+        else:
+            facts.append(f"{state['player']['name']}沒能順利使用{target_name(scen, state, target)}")
     if npc_target and action.get("builtin") not in ("look", "steal", "dismiss"):   # 任務的「和人物交談」
         quests.note_talk(state, npc_target)
     apply_effects(scen, state, ctx, block.get("effects", {}), rng, deltas, where)
@@ -1291,6 +1300,7 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
 
     facts += quests.update(scen, state, rng, deltas, crossed)
     merged = _merge_deltas(deltas)
+    create.note_turn(scen, state, npc_target, kind, rid, merged)   # AI 新增事物的互動紀錄
     for text, keep in _tier_facts(scen, merged):
         facts.append(text)
         if keep:

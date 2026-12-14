@@ -28,6 +28,8 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/send_off {npc, reason} | /api/send_off_cancel {npc}   送走臨時出場的人物（下一回合開始時離開）
   POST /api/order    {npc, move, target} | /api/order_cancel {npc}   戰鬥中指揮同行者下一回合的招式與對象
   POST /api/quest_abandon {quest} | /api/quest_abandon_cancel {quest}   放棄進行中的任務（下一回合開始時生效，等同失敗）
+  POST /api/quest_accept {quest} | /api/quest_accept_cancel {quest}     接下可接（offer）的任務（下一回合開始時生效）
+  POST /api/save_as_world {name}      原世界＋這一局保留下來的 AI 新增事物另存成新世界 {world}（原世界不動）
   POST /api/export   {format, with_input, with_rolls}   故事匯出到 data/exports
   POST /api/export_legacy {file}      傳承包（data/legacy 的檔名）複製到 data/exports
   POST /api/open_exports              用檔案總管開啟 data/exports
@@ -101,6 +103,7 @@ from game_prompts import OUTCOME_TEXT  # noqa: E402
 from game_rules import (InvalidAction, RuleError, actions_now, dice_rules, learned_skills,  # noqa: E402
                         is_temporary, make_ref, mode_name, option_name, success_chance, summon_block, target_name,
                         target_options, visible, with_item_options)
+import game_create as create  # noqa: E402
 import game_quests as quests  # noqa: E402
 import game_combat as combat  # noqa: E402
 import game_export  # noqa: E402
@@ -817,6 +820,7 @@ class App:
                      "with": [s["npcs"][w["id"]]["name"] for w in mode["with"] if w["id"] in s["npcs"]]} if mode else None,
             "npcs": npcs, "actions": actions, "locked": locked, "ending": s.get("ending"),
             "quests": quests.visible(scen, s),   # 任務：可接、進行中（只列目前階段）、已完成、失敗
+            "created": create.visible(s),        # AI 新增的事物（只存在這一局）
             "combat": self.combat_view(),
             "graveyard": [{"id": d["id"], "name": d["name"], "cause": d["cause"], "when": d["when"], "location": d["location"]}
                           for d in s.get("graveyard", [])],
@@ -1336,6 +1340,16 @@ class Handler(BaseHTTPRequestHandler):
                 g.cancel_order(npc)
             app.autosave()
             return self.send_json(app.view())
+        if path in ("/api/quest_accept", "/api/quest_accept_cancel"):
+            qid = str(body.get("quest") or "")
+            if path == "/api/quest_accept":
+                g.accept_quest(qid)
+            else:
+                g.cancel_accept_quest(qid)
+            app.autosave()
+            return self.send_json(app.view())
+        if path == "/api/save_as_world":
+            return self.send_json({"world": g.save_as_world(DATA, str(body.get("name") or ""))})
         if path in ("/api/quest_abandon", "/api/quest_abandon_cancel"):
             qid = str(body.get("quest") or "")
             if path == "/api/quest_abandon":

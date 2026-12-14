@@ -494,6 +494,7 @@ class CombatFormatTest(unittest.TestCase):
 class GuideAndSchemaTest(unittest.TestCase):
     def test_schema_matches_loader(self):
         """CREATOR_SCHEMA.json 的欄位要和載入器認得的欄位一致（改格式時兩邊一起改）。"""
+        import game_create as create
         import game_quests as quests
         import game_scenario as gs
         schema = _paths.ROOT / "CREATOR_SCHEMA.json"
@@ -508,9 +509,12 @@ class GuideAndSchemaTest(unittest.TestCase):
                  "tag_option": gs.TAG_OPTION_KEYS, "text_field": gs.TEXT_FIELD_KEYS, "relation": gs.RELATION_KEYS,
                  "faction": gs.FACTION_KEYS, "combat": gs.COMBAT_KEYS, "move": gs.MOVE_KEYS, "enemy": gs.ENEMY_KEYS,
                  "trade": gs.TRADE_KEYS, "shop_entry": gs.SHOP_KEYS, "on_give": gs.ON_GIVE_KEYS, "loot": gs.LOOT_KEYS,
-                 "quest": quests.QUEST_KEYS,
+                 "quest": quests.QUEST_KEYS, "item_use": gs.USE_KEYS, "archetype": create.ARCHETYPE_KEYS,
+                 "generate": create.KINDS,
                  "stage": set(quests.STAGE_COMMON).union(*(n + o for n, o in quests.STAGE_TYPES.values()))}
         self.assertEqual(set(defs["stage"]["properties"]["type"]["enum"]), set(quests.STAGE_TYPES))
+        for kind in create.KINDS:
+            self.assertEqual(set(defs["generate"]["properties"][kind]["properties"]), set(create.GEN_KEYS[kind]), kind)
         for name, keys in pairs.items():
             self.assertEqual(set(defs[name]["properties"]), set(keys), name)
         self.assertEqual(set(defs["scenario"]["properties"]["inherit"]["properties"]), set(gs.INHERIT_KEYS))

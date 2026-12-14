@@ -204,7 +204,57 @@
                 "combat": {"$ref": "#/$defs/combat"},
                 "order": {"type": "object", "additionalProperties": false, "description": "工坊與開新局的排序（沒列到的照檔名排在後面）", "properties": {"characters": {"$ref": "#/$defs/ids"}, "scenarios": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}}},
                 "faction_categories": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "陣營類別（例如組織、種族），排前面的在立場矛盾時優先"},
-                "trade": {"$ref": "#/$defs/trade"}
+                "trade": {"$ref": "#/$defs/trade"},
+                "generate": {"$ref": "#/$defs/generate"}
+            }
+        },
+        "item_use": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "內建行動「使用」的效果",
+            "properties": {
+                "effects": {"$ref": "#/$defs/effects"},
+                "fact": {"$ref": "#/$defs/text"},
+                "consume": {"type": "boolean", "description": "用掉一個，預設 true"}
+            }
+        },
+        "archetype": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "description": "AI 新增物品的原型：數值與效果只來自原型（內建原型：雜物、線索、鑰匙）",
+            "properties": {
+                "name": {"$ref": "#/$defs/name"},
+                "desc": {"type": "string"},
+                "value": {"type": "number", "minimum": 0},
+                "hidden": {"type": "boolean"},
+                "use": {"$ref": "#/$defs/item_use"}
+            }
+        },
+        "generate": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "AI 可以新增哪些事物、上限與範本；沒寫時人物、物品、地點開啟，任務關閉",
+            "properties": {
+                "character": {"type": "object", "additionalProperties": false, "properties": {
+                    "enabled": {"type": "boolean"}, "cap": {"type": "integer", "minimum": 0, "description": "還沒經過節檢查的數量上限，預設 8"},
+                    "template": {"type": "object", "additionalProperties": false, "properties": {
+                        "attrs": {"type": "object", "additionalProperties": {"type": "integer"}},
+                        "skills": {"type": "object", "additionalProperties": {"type": "integer"}},
+                        "status": {"type": "object", "additionalProperties": {"type": ["integer", "string"]}},
+                        "factions": {"$ref": "#/$defs/ids"}}}}},
+                "item": {"type": "object", "additionalProperties": false, "properties": {
+                    "enabled": {"type": "boolean"}, "cap": {"type": "integer", "minimum": 0, "description": "預設 8"},
+                    "archetypes": {"type": "array", "items": {"$ref": "#/$defs/archetype"}}}},
+                "location": {"type": "object", "additionalProperties": false, "properties": {
+                    "enabled": {"type": "boolean"}, "cap": {"type": "integer", "minimum": 0, "description": "預設 4"},
+                    "template": {"type": "object", "additionalProperties": false, "properties": {
+                        "indoor": {"type": "boolean"}, "time": {"$ref": "#/$defs/duration"}, "ticks": {"$ref": "#/$defs/duration"}}}}},
+                "quest": {"type": "object", "additionalProperties": false, "properties": {
+                    "enabled": {"type": "boolean", "description": "預設 false"}, "cap": {"type": "integer", "minimum": 0, "description": "預設 3"},
+                    "rewards": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["name"],
+                                                           "properties": {"name": {"$ref": "#/$defs/name"}, "effects": {"$ref": "#/$defs/effects"}}}},
+                    "deadline": {"type": "object", "additionalProperties": false, "properties": {"time": {"$ref": "#/$defs/duration"}, "ticks": {"$ref": "#/$defs/duration"}}}}}
             }
         },
         "trade": {
@@ -278,6 +328,7 @@
                 "desc": {"type": "string", "description": "任務說明"},
                 "giver": {"$ref": "#/$defs/id", "description": "委託人（只用來顯示）"},
                 "hidden": {"type": "boolean", "description": "true：接下之前玩家完全看不到"},
+                "offer": {"type": "boolean", "description": "true：玩家可以自己在任務清單接下"},
                 "start": {"type": ["string", "boolean"], "description": "沒寫或 true＝開局就進行中；運算式＝條件成立時接下；false＝只能用效果 quests.<任務>: start 接下"},
                 "stages": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/stage"}},
                 "deadline": {"type": "object", "additionalProperties": false, "minProperties": 1, "description": "期限（從接下起算）", "properties": {"time": {"$ref": "#/$defs/duration"}, "ticks": {"$ref": "#/$defs/duration"}}},
@@ -368,7 +419,7 @@
                 "name": {"$ref": "#/$defs/name"},
                 "hint": {"type": "string"},
                 "target": {"anyOf": [{"$ref": "#/$defs/target"}, {"type": "array", "items": {"$ref": "#/$defs/target"}}]},
-                "builtin": {"enum": ["look", "go", "take", "drop", "wait", "invite", "dismiss", "cover", "retreat", "buy", "sell", "give", "ask", "steal", "loot", "other"], "description": "只有內建行動用"},
+                "builtin": {"enum": ["look", "go", "take", "drop", "wait", "invite", "dismiss", "cover", "retreat", "buy", "sell", "give", "ask", "steal", "loot", "use", "other"], "description": "只有內建行動用"},
                 "disabled": {"type": "boolean", "description": "拿掉同名的內建行動"},
                 "where": {"$ref": "#/$defs/ids"},
                 "for": {"$ref": "#/$defs/ids"},
@@ -451,7 +502,8 @@
                 "desc": {"type": "string"},
                 "fields": {"type": "object", "additionalProperties": {"type": "string"}},
                 "hidden": {"type": "boolean"},
-                "value": {"type": "number", "minimum": 0, "description": "基本價格（商店沒寫售價時用它，收購也照它）"}
+                "value": {"type": "number", "minimum": 0, "description": "基本價格（商店沒寫售價時用它，收購也照它）"},
+                "use": {"$ref": "#/$defs/item_use"}
             }
         },
         "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},

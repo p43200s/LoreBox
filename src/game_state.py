@@ -104,7 +104,8 @@ def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", lega
         "party": [c for c in start.get("party", []) if c in npcs],   # 主角本人不算
         "legacy": empty_legacy(),
         "overrides": {"cards": {}},
-        "quests": quests.initial(scen), "kills": {}, "abandons": [],
+        "quests": quests.initial(scen), "kills": {}, "abandons": [], "accepts": [],
+        "created": [], "aliases": {},   # AI 新增的事物（game_create），只存在存檔裡
         "drops": {},   # 地點 -> {物品: 數量}：死者與倒下的敵人留下的東西（game_trade）
     }
     if legacy:
