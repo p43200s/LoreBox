@@ -53,6 +53,8 @@ DEFAULT_CATALOG = Path(os.environ.get("LOREBOX_CATALOG") or SRC / "default_model
 USER_MODELS = Path(os.environ.get("LOREBOX_USER_MODELS") or DATA / "models_user.json")
 # 章節傳承包：到達結局時產生，開下一章時選用
 LEGACY = DATA / "legacy"
+# 人物卡：自創主角匯出的人物卡，開新局時可以匯入（跨世界只帶名稱與文字欄位）
+CARDS = DATA / "cards"
 
 
 def _read_json(path: Path):

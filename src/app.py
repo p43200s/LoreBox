@@ -103,6 +103,7 @@ from game_prompts import OUTCOME_TEXT  # noqa: E402
 from game_rules import (InvalidAction, RuleError, actions_now, dice_rules, learned_skills,  # noqa: E402
                         is_temporary, make_ref, mode_name, option_name, success_chance, summon_block, target_name,
                         target_options, visible, with_item_options)
+from game_cards import CUSTOM_ID  # noqa: E402
 import game_create as create  # noqa: E402
 import game_quests as quests  # noqa: E402
 import game_combat as combat  # noqa: E402
@@ -225,7 +226,8 @@ def next_chapters(scen, protagonist: str) -> list[dict]:
         except (ValueError, FileNotFoundError):
             continue
         if me in (nxt.meta.get("continues") or []):
-            same = protagonist if any(p["id"] == protagonist for p in nxt.playable) else ""
+            same = protagonist if (protagonist == CUSTOM_ID
+                                   or any(p["id"] == protagonist for p in nxt.playable)) else ""
             out.append({"id": sid, "name": nxt.name, "protagonist": same})
     return out
 

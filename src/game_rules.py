@@ -898,10 +898,26 @@ def _calendar_facts(scen: Scenario, state: dict, present: list[str], prev_day: i
     return out
 
 
+def _segments(scen: Scenario, state: dict, ticks: int) -> list[int]:
+    """把 ticks 切成到每個時段交界為止的幾段（總和不變）；沒有跨過交界時就是 [ticks]。"""
+    per = scen.calendar.per_slot
+    pos = now_ticks(scen, state)
+    out = []
+    while ticks > 0:
+        step = min(ticks, per - pos % per)
+        out.append(step)
+        pos += step
+        ticks -= step
+    if len(out) > 1 and out[-1] == 0:
+        out.pop()
+    return out or [ticks]
+
+
 def _fire_events(scen: Scenario, state: dict, rng: random.Random, new_day: bool, entered: bool,
-                 crossed: list[str], deltas: list[dict], facts: list[str]) -> list[str]:
+                 crossed: list[str], deltas: list[dict], facts: list[str], time_only: bool = False) -> list[str]:
     """依序檢查事件。check_on：turn（每回合，預設）、day（跨日）、enter（主角本回合剛進入某地點）、
-    slot（本回合經過時段交界）；at：只在這些地點檢查；chance：條件成立後的觸發機率（%）；cooldown：可重複事件的冷卻天數。"""
+    slot（本回合經過時段交界）；at：只在這些地點檢查；chance：條件成立後的觸發機率（%）；cooldown：可重複事件的冷卻天數。
+    time_only：長時間行動途中的檢查，只看 day 與 slot 事件。"""
     fired = []
     for ev in scen.events:
         once = ev.get("once", True)
@@ -910,6 +926,8 @@ def _fire_events(scen: Scenario, state: dict, rng: random.Random, new_day: bool,
         if state["player"]["id"] in scen.card_refs(ev):
             continue  # 事件涉及的 NPC 正是主角本人（以其他人物為主角時）
         check_on = ev.get("check_on", "turn")
+        if time_only and check_on not in ("day", "slot"):
+            continue
         if (check_on == "day" and not new_day) or (check_on == "enter" and not entered) \
                 or (check_on == "slot" and not crossed):
             continue
@@ -1255,16 +1273,39 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
     flush_combat()
 
     # 時間推進可能讓 NPC 依行程離開或到來：產生事實，讓說書人寫出離場/登場，而不是讓人物憑空消失
-    if kind == "slot":   # 等待到某個時段：和長途移動一樣一次推進，途中的時段交界依序處理
+    if kind == "slot":   # 等待到某個時段
         ticks = wait_until_ticks(scen, state, rid)
-        facts.append(f"{state['player']['name']}在{scen.locations[state['location']]['name']}一直待到了{rid}")
     else:
         ticks = duration(scen, state, action, ctx, rng, exit_info)
     before = present_npcs(state)
     prev_day = state["time"]["day"]
-    start = now_ticks(scen, state)
-    new_day, crossed = advance_time(scen, state, ticks, rng)
-    tick_statuses(scen, state, start, now_ticks(scen, state), rng, deltas)
+    state["turn"] += 1
+    # 跨好幾個時段的行動（等待、睡覺、修練…）逐個時段推進：途中的跨日、時段事件產生敘事事實
+    # （或開打、主角倒下）就停下，剩下的時間不再經過。移動一次走完（路上沒有地點可以停）。
+    segs = [ticks] if entered else _segments(scen, state, ticks)
+    t0 = now_ticks(scen, state)
+    crossed: list[str] = []    # 整個回合經過的時段（任務的時段階段、回合結果用）
+    events_mid: list[str] = []
+    seg_day, seg_crossed, interrupted = False, [], False   # 最後一次檢查事件用的：還沒檢查過的那一段
+    for i, seg in enumerate(segs):
+        start = now_ticks(scen, state)
+        seg_day, seg_crossed = advance_time(scen, state, seg, rng)
+        crossed += [c for c in seg_crossed if c not in crossed]
+        tick_statuses(scen, state, start, now_ticks(scen, state), rng, deltas)
+        if i == len(segs) - 1:
+            break
+        fired_now = _fire_events(scen, state, rng, seg_day, False, seg_crossed, deltas, facts, time_only=True)
+        events_mid += fired_now
+        seg_day, seg_crossed = False, []   # 這一段的跨日、時段事件已經檢查過
+        loud = any(ev.get("fact") and ev.get("interrupt", True) for ev in scen.events if ev["id"] in fired_now)
+        if loud or (not fighting and combat.active(scen, state)) or not state["player"].get("alive", True):
+            interrupted = True
+            facts.append(f"{state['player']['name']}的「{action['name']}」因此中斷了")
+            break
+    new_day = state["time"]["day"] > prev_day
+    ticks = now_ticks(scen, state) - t0   # 被打斷時是實際經過的時間
+    if kind == "slot" and not interrupted:
+        facts.append(f"{state['player']['name']}在{scen.locations[state['location']]['name']}一直待到了{rid}")
     after = present_npcs(state)
     here = scen.locations[state["location"]]["name"]
     if not entered:
@@ -1276,8 +1317,7 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
                 facts.append(f"{state['npcs'][cid]['name']}在本回合結尾來到了{here}")
     if new_day:
         facts += _calendar_facts(scen, state, after, prev_day)
-    state["turn"] += 1
-    events = _fire_events(scen, state, rng, new_day, entered, crossed, deltas, facts)
+    events = events_mid + _fire_events(scen, state, rng, seg_day, entered, seg_crossed, deltas, facts)
     weather_now = current_weather(scen, state)   # 跨時段重骰、事件或行動覆寫、走進固定天氣的地點
     if weather_now != weather_before and weather_now:
         facts.append(f"天氣由「{weather_before}」轉為「{weather_now}」" if weather_before else f"天氣：{weather_now}")

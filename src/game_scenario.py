@@ -125,7 +125,7 @@ ACTION_KEYS = ("id", "name", "hint", "target", "builtin", "disabled", "where", "
 OUTCOME_KEYS = ("effects", "fact", "chronicle")
 CHECK_KEYS = ("dice", "bonus", "dc", "adv", "vs", "crit", "fumble")
 CHECK_VS_KEYS = ("dice", "bonus", "adv")
-EVENT_KEYS = ("id", "name", "when", "once", "npc", "check_on", "at", "chance", "kind", "cooldown", "chronicle",
+EVENT_KEYS = ("id", "name", "when", "once", "npc", "check_on", "at", "chance", "kind", "cooldown", "chronicle", "interrupt",
               "hint", "effects", "fact")
 ITEM_KEYS = ("id", "name", "desc", "fields", "hidden", "value", "use")
 USE_KEYS = ("effects", "fact", "consume")   # 物品的 use：內建行動「使用」的效果
@@ -1790,6 +1790,8 @@ def _check_event(scen: Scenario, ev: dict, e: list[str]) -> None:
         e.append(f"{where}：隨機事件（kind: random）需要 chance（觸發機率 %）")
     if not (isinstance(ev.get("cooldown", 0), int) and ev.get("cooldown", 0) >= 0):
         e.append(f"{where}：cooldown 必須是非負整數（天數）")
+    if "interrupt" in ev and not isinstance(ev["interrupt"], bool):
+        e.append(f"{where}：interrupt（打斷長時間的行動）必須是 true 或 false")
     if ev.get("cooldown") and ev.get("once", True):
         e.append(f"{where}：cooldown 只對可重複的事件有意義，請加上 \"once\": false")
 

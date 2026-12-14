@@ -64,12 +64,22 @@ def empty_legacy() -> dict:
 
 
 def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", legacy: dict | None = None,
-              rng: random.Random | None = None) -> dict:
+              rng: random.Random | None = None, custom: dict | None = None) -> dict:
     """legacy：上一章的傳承包（game_export.legacy_package 產生），依劇本的 inherit 白名單帶入。
-    rng：開局骰天氣用（沒給時用新的亂數；開局狀態會整份存進存檔，重播不必重骰）。"""
+    rng：開局骰天氣用（沒給時用新的亂數；開局狀態會整份存進存檔，重播不必重骰）。
+    custom：自創主角的人物卡（game_cards）；給了就以保留 id $custom 當主角。protagonist 是 $custom 而沒給 custom 時，
+    用傳承包裡上一章的自創主角人物卡。"""
+    import game_cards as cards
+    import game_create as create
     rng = rng or random.Random()
     start = scen.meta["start"]
-    pid = protagonist or scen.default_protagonist
+    if custom is None and protagonist == cards.CUSTOM_ID:
+        custom = (legacy or {}).get("custom_card")
+        if custom is None:
+            raise ValueError("自創主角需要人物卡")
+    custom_card = cards.prepare(scen, custom) if custom is not None else None
+    create.sync(scen, {"custom_card": custom_card})   # 把自創主角疊進人物表（也拿掉上一局疊上去的）
+    pid = cards.CUSTOM_ID if custom_card else (protagonist or scen.default_protagonist)
     if pid not in scen.characters:
         raise ValueError(f"「{pid}」不是此劇本的出場人物")
     entry = scen.playable_entry(pid)
@@ -107,6 +117,7 @@ def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", lega
         "quests": quests.initial(scen), "kills": {}, "abandons": [], "accepts": [],
         "created": [], "aliases": {},   # AI 新增的事物（game_create），只存在存檔裡
         "drops": {},   # 地點 -> {物品: 數量}：死者與倒下的敵人留下的東西（game_trade）
+        "custom_card": custom_card,   # 自創主角的人物卡（沒有＝扮演劇本的主角）
     }
     if legacy:
         apply_legacy(scen, state, legacy)

@@ -33,6 +33,7 @@ import game_items as items
 import game_quests as quests
 from game_scenario import (LASTS_KEYS, Scenario, _check_effects, _check_id_list, _check_stats, check_duration,
                            check_keys, classify_file, file_name, make_id)
+from game_cards import CUSTOM_ID
 from game_state import npc_entry, present_npcs
 
 PREFIX = "ai_"
@@ -190,6 +191,10 @@ def sync(scen: Scenario, state: dict) -> None:
                 ex = {"to": x["id"], **{k: link[k] for k in ("time", "ticks") if k in link}}
                 loc.setdefault("exits", []).append(ex)
                 applied["exits"].append((link["from"], ex))
+    custom = state.get("custom_card")   # 自創主角的人物卡（game_cards）也只存在存檔裡
+    if custom:
+        scen.characters[CUSTOM_ID] = copy.deepcopy(custom)
+        applied["characters"].append(CUSTOM_ID)
 
 
 # === 建立 ===

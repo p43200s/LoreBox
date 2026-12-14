@@ -33,12 +33,13 @@ CHANGED_PREFIX = "世界設定在這局上次存檔後改過："
 
 class Game:
     def __init__(self, scen: Scenario, llm: LLMClient | None, cfg: dict, state: dict | None = None,
-                 protagonist: str = "", player_name: str = "", legacy: dict | None = None):
-        """legacy：上一章的傳承包（game_export.read_legacy），開新局時依劇本的 inherit 帶入。"""
+                 protagonist: str = "", player_name: str = "", legacy: dict | None = None, custom: dict | None = None):
+        """legacy：上一章的傳承包（game_export.read_legacy），開新局時依劇本的 inherit 帶入。
+        custom：自創主角的人物卡（game_cards），給了就以 $custom 當主角。"""
         self.scen = scen
         self.llm = llm
         self.cfg = cfg
-        self.initial_state = state or new_state(scen, player_name, protagonist, legacy)
+        self.initial_state = state or new_state(scen, player_name, protagonist, legacy, custom=custom)
         self.legacy_dir: Path = appinfo.LEGACY   # 結局時傳承包寫到這裡（測試可改）
         self.state = copy.deepcopy(self.initial_state)
         self.upgraded_from: int | None = None   # 讀檔時從哪個舊版本升級上來（UI 可提示）

@@ -486,6 +486,7 @@
                 "kind": {"enum": ["forced", "random"]},
                 "cooldown": {"type": "integer", "minimum": 0},
                 "chronicle": {"type": "boolean"},
+                "interrupt": {"type": "boolean", "description": "day／slot 事件在長時間行動途中觸發、產生 fact 時，要不要打斷行動（預設 true）"},
                 "hint": {"type": "string"},
                 "effects": {"$ref": "#/$defs/effects"},
                 "fact": {"$ref": "#/$defs/text"}

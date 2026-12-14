@@ -3,6 +3,7 @@
 格式：標題（劇本名稱）、主角、匯出時間，接著每回合一段：
   分隔線＋回合開始時的時間與地點（turn["at"]）、玩家輸入（可略）、擲骰與數值變化（可選）、敘事。
 """
+import copy
 import json
 import re
 import time
@@ -93,6 +94,10 @@ def legacy_package(scen: Scenario, state: dict, story: str = "") -> dict:
     story 是這一局最新的前情摘要（長期記憶，可以是空字串）。"""
     p = state["player"]
     party = list(state.get("party", []))
+    custom = None
+    if state.get("custom_card"):   # 自創主角：帶上完整人物卡（含這一局改過的簡介、描述），下一章用它重建主角
+        from game_state import card
+        custom = {**copy.deepcopy(card(scen, state, p["id"])), "name": p["name"]}
     return {
         "version": LEGACY_VERSION,
         "world": scen.world_id,
@@ -108,6 +113,7 @@ def legacy_package(scen: Scenario, state: dict, story: str = "") -> dict:
         "ending": dict(state.get("ending") or {}),
         "summary": legacy_summary(state, story),
         "time": time.strftime("%Y-%m-%d %H:%M"),
+        "custom_card": custom,
     }
 
 
