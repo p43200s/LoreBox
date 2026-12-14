@@ -266,3 +266,111 @@ class GameSourceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeJsonLLM:
+    """complete_json 依序回傳 replies；記下收到的 schema 與訊息。"""
+    kind = "local"
+    can_json = True
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.calls = []
+        self.last_stats = {}
+
+    def complete_json(self, msgs, schema, sampling):
+        self.calls.append({"msgs": msgs, "schema": schema})
+        return self.replies.pop(0) if self.replies else {}
+
+    def stream(self, msgs, sampling, on_token, stop=None):
+        on_token("說書人的故事")
+        return "說書人的故事"
+
+
+class GenerateTests(unittest.TestCase):
+    def setUp(self):
+        self.game = Game(load_scenario(_paths.DATA, _paths.SID), None, appinfo.default_config())
+
+    def forced(self):
+        from game_rules import available_actions
+        a, refs = next((a, refs) for a, refs in available_actions(self.game.scen, self.game.state)
+                       if a.get("builtin") != "other")
+        return {"action": a["id"], "target": refs[0]}
+
+    def test_after_turn_suggests_and_creates(self):
+        import game_create as create
+        g = self.game
+        g.play("", lambda t: None, forced=self.forced())
+        npc = next(iter(g.state["npcs"]))
+        here = g.state["location"]
+        reply = {
+            "options": [{"action": self.forced()["action"], "target": self.forced()["target"], "tone": "劇情", "text": "我四處看看"}] * 3,
+            "characters": [{"name": "流浪詩人卡洛", "gender": "男", "brief": "四處吟唱的詩人", "desc": {}},
+                           {"name": g.state["npcs"][npc]["name"], "gender": "", "brief": "", "desc": {}}],   # 已經有的名字
+            "items": [{"name": "褪色地圖", "desc": "標著奇怪記號的舊地圖", "archetype": "線索"}],
+            "locations": [], "quests": [{"name": "尋找地圖主人", "desc": "把地圖交還", "giver": "",
+                                         "stage_type": "reach", "stage_target": f"loc:{here}", "reward": ""}],
+        }
+        g.llm = llm = FakeJsonLLM(reply)
+        out = g.after_turn(suggest=True)
+        self.assertEqual(len(llm.calls), 1)                                      # 建議和偵測合成一次呼叫
+        props = llm.calls[0]["schema"]["properties"]
+        self.assertTrue({"options", "characters", "items", "locations", "quests"} <= set(props))
+        self.assertEqual(out["suggestions"][0]["tone"], "劇情")
+        names = sorted(c["name"] for c in out["created"])
+        self.assertEqual(names, sorted(["流浪詩人卡洛", "褪色地圖", "尋找地圖主人"]))
+        self.assertTrue(any("沒有建立" in n for n in out["notes"]))              # 重複的名字被拒絕
+        self.assertEqual([c["name"] for c in g.turns[-1]["created"]], [c["name"] for c in out["created"]])
+        poet = next(c["id"] for c in out["created"] if c["name"] == "流浪詩人卡洛")
+        self.assertTrue(poet.startswith(create.PREFIX))
+        self.assertIn(poet, g.state["npcs"])
+        self.assertEqual(g.turns[-1]["state"]["npcs"][poet]["name"], "流浪詩人卡洛")   # 寫進最新快照
+        g.undo()                                                                 # 撤回這一回合：新事物一起消失
+        self.assertNotIn(poet, g.state["npcs"])
+        self.assertFalse(create.entries(g.state))
+
+    def test_reroll_drops_untouched_created(self):
+        import game_create as create
+        g = self.game
+        g.play("", lambda t: None, forced=self.forced())
+        g.llm = FakeJsonLLM({"characters": [{"name": "流浪詩人卡洛", "gender": "", "brief": "", "desc": {}}],
+                             "items": [], "locations": [], "quests": []})
+        out = g.after_turn(suggest=False)
+        self.assertNotIn("options", g.llm.calls[0]["schema"]["properties"])      # 建議關閉時只跑偵測
+        self.assertEqual(len(out["created"]), 1)
+        g.reroll(lambda t: None)
+        self.assertFalse(create.entries(g.state))
+        self.assertNotIn("created", g.turns[-1])
+
+    def test_generate_persona_and_clean(self):
+        import game_generate as gen
+        g = self.game
+        desc_id = g.scen.desc_defs[0]["id"]
+        llm = FakeJsonLLM({"name": "艾琳", "gender": "女", "brief": "落魄的騎士", "desc": {desc_id: "沉默寡言"}, "age": 99})
+        out = gen.generate(llm, g.scen, "persona", "一個想重振家名的騎士")
+        self.assertEqual(out["fields"]["name"], "艾琳")
+        self.assertEqual(out["fields"]["desc"], {desc_id: "沉默寡言"})
+        self.assertNotIn("age", out["fields"])                                   # 數值不經 AI
+        self.assertIn("重振家名", llm.calls[0]["msgs"][1]["content"])
+        schema = gen.entity_schema(g.scen, "item", {"archetypes": ["雜物"]})
+        clean, notes = gen.clean_fields(schema, {"name": "石頭", "desc": 3, "archetype": "神器"})
+        self.assertEqual(clean, {"name": "石頭", "desc": "3"})
+        self.assertTrue(any("archetype" in n for n in notes))
+        with self.assertRaises(gen.GenerateError):
+            gen.generate(None, g.scen, "persona")
+        with self.assertRaises(gen.GenerateError):
+            gen.generate(nar.ManualRelay(), g.scen, "setting")
+        for kind in gen.KINDS:                                                   # 每個類別都組得出請求
+            msgs, schema = gen.build_generate_request(g.scen, kind, "", menu=gen.aftermath_menu(g.scen, g.state))
+            self.assertTrue(schema["required"])
+
+    def test_narrator_rules_follow_generate(self):
+        from game_prompts import build_narrator_system
+        g = self.game
+        text = build_narrator_system(g.scen, g.state, False)
+        self.assertIn("可以讓新的人物、物品、地點自然登場", text)
+        self.assertIn("名單以外的新路人", text)
+        g.scen.world["generate"] = {k: {"enabled": False} for k in ("character", "item", "location")}
+        text = build_narrator_system(g.scen, g.state, False)
+        self.assertNotIn("自然登場", text)
+        self.assertIn("只有「在場人物」能出現與說話", text)

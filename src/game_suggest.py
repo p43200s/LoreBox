@@ -12,6 +12,8 @@ from game_rules import available_actions
 from game_scenario import Scenario
 from game_state import build_ctx, present_npcs, time_text
 
+TONES = ("感情", "劇情", "生計")   # 劇情建議的傾向（畫面標示用）
+
 
 def _numeric_progress(node: ast.AST, ctx: dict) -> list[float]:
     """收集運算式中「某值 >= 數字」「某值 > 數字」的達成度（0～1）。"""
@@ -72,7 +74,7 @@ def build_suggest_request(scen: Scenario, state: dict, last_narration: str, hint
         f"1. text 是玩家會輸入的一句行動描述，以「我」開頭，15～35 字，具體、符合{pname}的身分與當下情境，可以包含要說的話。\n"
         "2. 選項之間要有明顯差異：例如一個經營感情、一個探索或推進劇情、一個務實的安排（賺錢、移動、休息）。\n"
         "3. 每個選項先決定 action 與 target（target 照抄該行動列出的可選對象之一，括號前的部分），"
-        "再寫出具體執行這個行動的 text。只能和「在場人物」互動。\n"
+        "tone 標示傾向（感情：經營人際；劇情：探索或推進；生計：賺錢、移動、休息），再寫出具體執行這個行動的 text。只能和「在場人物」互動。\n"
         "4. 若有「可引導的方向」，至少一個選項要朝那個方向推進，但不要直接說破。"
     )
     user = (f"【目前情境】{time_text(scen, state)}，{scen.locations[state['location']]['name']}，在場人物：{present}\n"
@@ -90,9 +92,10 @@ def build_suggest_request(scen: Scenario, state: dict, last_narration: str, hint
                     "properties": {
                         "action": {"type": "string", "enum": list(options)},
                         "target": {"type": "string", "enum": all_targets},
+                        "tone": {"type": "string", "enum": list(TONES)},
                         "text": {"type": "string", "maxLength": 50},
                     },
-                    "required": ["action", "target", "text"],
+                    "required": ["action", "target", "tone", "text"],
                 },
             }
         },
@@ -111,7 +114,10 @@ def normalize_suggestions(raw: dict, options: dict, state: dict, other: str) -> 
         action, target, note = normalize_intent(opt, options, state, other)
         if action == other:
             continue
-        out.append({"text": text, "action": action, "target": target})
+        o = {"text": text, "action": action, "target": target}
+        if opt.get("tone") in TONES:
+            o["tone"] = opt["tone"]
+        out.append(o)
     return out
 
 

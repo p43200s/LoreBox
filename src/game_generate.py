@@ -1,0 +1,282 @@
+"""生成器（核心目標 ③④）：AI 新增事物、自創主角人設、工坊輔助共用。
+
+AI 只輸出受 JSON Schema 限制的「文字欄位」與「清單選項」，數值一律不經 AI（來自世界的範本或創作者）。
+回應格式不對時只取解析得出來的欄位，其餘記在 notes 提示（clean_fields）。
+
+兩種用法：
+1. generate(llm, scen, kind, idea, ...)：依類別產生一筆草稿（工坊各分頁、開新局的「AI 人設」）。
+   類別見 KINDS：character／persona（人物、主角人設）、item、location、quest、setting（世界觀）、
+   opening（劇本開場白）、hint（事件的劇情方向）、keyword（關鍵字條目）、locations（從一句概念生成一組地點與出口）。
+2. 回合後整理（build_aftermath_request）：說書人寫完後一次 JSON 呼叫，同時產生劇情建議（可關）與
+   本回合新出現的具名人物、物品、地點、委託，交給 game_create.create_entity 建檔（不增加呼叫次數）。
+"""
+import game_create as create
+from game_prompts import action_lines, intent_id, other_action_id
+from game_rules import available_actions
+from game_scenario import Scenario
+from game_state import present_npcs, time_text
+from game_suggest import TONES
+
+NAME = {"type": "string", "maxLength": create.NAME_MAX}
+SHORT = {"type": "string", "maxLength": 80}
+TEXT = {"type": "string", "maxLength": create.TEXT_MAX}
+LONG = {"type": "string", "maxLength": 1500}
+
+KIND_LABEL = {"character": "人物", "persona": "主角人設", "item": "物品", "location": "地點", "quest": "任務",
+              "setting": "世界觀", "opening": "劇本開場白", "hint": "事件的劇情方向", "keyword": "關鍵字條目",
+              "locations": "一組地點"}
+KINDS = tuple(KIND_LABEL)
+QUEST_STAGE_TYPES = ("reach", "talk", "deliver")   # AI 委託只用這三種階段（對象從清單挑）
+
+
+class GenerateError(Exception):
+    pass
+
+
+# === 各類別的欄位 ===
+
+def _desc_schema(scen: Scenario) -> dict:
+    fields = [f for f in scen.desc_defs if f.get("ai", True)]
+    return {"type": "object", "properties": {f["id"]: TEXT for f in fields}, "required": [f["id"] for f in fields]}
+
+
+def _desc_guide(scen: Scenario) -> str:
+    fields = [f for f in scen.desc_defs if f.get("ai", True)]
+    return "、".join(f["name"] if f["name"] == f["id"] else f"{f['id']}（{f['name']}）" for f in fields)
+
+
+def entity_schema(scen: Scenario, kind: str, menu: dict | None = None) -> dict:
+    """單一事物的 JSON Schema（只有文字與清單選項）。menu：create.menu() 的結果（物品原型、獎勵、陣營、在場人物）。"""
+    menu = menu or {}
+    if kind in ("character", "persona"):
+        props = {"name": NAME, "gender": {"type": "string", "maxLength": 10}, "brief": SHORT,
+                 "desc": _desc_schema(scen)}
+        if kind == "character" and menu.get("factions"):
+            props["faction"] = {"type": "string", "enum": ["", *menu["factions"]]}
+    elif kind == "item":
+        props = {"name": NAME, "desc": TEXT}
+        if menu.get("archetypes"):
+            props["archetype"] = {"type": "string", "enum": list(menu["archetypes"])}
+    elif kind == "location":
+        props = {"name": NAME, "desc": TEXT, "indoor": {"type": "boolean"}}
+    elif kind == "quest":
+        props = {"name": NAME, "desc": TEXT}
+        targets = menu.get("quest_targets") or []
+        if targets:
+            props["giver"] = {"type": "string", "enum": ["", *menu.get("present", [])]}
+            props["stage_type"] = {"type": "string", "enum": list(QUEST_STAGE_TYPES)}
+            props["stage_target"] = {"type": "string", "enum": targets}
+            if menu.get("rewards"):
+                props["reward"] = {"type": "string", "enum": ["", *menu["rewards"]]}
+    elif kind == "setting":
+        props = {"setting": LONG}
+    elif kind == "opening":
+        props = {"opening": LONG}
+    elif kind == "hint":
+        props = {"hint": {"type": "string", "maxLength": 120}}
+    elif kind == "keyword":
+        props = {"name": NAME, "keys": {"type": "array", "items": NAME, "minItems": 1, "maxItems": 5}, "content": TEXT}
+    elif kind == "locations":
+        loc = {"type": "object", "properties": {"name": NAME, "desc": TEXT, "indoor": {"type": "boolean"},
+                                                "exits": {"type": "array", "items": NAME, "maxItems": 4}},
+               "required": ["name", "desc", "indoor", "exits"]}
+        props = {"locations": {"type": "array", "items": loc, "minItems": 2, "maxItems": 6}}
+    else:
+        raise GenerateError(f"不認得的類別「{kind}」")
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
+_GUIDE = {
+    "character": "一位新人物：name 是名字；gender 性別；brief 一句話簡介（30 字內）；desc 是描述欄位",
+    "persona": "玩家要扮演的主角：name 是名字；gender 性別；brief 一句話簡介（30 字內）；desc 是描述欄位",
+    "item": "一件物品：name 名稱；desc 外觀與用途（40 字內）；archetype 從清單挑最接近的種類",
+    "location": "一個地點：name 名稱；desc 景象描述（60～120 字）；indoor 是否在室內",
+    "quest": "一個委託：name 任務名稱；desc 委託內容（40 字內）",
+    "setting": "世界觀：時代、地理、勢力、社會風俗與主要衝突（300～600 字）",
+    "opening": "劇本開場白：交代主角此刻的處境、地點與即將發生的事，停在主角可以行動的時刻（200～400 字）",
+    "hint": "事件的劇情方向：一句話告訴說書人該往哪裡鋪陳（40 字內，不要說破結果）",
+    "keyword": "一條關鍵字設定：name 條目名稱；keys 會觸發它的詞（1～5 個）；content 說書人要知道的設定（150 字內）",
+    "locations": "一組彼此相連的地點（2～6 個）：每個有 name、desc（60～120 字）、indoor，exits 列出可以直接走到的其他地點名稱",
+}
+
+
+def build_generate_request(scen: Scenario, kind: str, idea: str, context: str = "",
+                           menu: dict | None = None) -> tuple[list[dict], dict]:
+    schema = entity_schema(scen, kind, menu)
+    guide = _GUIDE[kind]
+    if kind in ("character", "persona"):
+        guide += f"（{_desc_guide(scen)}）"
+    system = (
+        f"你是互動小說的創作助手，替創作者撰寫「{KIND_LABEL[kind]}」的草稿，只輸出 JSON。\n\n"
+        f"【世界觀】\n{scen.meta.get('setting', '')[:1500]}\n\n"
+        f"【要寫的內容】{guide}。\n"
+        "【要求】使用繁體中文；內容要符合世界觀；不要寫任何數值、分數或遊戲系統用語；"
+        "不要和【已經有的名稱】重複。"
+    )
+    names = sorted(create._all_names(scen))[:80]
+    user = (f"【創作者的想法】{idea or '（自由發揮）'}\n"
+            + (f"【參考】{context[:1500]}\n" if context else "")
+            + f"【已經有的名稱】{'、'.join(names) or '（無）'}")
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}], schema
+
+
+def clean_fields(schema: dict, raw) -> tuple[dict, list[str]]:
+    """依 Schema 留下解析得出來的欄位（型別對、選項在清單內），其餘丟掉並記在 notes。"""
+    if not isinstance(raw, dict):
+        return {}, ["回應不是物件"]
+    out, notes = {}, []
+    for k, spec in schema.get("properties", {}).items():
+        if k not in raw:
+            if k in schema.get("required", []):
+                notes.append(f"缺少 {k}")
+            continue
+        v, ok = _clean(spec, raw[k])
+        if ok:
+            out[k] = v
+        else:
+            notes.append(f"{k} 格式不對，略過")
+    return out, notes
+
+
+def _clean(spec: dict, v):
+    t = spec.get("type")
+    if t == "string":
+        if not isinstance(v, (str, int, float)) or isinstance(v, bool):
+            return None, False
+        v = str(v).strip()
+        if "enum" in spec and v not in spec["enum"]:
+            return None, False
+        return v[:spec.get("maxLength", 10_000)], True
+    if t == "boolean":
+        return (v, True) if isinstance(v, bool) else (None, False)
+    if t == "array":
+        if not isinstance(v, list):
+            return None, False
+        items = [x for x in (_clean(spec.get("items", {}), x) for x in v) if x[1]]
+        return [x[0] for x in items][:spec.get("maxItems", 100)], True
+    if t == "object":
+        sub, _ = clean_fields(spec, v)
+        return sub, True
+    return v, True
+
+
+def generate(llm, scen: Scenario, kind: str, idea: str = "", context: str = "", sampling: dict | None = None,
+             menu: dict | None = None) -> dict:
+    """產生一筆草稿：{"kind", "fields", "notes"}。不能呼叫模型時丟 GenerateError。"""
+    import eng_narrative as nar
+    if kind not in KINDS:
+        raise GenerateError(f"不認得的類別「{kind}」")
+    if not nar.can_json(llm):
+        raise GenerateError("目前的敘事來源不能使用 AI 生成（需要本機模型或連線 API）")
+    msgs, schema = build_generate_request(scen, kind, idea, context, menu)
+    raw = llm.complete_json(msgs, schema, sampling or {"temperature": 0.8, "max_tokens": 1200})
+    fields, notes = clean_fields(schema, raw)
+    if not fields:
+        raise GenerateError("AI 的回應沒有可用的內容：" + "；".join(notes))
+    return {"kind": kind, "fields": fields, "notes": notes}
+
+
+# === 回合後整理（劇情建議＋新事物偵測） ===
+
+def quest_targets(scen: Scenario, state: dict) -> list[str]:
+    """AI 委託階段可以挑的對象：所有地點、人物（主角以外）、物品。用 ref 形式讓類別一目了然。"""
+    out = [f"loc:{lid}" for lid in scen.locations]
+    out += [f"npc:{c}" for c in state["npcs"] if state["npcs"][c].get("alive", True)]
+    out += [f"item:{it['id']}" for it in scen.items]
+    return out
+
+
+def aftermath_menu(scen: Scenario, state: dict) -> dict:
+    menu = create.menu(scen, state)
+    if "quest" in menu["kinds"]:
+        menu["quest_targets"] = quest_targets(scen, state)
+    return menu
+
+
+def build_aftermath_request(scen: Scenario, state: dict, narration: str, hints: list[dict],
+                            with_suggest: bool, count: int = 3) -> tuple[list[dict], dict, dict, dict] | None:
+    """回傳 (messages, schema, options, menu)；沒有要做的事時回傳 None。
+    options：劇情建議的行動 → 可選對象（和 game_suggest 一致）。"""
+    menu = aftermath_menu(scen, state)
+    kinds = menu["kinds"]
+    if not with_suggest and not kinds:
+        return None
+    pname = state["player"]["name"]
+    props, rules = {}, []
+    options = {}
+    lines = []
+    if with_suggest:
+        avail = available_actions(scen, state)
+        other = other_action_id(scen)
+        taken = {a["id"] for a, _ in avail}
+        options = {intent_id(a, taken): refs for a, refs in avail if a["id"] != other}
+        lines = action_lines(scen, state, avail, skip=other)
+        all_targets = sorted({r for refs in options.values() for r in refs})
+        props["options"] = {
+            "type": "array", "minItems": count, "maxItems": count,
+            "items": {"type": "object", "properties": {
+                "action": {"type": "string", "enum": list(options)},
+                "target": {"type": "string", "enum": all_targets},
+                "tone": {"type": "string", "enum": list(TONES)},
+                "text": {"type": "string", "maxLength": 50}},
+                "required": ["action", "target", "tone", "text"]}}
+        rules.append(
+            f"options：為玩家（扮演{pname}）提出 {count} 個下一步。先選 action 與 target（照抄可用行動列出的對象），"
+            "tone 標示傾向（感情：經營人際；劇情：探索或推進；生計：賺錢、移動、休息），再寫 text：以「我」開頭、15～35 字的具體行動。"
+            "選項之間要有明顯差異；若有「可引導的方向」，至少一個朝那裡推進但不說破。")
+    plural = {"character": "characters", "item": "items", "location": "locations", "quest": "quests"}
+    for k in kinds:
+        props[plural[k]] = {"type": "array", "maxItems": 2, "items": entity_schema(scen, k, menu)}
+    if kinds:
+        what = "、".join(create.KIND_LABEL[k] for k in kinds)
+        rules.append(
+            f"{'、'.join(plural[k] for k in kinds)}：只列「剛發生的劇情」裡第一次出現、而且有名字的{what}"
+            "（【已經有的名稱】裡的不算，主角不算，沒有名字的路人、隨口一提的東西也不算）；"
+            + ("quests 只列人物明確提出、主角可以接下的委託；" if "quest" in kinds else "")
+            + "沒有就給空陣列。文字只照劇情寫，不要編造劇情裡沒有的內容。")
+    schema = {"type": "object", "properties": props, "required": list(props)}
+    system = ("你是互動小說的整理員，閱讀剛發生的劇情，只輸出 JSON。\n\n"
+              + (f"【可用行動】\n" + "\n".join(lines) + "\n\n" if lines else "")
+              + "【要做的事】\n" + "\n".join(f"{i + 1}. {r}" for i, r in enumerate(rules)))
+    if kinds:
+        system += f"\n\n【人物描述欄位】desc 的欄位：{_desc_guide(scen)}"
+    present = "、".join(state["npcs"][c]["name"] for c in present_npcs(state)) or "無"
+    hint_text = "\n".join(f"- {h['hint']}" for h in hints) or "（無）"
+    names = sorted(create._all_names(scen) | {pname})
+    user = (f"【目前情境】{time_text(scen, state)}，{scen.locations[state['location']]['name']}，在場人物：{present}\n"
+            + (f"【可引導的方向】\n{hint_text}\n" if with_suggest else "")
+            + (f"【已經有的名稱】{'、'.join(names)}\n" if kinds else "")
+            + f"\n【剛發生的劇情】\n{narration[-1200:]}")
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}], schema, options, menu
+
+
+def entity_fields(kind: str, raw: dict) -> dict:
+    """回合後整理的一筆新事物 → create_entity 的 fields（任務的階段由清單選項組成）。"""
+    fields = {k: v for k, v in raw.items() if k not in ("stage_type", "stage_target", "faction", "giver", "reward")}
+    if kind == "character" and raw.get("faction"):
+        fields["faction"] = raw["faction"]
+    if kind == "quest":
+        if raw.get("giver"):
+            fields["giver"] = raw["giver"]
+        if raw.get("reward"):
+            fields["reward"] = raw["reward"]
+        st, tgt = raw.get("stage_type"), str(raw.get("stage_target") or "")
+        kind_, _, rid = tgt.partition(":")
+        if st == "reach" and kind_ == "loc":
+            fields["stages"] = [{"type": "reach", "location": rid}]
+        elif st == "talk" and kind_ == "npc":
+            fields["stages"] = [{"type": "talk", "npc": rid}]
+        elif st == "deliver" and kind_ == "item" and raw.get("giver"):
+            fields["stages"] = [{"type": "deliver", "item": rid, "npc": raw["giver"]}]
+        else:
+            fields["stages"] = []   # create_entity 會拒絕（階段不合理）
+    return fields
+
+
+def parse_aftermath(raw, schema: dict, menu: dict) -> tuple[list[dict], list[tuple[str, dict]], list[str]]:
+    """回傳 (建議選項原始資料, [(類別, fields)], notes)。"""
+    clean, notes = clean_fields(schema, raw)
+    plural = {"characters": "character", "items": "item", "locations": "location", "quests": "quest"}
+    new = [(plural[k], entity_fields(plural[k], x)) for k in plural for x in clean.get(k, [])
+           if isinstance(x, dict) and x.get("name")]
+    return clean.get("options", []), new, notes

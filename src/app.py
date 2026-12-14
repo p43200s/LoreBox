@@ -1521,12 +1521,18 @@ class Handler(BaseHTTPRequestHandler):
                 app.view()
                 app.frozen = {"game": g, "state": copy.deepcopy(g.state), "turns": len(g.turns)}
                 send({"type": "done", "turn": turn_view(rec)})
-                if app.settings_view()["suggestions"] == "auto" and app.llm and not stop.is_set():
-                    send({"type": "suggesting"})
+                if not stop.is_set():   # 回合後整理：劇情建議＋AI 新增事物的偵測（一次呼叫）
+                    auto = app.settings_view()["suggestions"] == "auto"
+                    if auto and getattr(app.llm, "can_json", False):
+                        send({"type": "suggesting"})
                     try:
-                        send({"type": "suggestions", "options": g.suggest()})
+                        after = g.after_turn(suggest=auto)
+                        if auto:
+                            send({"type": "suggestions", "options": after["suggestions"]})
+                        if after["created"]:
+                            send({"type": "created", "items": after["created"]})
                     except LLMError as e:
-                        send({"type": "notice", "message": f"建議選項產生失敗：{e}"})
+                        send({"type": "notice", "message": f"回合後整理（建議選項、新事物）失敗：{e}"})
                 g.start_memory()
                 app.autosave()
             except GAME_ERRORS as e:

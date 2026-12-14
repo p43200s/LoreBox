@@ -17,6 +17,7 @@ import game_cards as cards
 import game_combat as combat
 import game_create as create
 import game_export
+import game_generate as gen
 import game_memory as mem
 import game_quests as quests
 import game_rules as rules
@@ -251,7 +252,18 @@ class Game:
         self.turns.append(new)
         self.redo_stack = []
         self.suggestions = []   # 舊建議是照舊敘事產生的
+        self._drop_turn_created(new)   # 舊敘事偵測到的新事物：沒互動過的跟著舊敘事一起拿掉
         return new
+
+    def _drop_turn_created(self, rec: dict) -> None:
+        gone = []
+        for c in rec.pop("created", []):
+            x = create.find(self.state, c["id"])
+            if x and not x.get("touched"):
+                create.remove(self.scen, self.state, c["id"])
+                gone.append(c["id"])
+        if gone:
+            self._commit()
 
     def undo(self) -> dict | None:
         """撤回上一回合，狀態（含大事記）回到該回合開始前；涵蓋被撤回回合的摘要一併退回。"""
@@ -488,6 +500,45 @@ class Game:
     @property
     def summary(self) -> str:
         return self.digest["text"]
+
+    # === 回合後整理（劇情建議＋AI 新增事物的偵測） ===
+
+    def after_turn(self, suggest: bool = True, count: int = 3) -> dict:
+        """說書人寫完後一次 JSON 呼叫：劇情建議（suggest 為 False 時不產生）＋本回合新出現的具名人物、物品、地點、
+        委託（建檔，記在最後一回合的 created）。不能做 JSON 呼叫的來源只列可用行動。
+        回傳 {"suggestions", "created", "notes"}；模型呼叫失敗時丟 LLMError（回合本身已經成立）。"""
+        out = {"suggestions": [], "created": [], "notes": []}
+        self.suggestions = []
+        if self.state.get("ending") or len(self.turns) < 2:
+            return out
+        if not nar.can_json(self.llm):
+            out["suggestions"] = self.suggest(count) if suggest else []
+            return out
+        self.wait_memory()
+        hints = sug.pick_hints(self.scen, self.state) if suggest else []
+        req = gen.build_aftermath_request(self.scen, self.state, self.turns[-1]["narration"], hints, suggest, count)
+        if req is None:
+            return out
+        msgs, schema, options, menu = req
+        sampling = self.cfg["sampling"].get("suggest", {"temperature": 0.8, "max_tokens": 400})
+        sampling = {**sampling, "max_tokens": max(int(sampling.get("max_tokens", 400)), 700) if menu["kinds"] else sampling.get("max_tokens", 400)}
+        raw = self.llm.complete_json(msgs, schema, sampling)
+        opts, new, notes = gen.parse_aftermath(raw, schema, menu)
+        if suggest:
+            self.suggestions = [{**s, "action": self._real_action(s["action"])}
+                                for s in sug.normalize_suggestions({"options": opts}, options, self.state,
+                                                                   other_action_id(self.scen))]
+        for kind, fields in new:
+            try:
+                out["created"].append(self.create_entity(kind, fields))
+            except InvalidAction as e:
+                notes.append(f"{create.KIND_LABEL[kind]}「{fields.get('name', '')}」沒有建立：{e}")
+        if out["created"]:
+            self.turns[-1]["created"] = out["created"]
+        out["suggestions"], out["notes"] = self.suggestions, notes
+        self.last_suggest_info = {"hints": hints, "seconds": round(self.llm.last_stats.get("seconds", 0), 2),
+                                  "created": [c["name"] for c in out["created"]], "notes": notes}
+        return out
 
     # === 劇情建議 ===
 
