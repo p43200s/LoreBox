@@ -41,16 +41,16 @@ def setup_world(data, **combat_extra):
         {"name": "治療術", "target": "ally", "heal": "20", "when": "foe.status.生命 < 50", "priority": 5},
     ])
     edit(data, "enemies.json", lambda _: [
-        {"name": "山賊", "status": {"生命": 40}, "attrs": {"武勇": 30}, "combat_moves": ["短刀"], "flee_at": 5},
-        {"name": "傭兵", "status": {"生命": 40}, "factions": ["王國"], "combat_moves": ["短刀"]},
+        {"name": "山賊", "status": {"生命": 40}, "attrs": {"武勇": 30}, "moves": ["短刀"], "flee_at": 5},
+        {"name": "傭兵", "status": {"生命": 40}, "factions": ["王國"], "moves": ["短刀"]},
     ])
-    edit(data, f"chr_{P}.json", lambda c: c.update(combat_moves=["斬擊", "重擊"]))
-    edit(data, "chr_伊格尼斯.json", lambda c: c.update(combat_moves=["短刀"]))
-    edit(data, "chr_巴林.json", lambda c: c.update(combat_moves=["短刀"]))
-    edit(data, "chr_希爾薇.json", lambda c: c.update(combat_moves=["短刀"]))
-    edit(data, "chr_瑟琳娜.json", lambda c: c.update(combat_moves=["治療術"]))
+    edit(data, f"chr_{P}.json", lambda c: c.update(moves=["斬擊", "重擊"]))
+    edit(data, "chr_伊格尼斯.json", lambda c: c.update(moves=["短刀"]))
+    edit(data, "chr_巴林.json", lambda c: c.update(moves=["短刀"]))
+    edit(data, "chr_希爾薇.json", lambda c: c.update(moves=["短刀"]))
+    edit(data, "chr_瑟琳娜.json", lambda c: c.update(moves=["治療術"]))
     edit(data, "events.json", lambda e: [x for x in e if x["name"] != "火蜥蜴來援"])
-    edit(data, f"chr_{ALLY}.json", lambda c: c.update(combat_moves=["治療術", "短刀"]))
+    edit(data, f"chr_{ALLY}.json", lambda c: c.update(moves=["治療術", "短刀"]))
     edit(data, "actions.json", lambda a: a + [
         {"name": "吹哨", "target": "here", "time": 0, "effects": {"spawn": {"山賊": "2 + 1"}}},
         {"name": "叫傭兵", "target": "here", "time": 0, "effects": {"spawn": {"傭兵": 1}}},

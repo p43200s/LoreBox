@@ -160,7 +160,7 @@ class StatusTests(unittest.TestCase):
         def world(w):
             w["sheet"]["status"].append({"id": "hp", "name": "體力", "min": 0, "max": "20 + self.魔導 // 10", "init": 10})
             w["sheet"]["status"].append({"id": "left_hand", "name": "左手", "type": "tag", "options": [
-                {"name": "完好"}, {"name": "受傷", "check": -2}, {"name": "殘廢", "check": -4, "disables": ["火球術"]}]})
+                {"name": "完好"}, {"name": "受傷", "check_bonus": -2}, {"name": "殘廢", "check_bonus": -4, "disables": ["火球術"]}]})
             return w
         edit_json(self.data, "world.json", world)
 

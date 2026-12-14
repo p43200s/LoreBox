@@ -72,7 +72,7 @@ def world_problems() -> list[str]:
          "莉莉絲：劍術 10、元素魔法 60、魔導 80、生命 75、魔力 100", "test_sheet")
     need(lambda: st["inv"] == {"治療藥水": 1, "金幣": 40} and new_state(s, protagonist="莉莉絲")["inv"]["金幣"] == 35,
          "亞瑟開局有治療藥水 1、金幣 40（金幣是物品）；莉莉絲金幣 35", "test_sheet、test_rules")
-    need(lambda: s.status_defs["異常狀態"]["options"][1] == {"name": "龍炎灼傷", "check": -2, "time": 1.5,
+    need(lambda: s.status_defs["異常狀態"]["options"][1] == {"name": "龍炎灼傷", "check_bonus": -2, "time_scale": 1.5,
                                                          "lasts": {"time": 2}, "per_slot": {"self.status.生命": -5}}
          and s.status_defs["魔力"].get("on_min") == {"self.status.生命": -10},
          "龍炎灼傷持續 2 時段、每時段生命 -5；魔力耗盡時生命 -10", "test_rules SampleWorldTests")
@@ -98,7 +98,7 @@ def world_problems() -> list[str]:
     need(lambda: list(s.modes) == ["龍巢決戰"], "唯一的模式是「龍巢決戰」", "test_format")
     need(lambda: s.combat["mode"] == "龍巢決戰" and s.combat["dying"] == {"status": "異常狀態", "option": "瀕死"},
          "戰鬥模式是「龍巢決戰」，瀕死是異常狀態的「瀕死」", "test_combat、test_format CombatFormatTest、test_server")
-    need(lambda: s.characters["伊格尼斯"]["combat_moves"] and s.characters["莉莉絲"]["combat_moves"]
+    need(lambda: s.characters["伊格尼斯"]["moves"] and s.characters["莉莉絲"]["moves"]
          and "火蜥蜴" in s.enemies, "紅龍與莉莉絲會招式、有敵人「火蜥蜴」", "test_combat、test_server、web_ui")
     # 地點、物品、事件
     need(lambda: s.objects["補給箱"][0] == "橡木酒館" and s.objects["補給箱"][1]["item"] == "治療藥水"

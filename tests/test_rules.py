@@ -99,7 +99,7 @@ class TimeTests(unittest.TestCase):
 
         def add_tag(w):
             w["sheet"]["status"].append({"id": "心境", "name": "心境", "type": "tag",
-                                         "options": [{"name": "平常"}, {"name": "頓悟", "time": 0.5}]})
+                                         "options": [{"name": "平常"}, {"name": "頓悟", "time_scale": 0.5}]})
             return w
         edit(data, "world.json", add_tag)
         scen = load_scenario(data, SID)

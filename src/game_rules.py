@@ -115,7 +115,7 @@ def disabled_actions(scen: Scenario, h: dict) -> set[str]:
 
 def status_check_mod(scen: Scenario, h: dict) -> int:
     """標籤型狀態對所有檢定的修正（例如「受傷」-1）。"""
-    return sum(int(tag_option(sd, h["status"].get(sid)).get("check", 0))
+    return sum(int(tag_option(sd, h["status"].get(sid)).get("check_bonus", 0))
                for sid, sd in scen.status_defs.items() if is_tag(sd))
 
 
@@ -130,7 +130,7 @@ def status_time_mult(scen: Scenario, h: dict) -> float:
     m = 1.0
     for sid, sd in scen.status_defs.items():
         if is_tag(sd):
-            m *= float(tag_option(sd, h["status"].get(sid)).get("time", 1))
+            m *= float(tag_option(sd, h["status"].get(sid)).get("time_scale", 1))
     return m
 
 

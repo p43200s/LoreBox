@@ -743,13 +743,13 @@ const Editors = (() => {
   const idCol = { key: "id", label: "ID（選填）", width: "14%", title: "空白時從名稱產生；運算式、效果用 ID" };
   // 戰鬥：會的招式（多選，可以直接新增招式）與戰敗時的下場
   const ON_DEFEAT = [["die", "死亡"], ["flee", "逃走"], ["captured", "被俘"]];
-  const movesField = (ctx) => ({ key: "combat_moves", label: "招式", type: "multi", options: ctx.moves || [],
+  const movesField = (ctx) => ({ key: "moves", label: "招式", type: "multi", options: ctx.moves || [],
     onAdd: newMove, addText: "＋新增招式", note: (ctx.moves || []).length ? "新增的招式存進「招式」分頁，傷害等細節到那裡設定" : "「招式」分頁還沒有招式；可以直接新增" });
   const combatFields = (ctx) => [movesField(ctx),
     { key: "on_defeat", label: "戰敗時", type: "select", options: ON_DEFEAT, empty: "死亡（預設）",
       note: "劇情關鍵人物可以設成逃走或被俘，不會死" }];
   const combatText = (ctx, r) => { const names = Object.fromEntries(ctx.moves || []);
-    const m = (r.combat_moves || []).map((x) => names[x] || x).join("、");
+    const m = (r.moves || []).map((x) => names[x] || x).join("、");
     const d = r.on_defeat && r.on_defeat !== "die" ? `戰敗${Object.fromEntries(ON_DEFEAT)[r.on_defeat] || r.on_defeat}` : "";
     return [m, d].filter(Boolean).join("；") || "（無）"; };
   // 季節與天氣名稱：讀已存檔的 world.json（工坊約 1 秒自動存檔；剛新增的季節在表格新增一列或重新開啟時出現）
@@ -820,9 +820,9 @@ const Editors = (() => {
     note: "只能是其中一個（單選），第一個是平常的狀態：持續時間到了會回到第一個。條件寫 player.status.<狀態> == '<選項>'。",
     columns: [
       { key: "name", label: "選項名稱", width: "22%" },
-      { key: "check", label: "檢定修正", type: "int", width: "80px", title: "主角所有檢定的加值，例如 -2" },
+      { key: "check_bonus", label: "檢定修正", type: "int", width: "80px", title: "主角所有檢定的加值，例如 -2" },
       { key: "adv", label: "優劣勢", type: "int", width: "70px", title: "1＝所有檢定優勢（擲兩次取高）、-1＝劣勢（取低）" },
-      { key: "time", label: "耗時倍率", type: "value", width: "80px", expr: false, title: "主角行動的耗時乘上這個數，例如 0.5、2" },
+      { key: "time_scale", label: "耗時倍率", type: "value", width: "80px", expr: false, title: "主角行動的耗時乘上這個數，例如 0.5、2" },
       { key: "$more", label: "持續與效果", type: "sub", note: selfNote, schema: () => [
         { key: "lasts.time", label: "持續（時段）", short: "持續", type: "value", note: "可以寫運算式，例如 rand(1, 3)；時間到回到第一個選項" },
         { key: "lasts.ticks", label: "持續（刻）", short: "持續", type: "value" },
@@ -875,17 +875,17 @@ const Editors = (() => {
       { type: "section", label: "基本", tab: "world" },
       { key: "name", label: "世界名稱", optional: false },
       { key: "description", label: "簡介", type: "textarea", rows: 2, note: "顯示在劇本清單，不給說書人" },
-      { key: "world", label: "世界觀", type: "textarea", rows: 6, optional: false, note: "每回合都會給說書人" },
+      { key: "setting", label: "世界觀", type: "textarea", rows: 6, optional: false, note: "每回合都會給說書人" },
 
       { type: "section", label: "說書人", tab: "world", note: "說書人（AI）寫故事的方式。劇本可以再覆寫。" },
-      { key: "narrator_style", label: "說書人口氣", type: "textarea", rows: 3 },
-      { key: "narrator_person", label: "敘事人稱", type: "select", options: [["second", "第二人稱（用「你」稱呼主角）"]],
+      { key: "narration.style", label: "說書人口氣", type: "textarea", rows: 3 },
+      { key: "narration.person", label: "敘事人稱", type: "select", options: [["second", "第二人稱（用「你」稱呼主角）"]],
         empty: "第三人稱（預設）" },
-      { key: "narrate_length.min", label: "每回合最少字數", type: "int", placeholder: 150 },
-      { key: "narrate_length.max", label: "每回合最多字數", type: "int", placeholder: 350 },
-      { key: "narrator_rules", label: "額外的寫作規則（每行一條）", type: "lines", rows: 3,
+      { key: "narration.length.min", label: "每回合最少字數", type: "int", placeholder: 150 },
+      { key: "narration.length.max", label: "每回合最多字數", type: "int", placeholder: 350 },
+      { key: "narration.rules", label: "額外的寫作規則（每行一條）", type: "lines", rows: 3,
         note: "接在內建的寫作規則後面，例如「人物說話帶點古風」「不要描寫血腥細節」" },
-      { key: "away_text", label: "人物不在任何地點時的說法", placeholder: "不在附近",
+      { key: "narration.away_text", label: "人物不在任何地點時的說法", placeholder: "不在附近",
         note: "告訴說書人某人不在場、也不在任何地點時用的說法，例如「不在城裡」「出海了」" },
 
       { type: "section", label: "曆法", tab: "calendar", note: "有月份時一年天數＝各月天數相加。" },
@@ -1298,14 +1298,14 @@ const Editors = (() => {
         ? { key: `${group}.${id}`, label: sd.name || id, title, type: "select", width: "96px",
           options: (sd.options || []).map((o) => [o.name, o.name]), empty: `（${sd.init ?? "預設"}）` }
         : { key: `${group}.${id}`, label: sd.name || id, title, type: "int", width: "64px", placeholder: sd.init ?? "" }));
-      return { addText: "＋ 新增敵人", blank: (rows) => ({ ...uniqueName("新敵人")(rows), combat_moves: [] }),
+      return { addText: "＋ 新增敵人", blank: (rows) => ({ ...uniqueName("新敵人")(rows), moves: [] }),
         note: "行動或事件的效果寫 spawn（例如「山賊」3 個）就會生成，同時出現好幾個時自動加上甲乙丙。同 ID 的劇本敵人會取代世界的。",
         columns: [
           { key: "name", label: "名稱", width: "100px", optional: false },
           { key: "id", label: "ID（選填）", width: "90px", placeholder: "從名稱產生" },
           { key: "brief", label: "一行簡介", width: "200px" },
-          { key: "combat_moves", label: "招式", type: "sub", width: "120px",
-            summary: (r) => (r.combat_moves || []).map((x) => moveName[x] || x).join("、") || "（未選）", schema: () => [movesField(ctx)] },
+          { key: "moves", label: "招式", type: "sub", width: "120px",
+            summary: (r) => (r.moves || []).map((x) => moveName[x] || x).join("、") || "（未選）", schema: () => [movesField(ctx)] },
           { key: "flee_at", label: "逃走門檻", type: "value", width: "72px", title: "生命小於等於這個值時逃走（可以寫運算式，self 是這個敵人）" },
           { key: "factions", label: "陣營", type: "sub", width: "100px", summary: (r) => (r.factions || []).map((x) => factName[x] || x).join("、") || "（無）",
             schema: () => [{ key: "factions", label: "陣營", type: "multi", ordered: true, options: facts }] },
@@ -1313,7 +1313,7 @@ const Editors = (() => {
         ] };
     },
     label: (e) => e.name || "（未命名）",
-    blank: () => ({ name: "新敵人", combat_moves: [] }),
+    blank: () => ({ name: "新敵人", moves: [] }),
     item: (ctx) => [
       { type: "section", label: "敵人" },
       { key: "name", label: "名稱", optional: false },

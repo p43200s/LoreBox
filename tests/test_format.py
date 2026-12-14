@@ -141,9 +141,9 @@ class NarrationSettingsTest(unittest.TestCase):
         self.assertIn("巴林（不在附近）", turn)
 
     def test_world_and_scenario_override(self):
-        edit(self.data, "world.json", lambda w: {**w, "narrator_person": "second", "narrator_rules": ["人物說話帶古風"],
-                                                 "narrate_length": {"min": 80}, "away_text": "不在城裡"})
-        edit(self.data, SCN, lambda m: {**m, "narrate_length": {"max": 200}})
+        edit(self.data, "world.json", lambda w: {**w, "narration": {"person": "second", "rules": ["人物說話帶古風"],
+                                                 "length": {"min": 80}, "away_text": "不在城裡"}})
+        edit(self.data, SCN, lambda m: {**m, "narration": {"length": {"max": 200}}})
         system, turn = self.prompts()
         self.assertIn("用「你」稱呼主角", system)
         self.assertIn("80～200 字", system)
@@ -151,11 +151,11 @@ class NarrationSettingsTest(unittest.TestCase):
         self.assertIn("不在城裡", turn)
 
     def test_invalid(self):
-        edit(self.data, "world.json", lambda w: {**w, "narrator_person": "first", "narrator_rules": "x",
-                                                 "narrate_length": {"min": 500, "max": 100}, "away_text": ""})
+        edit(self.data, "world.json", lambda w: {**w, "narration": {"person": "first", "rules": "x",
+                                                 "length": {"min": 500, "max": 100}, "away_text": ""}})
         with self.assertRaises(ValueError) as cm:
             load_scenario(self.data, SID)
-        for key in ("narrator_person", "narrator_rules", "narrate_length", "away_text"):
+        for key in ("person", "rules", "length", "away_text"):
             self.assertIn(key, str(cm.exception))
 
 
@@ -241,11 +241,11 @@ class FormatTest(unittest.TestCase):
         edit(self.data, SCN, old_ending)
         self.assertIn("不認得的欄位「title」", self.errors())
 
-    def test_required_opening_and_world(self):
+    def test_required_opening_and_setting(self):
         edit(self.data, SCN, lambda sc: sc.pop("opening") and None)
-        edit(self.data, "world.json", lambda w: w.pop("world") and None)
+        edit(self.data, "world.json", lambda w: w.pop("setting") and None)
         err = self.errors()
-        self.assertIn("「world」（世界觀，必填）", err)
+        self.assertIn("「setting」（世界觀，必填）", err)
 
     def test_opening_required(self):
         edit(self.data, SCN, lambda sc: sc.pop("opening") and None)
@@ -317,7 +317,7 @@ class FormatTest(unittest.TestCase):
     def test_tag_time_multiplier_and_slot_events(self):
         def add(w):
             w["sheet"]["status"].append({"name": "心境", "type": "tag", "options": [
-                {"name": "平常"}, {"name": "頓悟", "time": 0.5}, {"name": "錯亂", "time": 0}]})
+                {"name": "平常"}, {"name": "頓悟", "time_scale": 0.5}, {"name": "錯亂", "time_scale": 0}]})
         edit(self.data, "world.json", add)
         edit(self.data, "events.json", lambda xs: xs + [
             {"name": "黃昏鐘聲", "check_on": "slot", "when": "'黃昏' in time.crossed", "once": False,
@@ -371,7 +371,7 @@ class FormatTest(unittest.TestCase):
 
 
 class CombatFormatTest(unittest.TestCase):
-    """戰鬥格式：world.json 的 combat、moves.json、enemies.json（劇本專屬另檔）、人物卡的 combat_moves／on_defeat、spawn 效果。"""
+    """戰鬥格式：world.json 的 combat、moves.json、enemies.json（劇本專屬另檔）、人物卡的 moves／on_defeat、spawn 效果。"""
 
     def setUp(self):
         self.data = _paths.copy_data(self)
@@ -390,7 +390,7 @@ class CombatFormatTest(unittest.TestCase):
         edit(self.data, "world.json", lambda w: w.pop("combat") and None)
         edit(self.data, "events.json", lambda e: [x for x in e if "spawn" not in x.get("effects", {})])
         for f in self.wd.glob("chr_*.json"):
-            edit(self.data, f.name, lambda c: c.pop("combat_moves", None) and None)
+            edit(self.data, f.name, lambda c: c.pop("moves", None) and None)
         self.write("moves.json", [])
         self.write("enemies.json", [])
 
@@ -402,8 +402,8 @@ class CombatFormatTest(unittest.TestCase):
                                    "damage": "roll('1d6') + self.力量 // 20"},
                                   {"name": "包紮", "target": "ally", "heal": "roll('1d4')", "when": "foe.status.生命 < 30", "priority": 5}])
         self.write("enemies.json", [])
-        self.write("scn_集結啟程__enemies.json", [{"name": "山賊", "status": {"生命": 20}, "combat_moves": ["斬擊"], "flee_at": 5}])
-        edit(self.data, "chr_巴林.json", lambda c: c.update(combat_moves=["斬擊", "包紮"], on_defeat="captured"))
+        self.write("scn_集結啟程__enemies.json", [{"name": "山賊", "status": {"生命": 20}, "moves": ["斬擊"], "flee_at": 5}])
+        edit(self.data, "chr_巴林.json", lambda c: c.update(moves=["斬擊", "包紮"], on_defeat="captured"))
         edit(self.data, "scn_集結啟程__actions.json", lambda a: a + [{"name": "吹哨", "target": "here", "effects": {"spawn": {"山賊": "1 + roll('1d2')"}}}])
         scen = load_scenario(self.data, SID)
         self.assertEqual(list(scen.moves), ["斬擊", "包紮"])
@@ -418,14 +418,14 @@ class CombatFormatTest(unittest.TestCase):
         self.assertIn("有招式或敵人，但 world.json 沒有 combat", self.errors())
         edit(self.data, "world.json", lambda w: w.update(combat={"mode": "沒有", "hp": "異常狀態", "tiers": [1, 2, 3, 4],
                                                                    "enemy_actions": 0, "dying": {"status": "生命", "option": "x"}}))
-        self.write("enemies.json", [{"name": "山賊", "combat_moves": ["飛踢"], "flee_at": "1 +", "attrs": {"沒有": 1}}])
-        edit(self.data, "chr_巴林.json", lambda c: c.update(combat_moves=["飛踢"], on_defeat="surrender"))
+        self.write("enemies.json", [{"name": "山賊", "moves": ["飛踢"], "flee_at": "1 +", "attrs": {"沒有": 1}}])
+        edit(self.data, "chr_巴林.json", lambda c: c.update(moves=["飛踢"], on_defeat="surrender"))
         edit(self.data, "actions.json", lambda a: a + [{"name": "吹哨", "target": "here", "effects": {"spawn": {"海盜": 2, "山賊": 0}}}])
         err = self.errors()
         for msg in ("mode（戰鬥用哪個模式）必填", "hp（生命值用哪個狀態）必填", "tiers（位階差門檻）", "enemy_actions",
                     "dying（瀕死）", "招式「斬擊」：target 必須是", "damage（傷害）與 heal（治療）至少要寫一個",
-                    "敵人「山賊」 的 combat_moves：沒有招式「飛踢」", "敵人「山賊」 的 flee_at", "敵人「山賊」 的能力值「沒有」",
-                    "人物「巴林」 的 combat_moves：沒有招式「飛踢」", "on_defeat（戰敗時）", "spawn：沒有敵人「海盜」",
+                    "敵人「山賊」 的 moves：沒有招式「飛踢」", "敵人「山賊」 的 flee_at", "敵人「山賊」 的能力值「沒有」",
+                    "人物「巴林」 的 moves：沒有招式「飛踢」", "on_defeat（戰敗時）", "spawn：沒有敵人「海盜」",
                     "spawn 的 山賊：數量必須是 1 以上"):
             self.assertIn(msg, err)
 
@@ -457,7 +457,7 @@ class GuideAndSchemaTest(unittest.TestCase):
         w = data / "worlds" / "小鎮"
         w.mkdir(parents=True)
         files = {
-            "world.json": {"name": "小鎮", "world": "安靜的山間小鎮，鎮上只有一間茶館。",
+            "world.json": {"name": "小鎮", "setting": "安靜的山間小鎮，鎮上只有一間茶館。",
                            "calendar": {"time_slots": ["早上", "下午", "晚上"]}},
             "loc_茶館.json": {"name": "茶館", "desc": "木造的小茶館，窗外是山。"},
             "chr_阿青.json": {"name": "阿青", "gender": "女", "age": 20, "brief": "茶館的老闆娘",

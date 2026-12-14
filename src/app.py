@@ -155,7 +155,7 @@ def world_brief(wid: str) -> tuple[str, str]:
     """開新局的世界卡片：(世界名稱, 簡介；沒寫簡介時用世界觀的開頭)。讀不到時用資料夾名稱。"""
     try:
         w = json.loads((DATA / "worlds" / wid / "world.json").read_text(encoding="utf-8"))
-        text = str(w.get("description") or w.get("world") or "")
+        text = str(w.get("description") or w.get("setting") or "")
         return str(w.get("name") or wid), text[:120] + ("…" if len(text) > 120 else "")
     except (OSError, ValueError, AttributeError):
         return wid, ""

@@ -69,12 +69,12 @@ GROW_FACTOR = {None: 1, "crit": 2, "success": 1, "failure": 1, "fumble": 0}
 
 # === 各種格式可用的欄位（不認得的欄位一律報錯，避免拼錯或用到舊格式卻沒發現） ===
 
-# 說書的設定：world.json 與劇本都可以寫，劇本寫了就蓋過世界的（見 narration_settings）
-NARRATION_KEYS = ("narrator_person", "narrate_length", "narrator_rules", "away_text")
-NARRATION_DEFAULTS = {"narrator_person": "third", "narrate_length": {"min": 150, "max": 350},
-                      "narrator_rules": [], "away_text": "不在附近"}
-WORLD_KEYS = ("name", "description", "world", "narrator_style", "calendar", "dice", "default_action_time",
-              "default_action_ticks", "sheet", "fields", "modes", "factions", "faction_categories", "order", "combat", *NARRATION_KEYS)
+# 說書的設定（narration）：world.json 與劇本都可以寫，劇本寫了的欄位蓋過世界的（見 narration_settings）
+NARRATION_KEYS = ("style", "person", "length", "rules", "away_text")
+NARRATION_DEFAULTS = {"style": "生動的小說筆法", "person": "third", "length": {"min": 150, "max": 350},
+                      "rules": [], "away_text": "不在附近"}
+WORLD_KEYS = ("name", "description", "setting", "narration", "calendar", "dice", "default_action_time",
+              "default_action_ticks", "sheet", "fields", "modes", "factions", "faction_categories", "order", "combat")
 ORDER_KEYS = ("characters", "scenarios")   # world.json 的 order：工坊與開新局的排序（沒列到的照檔名排在後面）
 CALENDAR_KEYS = ("time_slots", "ticks", "tick_unit", "era", "days_per_year", "months", "seasons", "weather", "format")
 # 時段的天色（畫面替時段格子上色用；由創作者決定哪個時段是凌晨還是晚上）。值是 CSS 的 sky-<key>
@@ -90,12 +90,11 @@ def slot_entry(s) -> tuple[str, str]:
         return s[0], s[1]
     return "", ""
 SCENARIO_KEYS = ("name", "description", "opening", "cast", "playable", "start", "endings", "dice",
-                 "narrator_style", "default_action_time", "default_action_ticks", "continues", "inherit",
-                 *NARRATION_KEYS)
+                 "narration", "default_action_time", "default_action_ticks", "continues", "inherit")
 START_KEYS = ("location", "year", "month", "date", "day_of_year", "day", "slot", "tick", "items", "flags", "party")
 PLAYABLE_KEYS = ("id", "location", "home", "items", "opening")
 CARD_KEYS = ("id", "name", "gender", "age", "birthday", "brief", "minor", "factions", "desc", "status", "attrs", "skills",
-             "schedule", "summon", "combat_moves", "on_defeat")
+             "schedule", "summon", "moves", "on_defeat")
 ON_DEFEAT = ("die", "flee", "captured")   # 具名人物戰敗（瀕死後再受攻擊或傷重不治）時：死亡／逃走／被俘
 SUMMON_KEYS = ("when", "deny_text")
 LOCATION_KEYS = ("id", "name", "aliases", "area", "indoor", "desc", "slot_desc", "weather", "fields", "exits", "objects")
@@ -116,7 +115,7 @@ MODE_KEYS = ("id", "name", "exit", "exit_when", "time", "ticks")
 MODE_EXIT_KEYS = ("name", "cost", "effects", "fact")
 STAT_KEYS = ("id", "name", "type", "min", "max", "init", "hidden", "tiers", "grow", "options", "on_min", "on_max",
              "chronicle")
-TAG_OPTION_KEYS = ("name", "check", "adv", "disables", "time", "lasts", "per_slot", "on_expire")
+TAG_OPTION_KEYS = ("name", "check_bonus", "adv", "disables", "time_scale", "lasts", "per_slot", "on_expire")
 LASTS_KEYS = ("time", "ticks")             # 標籤選項的持續時間，寫法同行動的耗時
 WEATHER_EFFECT_KEYS = ("set", "until")     # 天氣覆寫效果
 # 狀態本身的效果（標籤選項的 per_slot、on_expire，數值狀態的 on_min、on_max）：可用 self.（帶著這個狀態的人）
@@ -129,7 +128,7 @@ COMBAT_KEYS = ("mode", "hp", "initiative", "power", "tiers", "enemy_actions", "d
 DYING_KEYS = ("status", "option")
 MOVE_KEYS = ("id", "name", "desc", "target", "hit", "damage", "heal", "when", "priority")
 MOVE_TARGETS = ("foe", "ally", "self")    # 招式的對象：敵方、己方（含自己）、只有自己
-ENEMY_KEYS = ("id", "name", "brief", "attrs", "skills", "status", "factions", "combat_moves", "flee_at")
+ENEMY_KEYS = ("id", "name", "brief", "attrs", "skills", "status", "factions", "moves", "flee_at")
 TIER_NAMES = ("碾壓", "優勢", "均衡", "劣勢", "絕望")   # 位階差：雙方戰力比 ≥ tiers[0]、[1]、[2]、[3]、其餘
 DEFAULT_TIERS = (3, 1.5, 0.67, 0.33)
 DEFAULT_ENEMY_ACTIONS = 4
@@ -700,7 +699,9 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool) -> Sc
     slot_list = (cal or {}).get("time_slots") if isinstance((cal or {}).get("time_slots"), list) else []
     meta["time_slots"] = [slot_entry(s)[0] for s in slot_list]
     meta["slot_skies"] = [slot_entry(s)[1] for s in slot_list]
-    meta.update(sc)
+    meta.update({k: v for k, v in sc.items() if k != "narration"})
+    if isinstance(sc.get("narration"), dict):
+        meta["scenario_narration"] = sc["narration"]
     meta["locations"] = locations
     meta.pop("cast", None)
 
@@ -957,29 +958,41 @@ def _check_outcome(scen: Scenario, block: dict, where: str, errors: list[str]) -
 
 
 def narration_settings(scen: "Scenario") -> dict:
-    """說書設定：預設值 ← world.json ← 劇本（劇本寫了的欄位蓋過世界；字數的 min、max 各自覆蓋）。"""
-    out = dict(NARRATION_DEFAULTS)
-    out.update({k: scen.meta[k] for k in NARRATION_KEYS if k in scen.meta})
-    out["narrate_length"] = {**NARRATION_DEFAULTS["narrate_length"], **(scen.world.get("narrate_length") or {}),
-                             **(scen.meta.get("narrate_length") or {})}
+    """說書設定：預設值 ← world.json 的 narration ← 劇本的 narration（劇本寫了的欄位蓋過世界；字數的 min、max 各自覆蓋）。"""
+    w = scen.world.get("narration") if isinstance(scen.world.get("narration"), dict) else {}
+    s = scen.meta.get("scenario_narration") or {}
+    out = {**NARRATION_DEFAULTS, **{k: v for k, v in w.items() if k in NARRATION_KEYS},
+           **{k: v for k, v in s.items() if k in NARRATION_KEYS}}
+    out["length"] = {**NARRATION_DEFAULTS["length"], **(w.get("length") or {}), **(s.get("length") or {})}
     return out
 
 
 def _check_narration(obj: dict, where: str, e: list[str]) -> None:
-    if "narrator_person" in obj and obj["narrator_person"] not in ("third", "second"):
-        e.append(f"{where} 的 narrator_person 必須是 third（第三人稱）或 second（第二人稱，用「你」稱呼主角）")
-    nl = obj.get("narrate_length")
+    """world.json 或劇本的 narration（說書設定）。"""
+    if "narration" not in obj:
+        return
+    n = obj["narration"]
+    where = f"{where} 的 narration"
+    if not isinstance(n, dict):
+        e.append(f"{where} 必須是物件，例如 {{\"person\": \"second\", \"length\": {{\"min\": 150, \"max\": 350}}}}")
+        return
+    check_keys(n, NARRATION_KEYS, where, e)
+    if "style" in n and not isinstance(n["style"], str):
+        e.append(f"{where} 的 style（說書人的口氣與文風）必須是文字")
+    if "person" in n and n["person"] not in ("third", "second"):
+        e.append(f"{where} 的 person 必須是 third（第三人稱）或 second（第二人稱，用「你」稱呼主角）")
+    nl = n.get("length")
     if nl is not None:
         if not isinstance(nl, dict) or set(nl) - {"min", "max"}:
-            e.append(f"{where} 的 narrate_length 必須是 {{\"min\": 最少字數, \"max\": 最多字數}}")
+            e.append(f"{where} 的 length 必須是 {{\"min\": 最少字數, \"max\": 最多字數}}")
         else:
             lo, hi = nl.get("min", 150), nl.get("max", 350)
             if not all(isinstance(x, int) and not isinstance(x, bool) and 10 <= x <= 5000 for x in (lo, hi)) or lo > hi:
-                e.append(f"{where} 的 narrate_length：字數要是 10～5000 的整數，而且 min 不大於 max")
-    rules = obj.get("narrator_rules")
+                e.append(f"{where} 的 length：字數要是 10～5000 的整數，而且 min 不大於 max")
+    rules = n.get("rules")
     if rules is not None and not (isinstance(rules, list) and all(isinstance(x, str) and x.strip() for x in rules)):
-        e.append(f"{where} 的 narrator_rules 必須是文字清單（每條一個規則）")
-    if "away_text" in obj and not (isinstance(obj["away_text"], str) and obj["away_text"].strip()):
+        e.append(f"{where} 的 rules 必須是文字清單（每條一個規則）")
+    if "away_text" in n and not (isinstance(n["away_text"], str) and n["away_text"].strip()):
         e.append(f"{where} 的 away_text 必須是文字（例如「不在附近」「不在城裡」）")
 
 
@@ -1009,7 +1022,7 @@ def _check_world(scen: Scenario, e: list[str]) -> None:
     check_keys(w, WORLD_KEYS, "world.json", e)
     _check_order(scen, e)
     _check_narration(w, "world.json", e)
-    for key in ("name", "world"):
+    for key in ("name", "setting"):
         if not (isinstance(w.get(key), str) and w[key].strip()):
             e.append(f"world.json 缺少「{key}」（{'世界名稱' if key == 'name' else '世界觀'}，必填）")
     cal = w.get("calendar")
@@ -1092,12 +1105,12 @@ def _check_sheet(scen: Scenario, e: list[str]) -> None:
                     ow = f"{where} 的 options[{i}]（選項「{o['name']}」）"
                     check_keys(o, TAG_OPTION_KEYS, ow, e)
                     _check_tag_timer(scen, o, ow, e)
-                    for k in ("check", "adv"):
+                    for k in ("check_bonus", "adv"):
                         if k in o and not (isinstance(o[k], int) and not isinstance(o[k], bool)):
                             e.append(f"{ow}：{k} 必須是整數")
-                    if "time" in o and not (isinstance(o["time"], (int, float)) and not isinstance(o["time"], bool)
-                                            and o["time"] > 0):
-                        e.append(f"{ow}：time（耗時倍率）必須是大於 0 的數字，例如 0.5（事半功倍）、2（事倍功半）")
+                    if "time_scale" in o and not (isinstance(o["time_scale"], (int, float))
+                                                  and not isinstance(o["time_scale"], bool) and o["time_scale"] > 0):
+                        e.append(f"{ow}：time_scale（耗時倍率）必須是大於 0 的數字，例如 0.5（事半功倍）、2（事倍功半）")
                     for aid in o.get("disables", []):
                         if not scen.action(aid):
                             e.append(f"{ow}：disables 中沒有行動「{aid}」")
@@ -1204,8 +1217,8 @@ def _check_card(scen: Scenario, cid: str, card: dict, e: list[str]) -> None:
         if slot != "default" and slot not in scen.time_slots:
             e.append(f"{who} 的 schedule 時段「{slot}」不在 time_slots 中")
     _check_stats(scen, card, who, e)
-    if "combat_moves" in card:
-        _check_id_list(card["combat_moves"], scen.moves, "招式", f"{who} 的 combat_moves", e)
+    if "moves" in card:
+        _check_id_list(card["moves"], scen.moves, "招式", f"{who} 的 moves", e)
     if "on_defeat" in card and card["on_defeat"] not in ON_DEFEAT:
         e.append(f"{who}：on_defeat（戰敗時）必須是 die（死亡，預設）、flee（逃走）或 captured（被俘）")
 
@@ -1408,9 +1421,9 @@ def _check_combat(scen: Scenario, default_dice: str, e: list[str]) -> None:
             _check_stats(scen, en, where, e)
             if "factions" in en:
                 _check_id_list(en["factions"], scen.factions, "陣營", f"{where} 的 factions", e)
-            _check_id_list(en.get("combat_moves", []), scen.moves, "招式", f"{where} 的 combat_moves", e)
-            if not en.get("combat_moves"):
-                e.append(f"{where}：combat_moves 至少要有一個招式（敵人每回合從裡面挑一個出手）")
+            _check_id_list(en.get("moves", []), scen.moves, "招式", f"{where} 的 moves", e)
+            if not en.get("moves"):
+                e.append(f"{where}：moves 至少要有一個招式（敵人每回合從裡面挑一個出手）")
             if "flee_at" in en:
                 v = en["flee_at"]
                 if isinstance(v, str):

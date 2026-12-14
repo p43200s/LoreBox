@@ -113,7 +113,7 @@ def moves_of(scen: Scenario, state: dict, uid: str) -> list[str]:
         src = scen.enemies.get(unit(state, uid)["enemy"], {})
     else:
         src = scen.characters.get(uid, {})
-    return [m for m in src.get("combat_moves", []) if m in scen.moves]
+    return [m for m in src.get("moves", []) if m in scen.moves]
 
 
 # === 敵我 ===

@@ -11,7 +11,7 @@ import game_items as items
 import game_relations as relations
 from game_rules import (EXIT_ACTION_ID, available_actions, learned_skills, mode_name, parse_ref, target_name,
                         with_item_options)
-from game_scenario import Scenario, is_tag, narration_settings
+from game_scenario import NARRATION_DEFAULTS, Scenario, is_tag, narration_settings
 from game_state import build_ctx, card, current_weather, present_npcs, season_info, slot_name, time_text
 
 OUTCOME_TEXT = {"crit": "大成功", "success": "成功", "failure": "失敗", "fumble": "大失敗"}
@@ -313,14 +313,14 @@ def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool =
               if nsfw else
               "【內容分級】一般向。親密情節點到為止，以含蓄筆法帶過。")
     ns = narration_settings(scen)
-    person = (f"以第二人稱敘事，用「你」稱呼主角（{pname}），不要寫出主角的名字。" if ns["narrator_person"] == "second"
+    person = (f"以第二人稱敘事，用「你」稱呼主角（{pname}），不要寫出主角的名字。" if ns["person"] == "second"
               else f"以第三人稱敘事，主角稱為「{pname}」。")
-    length = f"{ns['narrate_length']['min']}～{ns['narrate_length']['max']}"
-    extra = "".join(f"\n{10 + i}. {r.strip()}" for i, r in enumerate(ns["narrator_rules"]))
-    return f"""你是一位說書人，以「{m.get('narrator_style', '生動的小說筆法')}」講述一個互動故事。玩家扮演主角{pname}。
+    length = f"{ns['length']['min']}～{ns['length']['max']}"
+    extra = "".join(f"\n{10 + i}. {r.strip()}" for i, r in enumerate(ns["rules"]))
+    return f"""你是一位說書人，以「{ns['style'] or NARRATION_DEFAULTS['style']}」講述一個互動故事。玩家扮演主角{pname}。
 
 【世界觀】
-{m['world']}
+{m['setting']}
 
 {prev}【主角】
 {card_text(scen, pcard, pname, state["player"].get("age"))}{renamed}
@@ -448,7 +448,7 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
 def _continue_instruction(scen: Scenario, state: dict) -> str:
     """每回合 user 訊息的最後一句：字數與時間緊貼在模型開始寫之前再提醒一次（只寫在系統 Prompt 的寫作規則裡，
     0.7.1 實測小模型常寫超過上限，也會照玩家說的「休息到晚上」自己把時間寫到深夜）。"""
-    n = narration_settings(scen)["narrate_length"]
+    n = narration_settings(scen)["length"]
     return (f"請接續故事，約 {n['min']}～{n['max']} 字。此刻是{time_text(scen, state)}：時間只推進到這裡，"
             "玩家想跳過的時間若沒有出現在裁定裡就還沒過去，天色與作息照此刻描寫。")
 

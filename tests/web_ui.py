@@ -651,7 +651,7 @@ class WebUITests(unittest.TestCase):
         self.assertGreater(opened, 20)
         # 世界設定不顯示行動預設耗時（舊資料仍相容，只是表單不列）
         p.click('#scr-workshop #tabs [data-tab="world"]')
-        p.wait("document.querySelector('#scr-workshop [data-fp=\"world\"]')", 10)
+        p.wait("document.querySelector('#scr-workshop [data-fp=\"setting\"]')", 10)
         self.assertFalse(p.js("!!document.querySelector('#scr-workshop [data-fp=\"default_action_time\"]')"))
         p.screenshot(SHOTS / "06_workshop.png")
         self.go("menu")
@@ -773,7 +773,7 @@ class WebUITests(unittest.TestCase):
         p.click("#scr-workshop dialog.sub[open] .multi button.add")
         p.wait(f"[...{w}.querySelectorAll('dialog.sub[open] .multi input:checked')].some(c => c.value === '冰錐術')", 5)
         p.click("#scr-workshop dialog.sub[open] .btns button")
-        wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("combat_moves") == ["火球術", "杖擊", "冰錐術"], "新增招式")
+        wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("moves") == ["火球術", "杖擊", "冰錐術"], "新增招式")
         self.assertIn("冰錐術", [m["name"] for m in json.loads(appinfo.read_text(wdir / "moves.json"))])
         # 欄位預設：「戰鬥」只留陣營、狀態與戰鬥欄；換回「全部欄位」（瀏覽器記住選擇）
         p.set_value("#scr-workshop #char-preset", "combat", "change")
@@ -789,7 +789,7 @@ class WebUITests(unittest.TestCase):
         self.assertTrue({"描述", "能力值", "技能", "狀態", "戰鬥", "行程"} <= set(tabs), tabs)
         p.set_value('#scr-workshop dialog.sub[open] [data-fp="brief"] input', "詳細資料改的簡介")
         p.click(f"#scr-workshop dialog.sub[open] .sub-tabs .chip[data-tab=\"{tabs.index('戰鬥')}\"]")
-        self.assertTrue(p.js(f"!!{w}.querySelector('dialog.sub[open] [data-fp=\"combat_moves\"]').offsetParent"))
+        self.assertTrue(p.js(f"!!{w}.querySelector('dialog.sub[open] [data-fp=\"moves\"]').offsetParent"))
         p.screenshot(SHOTS / "09_character_detail.png")
         p.click("#scr-workshop dialog.sub[open] .btns button")
         wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("brief") == "詳細資料改的簡介", "詳細資料")
@@ -957,12 +957,12 @@ class WebUITests(unittest.TestCase):
         p.wait(f"!document.querySelector('{req}').classList.contains('expr-bad')", 5)
         # 長文字的大視窗：改了按確定就寫回欄位並自動存檔
         p.click('#scr-workshop #tabs [data-tab="world"]')
-        p.wait(f"{w}.querySelector('[data-fp=\"world\"] .long-btn')", 10)
-        p.click('#scr-workshop [data-fp="world"] .long-btn')
+        p.wait(f"{w}.querySelector('[data-fp=\"setting\"] .long-btn')", 10)
+        p.click('#scr-workshop [data-fp="setting"] .long-btn')
         p.wait(f"{w}.querySelector('#dlg-long').open", 5)
         p.set_value("#scr-workshop #long-text", "大視窗寫的世界觀")
         p.click('#scr-workshop #dlg-long button[value="ok"]')
-        wait_file(lambda: world_json()["world"] == "大視窗寫的世界觀", "大視窗")
+        wait_file(lambda: world_json()["setting"] == "大視窗寫的世界觀", "大視窗")
         self.no_errors(p)
         # 規則：分級、標籤型狀態的選項與效果、模式的退出行動都在表格與小視窗裡編輯，不用手打 JSON
         p.click('#scr-workshop #tabs [data-tab="rules"]')

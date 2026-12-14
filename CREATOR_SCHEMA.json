@@ -10,6 +10,7 @@
         "expr": {"type": ["string", "number", "boolean"], "description": "運算式"},
         "duration": {"type": ["string", "number"], "description": "非負數字或運算式"},
         "text": {"type": "string", "description": "文字，可用 {運算式} 插入數值"},
+        "narration": {"type": "object", "additionalProperties": false, "description": "說書設定：world.json 與劇本都可以寫，劇本寫了的欄位蓋過世界的", "properties": {"style": {"type": "string", "description": "說書人的口氣與文風"}, "person": {"enum": ["third", "second"], "description": "敘事人稱：third 第三人稱（預設）、second 第二人稱（用「你」稱呼主角）"}, "length": {"type": "object", "additionalProperties": false, "properties": {"min": {"type": "integer", "minimum": 10, "maximum": 5000}, "max": {"type": "integer", "minimum": 10, "maximum": 5000}}, "description": "每回合字數，預設 150～350"}, "rules": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "接在內建寫作規則後面的額外規則"}, "away_text": {"type": "string", "minLength": 1, "description": "人物不在場、也不在任何地點時告訴說書人的說法，預設「不在附近」"}}},
         "summon": {"description": "安排出場（玩家把不在場的人物叫來）：沒寫或 true＝可以、false＝不能、物件＝有條件", "oneOf": [{"type": "boolean"}, {"type": "object", "additionalProperties": false, "required": ["when"], "properties": {"when": {"$ref": "#/$defs/expr", "description": "條件（npc 是這個人物），例如 npc.信任 >= 25"}, "deny_text": {"$ref": "#/$defs/text", "description": "條件不成立時給玩家看的說明"}}}]},
         "weather_weights": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "number", "minimum": 0},
                             "description": "天氣權重 {天氣名稱: 相對比例}；天氣名稱就是這裡出現過的名字（權重 0＝不會骰到，但可用於地點固定天氣與天氣覆寫）"},
@@ -69,10 +70,10 @@
             "required": ["name"],
             "properties": {
                 "name": {"$ref": "#/$defs/name"},
-                "check": {"type": "integer"},
+                "check_bonus": {"type": "integer", "description": "所有檢定的加值（例如 -2）"},
                 "adv": {"type": "integer", "description": "所有檢定的優勢（正數）或劣勢（負數）"},
                 "disables": {"$ref": "#/$defs/ids"},
-                "time": {"type": "number", "exclusiveMinimum": 0, "description": "耗時倍率"},
+                "time_scale": {"type": "number", "exclusiveMinimum": 0, "description": "耗時倍率"},
                 "lasts": {
                     "type": "object", "additionalProperties": false, "minProperties": 1,
                     "properties": {"time": {"$ref": "#/$defs/duration"}, "ticks": {"$ref": "#/$defs/duration"}},
@@ -169,16 +170,12 @@
         "world": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "world", "calendar"],
+            "required": ["name", "setting", "calendar"],
             "properties": {
                 "name": {"$ref": "#/$defs/name"},
                 "description": {"type": "string"},
-                "world": {"type": "string", "minLength": 1, "description": "世界觀"},
-                "narrator_style": {"type": "string"},
-                "narrator_person": {"enum": ["third", "second"], "description": "敘事人稱：third 第三人稱（預設）、second 第二人稱（用「你」稱呼主角）"},
-                "narrate_length": {"type": "object", "additionalProperties": false, "properties": {"min": {"type": "integer", "minimum": 10, "maximum": 5000}, "max": {"type": "integer", "minimum": 10, "maximum": 5000}}, "description": "每回合字數，預設 150～350；劇本只寫 min 或 max 時，另一個沿用世界的"},
-                "narrator_rules": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "接在內建寫作規則後面的額外規則"},
-                "away_text": {"type": "string", "minLength": 1, "description": "人物不在場、也不在任何地點時告訴說書人的說法，預設「不在附近」"},
+                "setting": {"type": "string", "minLength": 1, "description": "世界觀"},
+                "narration": {"$ref": "#/$defs/narration"},
                 "calendar": {"$ref": "#/$defs/calendar"},
                 "dice": {"$ref": "#/$defs/dice_rules"},
                 "default_action_time": {"type": "integer", "minimum": 0},
@@ -228,7 +225,7 @@
                 "skills": {"type": "object", "additionalProperties": {"type": "integer"}},
                 "schedule": {"type": "object", "additionalProperties": {"type": "string"}},
                 "summon": {"$ref": "#/$defs/summon"},
-                "combat_moves": {"$ref": "#/$defs/ids", "description": "會的招式（id）"},
+                "moves": {"$ref": "#/$defs/ids", "description": "會的招式（id）"},
                 "on_defeat": {"enum": ["die", "flee", "captured"], "description": "戰敗時：die 死亡（預設）、flee 逃走、captured 被俘"}
             }
         },
@@ -409,7 +406,7 @@
         "enemy": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "combat_moves"],
+            "required": ["name", "moves"],
             "properties": {
                 "id": {"$ref": "#/$defs/id"},
                 "name": {"$ref": "#/$defs/name"},
@@ -418,7 +415,7 @@
                 "skills": {"type": "object", "additionalProperties": {"type": "integer"}},
                 "status": {"type": "object", "additionalProperties": {"type": ["integer", "string"]}},
                 "factions": {"$ref": "#/$defs/ids"},
-                "combat_moves": {"$ref": "#/$defs/ids", "description": "會的招式（id）"},
+                "moves": {"$ref": "#/$defs/ids", "description": "會的招式（id）"},
                 "flee_at": {"type": ["integer", "string"], "description": "生命小於等於這個值時逃走（可寫運算式，self 是這個敵人）"}
             }
         },
@@ -508,11 +505,7 @@
                 "start": {"$ref": "#/$defs/start"},
                 "endings": {"type": "array", "items": {"$ref": "#/$defs/ending"}},
                 "dice": {"$ref": "#/$defs/dice_rules"},
-                "narrator_style": {"type": "string"},
-                "narrator_person": {"enum": ["third", "second"], "description": "敘事人稱：third 第三人稱（預設）、second 第二人稱（用「你」稱呼主角）"},
-                "narrate_length": {"type": "object", "additionalProperties": false, "properties": {"min": {"type": "integer", "minimum": 10, "maximum": 5000}, "max": {"type": "integer", "minimum": 10, "maximum": 5000}}, "description": "每回合字數，預設 150～350；劇本只寫 min 或 max 時，另一個沿用世界的"},
-                "narrator_rules": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "接在內建寫作規則後面的額外規則"},
-                "away_text": {"type": "string", "minLength": 1, "description": "人物不在場、也不在任何地點時告訴說書人的說法，預設「不在附近」"},
+                "narration": {"$ref": "#/$defs/narration"},
                 "default_action_time": {"type": "integer", "minimum": 0},
                 "default_action_ticks": {"type": "integer", "minimum": 0},
                 "continues": {"type": "array", "minItems": 1, "items": {"type": "string"}},
