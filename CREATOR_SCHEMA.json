@@ -2,7 +2,7 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "lorebox-world-format",
     "title": "LoreBox 世界與劇本格式",
-    "description": "每種檔案的格式在 $defs：world.json → world、chr_<id>.json → character、loc_<id>.json → location、actions.json → actions、events.json 與 scn_<劇本>__events.json → events、items.json → items、keywords.json → keywords、scn_<劇本>.json → scenario、scn_<劇本>__relations.json → relations。說明見 CREATOR_GUIDE.md。運算式（expr）是字串或數字，語法見說明書的「運算式」。清單項目 name 必填、id 選填（從 name 產生）。",
+    "description": "每種檔案的格式在 $defs：world.json → world、chr_<id>.json → character、loc_<id>.json → location、actions.json → actions、events.json 與 scn_<劇本>__events.json → events、items.json → items、keywords.json → keywords、quests.json 與 scn_<劇本>__quests.json → quests、scn_<劇本>.json → scenario、scn_<劇本>__relations.json → relations。說明見 CREATOR_GUIDE.md。運算式（expr）是字串或數字，語法見說明書的「運算式」。清單項目 name 必填、id 選填（從 name 產生）。",
     "$defs": {
         "id": {"type": "string", "pattern": "^[^\\W\\d]\\w*$", "description": "識別字：中英文、數字、底線，不以數字開頭"},
         "ids": {"type": "array", "items": {"$ref": "#/$defs/id"}},
@@ -16,7 +16,7 @@
                             "description": "天氣權重 {天氣名稱: 相對比例}；天氣名稱就是這裡出現過的名字（權重 0＝不會骰到，但可用於地點固定天氣與天氣覆寫）"},
         "effects": {
             "type": "object",
-            "description": "效果：鍵是效果路徑（player.<能力值>、player.skills.<技能>、player.status.<狀態>、npc.…、npcs.<人物>.…、rel.<甲>.<乙>.<關係值或 tags>、inv.<物品>、flags.<名稱>、mode、weather、spawn、ambush）。spawn 的值是 {敵人: 數量}（生成雜兵並進入戰鬥）；ambush 是 true 時敵方在進入戰鬥的這一回合立刻出手（偷襲）。weather 的值是 {\"set\": 天氣, \"until\": {\"day\", \"slot\"}} 或 null。狀態本身的效果（per_slot、on_expire、on_min、on_max）另可用 self.<能力值>、self.skills.<技能>、self.status.<狀態>、self.factions，但不能用 npc.",
+            "description": "效果：鍵是效果路徑（player.<能力值>、player.skills.<技能>、player.status.<狀態>、npc.…、npcs.<人物>.…、npc.inv.<物品>、npcs.<人物>.inv.<物品>、rel.<甲>.<乙>.<關係值或 tags>、inv.<物品>、quests.<任務>、flags.<名稱>、mode、weather、spawn、ambush）。quests.<任務> 的值是 start（接下）、next（完成目前階段）、done（直接完成）或 fail（失敗）。spawn 的值是 {敵人: 數量}（生成雜兵並進入戰鬥）；ambush 是 true 時敵方在進入戰鬥的這一回合立刻出手（偷襲）。weather 的值是 {\"set\": 天氣, \"until\": {\"day\", \"slot\"}} 或 null。狀態本身的效果（per_slot、on_expire、on_min、on_max）另可用 self.<能力值>、self.skills.<技能>、self.status.<狀態>、self.factions，但不能用 npc.",
             "additionalProperties": {
                 "anyOf": [
                     {"type": ["number", "string", "boolean", "null"]},
@@ -203,9 +203,92 @@
                 "factions": {"type": "array", "items": {"$ref": "#/$defs/faction"}},
                 "combat": {"$ref": "#/$defs/combat"},
                 "order": {"type": "object", "additionalProperties": false, "description": "工坊與開新局的排序（沒列到的照檔名排在後面）", "properties": {"characters": {"$ref": "#/$defs/ids"}, "scenarios": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}}},
-                "faction_categories": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "陣營類別（例如組織、種族），排前面的在立場矛盾時優先"}
+                "faction_categories": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "陣營類別（例如組織、種族），排前面的在立場矛盾時優先"},
+                "trade": {"$ref": "#/$defs/trade"}
             }
         },
+        "trade": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "交易設定",
+            "properties": {
+                "currency": {"$ref": "#/$defs/id", "description": "貨幣（一個物品，例如金幣）；沒寫時不能買賣"},
+                "sell_ratio": {"type": "number", "minimum": 0, "maximum": 1, "description": "開店的人物收購價是售價的幾成，預設 0.5"},
+                "steal_penalty": {"type": "object", "additionalProperties": {"type": "number"}, "description": "偷竊失手時對方對主角的關係值變化 {關係值: 變化量}；沒寫時每個數值關係值降低全距的 20%"}
+            }
+        },
+        "shop_entry": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item"],
+            "properties": {
+                "item": {"$ref": "#/$defs/id"},
+                "price": {"type": ["number", "string"], "description": "售價（可寫運算式，npc 是店主）；沒寫時用物品的 value"},
+                "stock": {"type": "integer", "minimum": 0, "description": "庫存；沒寫＝賣不完"}
+            }
+        },
+        "on_give": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "items": {"$ref": "#/$defs/ids", "description": "只對這些物品生效；沒寫＝任何物品"},
+                "when": {"$ref": "#/$defs/expr", "description": "條件（npc 是收到東西的人，with_item 是收到的物品）"},
+                "effects": {"$ref": "#/$defs/effects"},
+                "fact": {"$ref": "#/$defs/text"}
+            }
+        },
+        "loot": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item"],
+            "properties": {
+                "item": {"$ref": "#/$defs/id"},
+                "count": {"type": ["integer", "string"], "description": "數量（可寫運算式，例如 1d6），預設 1"},
+                "chance": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "機率，預設 1"}
+            }
+        },
+        "stage": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "任務的階段：類型＋對象，when 是選填的額外條件",
+            "properties": {
+                "type": {"enum": ["reach", "deliver", "talk", "defeat", "relation", "time", "custom"], "description": "reach 到達地點（location）、deliver 交付物品給人物（item、npc、count）、talk 和人物交談（npc）、defeat 擊敗敵人（enemy 與 count，或 npc）、relation 關係達到分級（npc、stat、tier 或 value）、time 等到某個時段（slot）、custom 自訂（when、text 必填）；預設 custom"},
+                "text": {"type": "string", "description": "給玩家與說書人看的目標說明；沒寫時依類型產生"},
+                "location": {"$ref": "#/$defs/id"},
+                "item": {"$ref": "#/$defs/id"},
+                "count": {"type": "integer", "minimum": 1},
+                "npc": {"$ref": "#/$defs/id"},
+                "enemy": {"$ref": "#/$defs/id"},
+                "stat": {"$ref": "#/$defs/id"},
+                "tier": {"type": "string"},
+                "value": {"type": "number"},
+                "slot": {"type": "string"},
+                "when": {"$ref": "#/$defs/expr"},
+                "effects": {"$ref": "#/$defs/effects"},
+                "fact": {"$ref": "#/$defs/text"}
+            }
+        },
+        "quest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "stages"],
+            "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "name": {"$ref": "#/$defs/name"},
+                "desc": {"type": "string", "description": "任務說明"},
+                "giver": {"$ref": "#/$defs/id", "description": "委託人（只用來顯示）"},
+                "hidden": {"type": "boolean", "description": "true：接下之前玩家完全看不到"},
+                "start": {"type": ["string", "boolean"], "description": "沒寫或 true＝開局就進行中；運算式＝條件成立時接下；false＝只能用效果 quests.<任務>: start 接下"},
+                "stages": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/stage"}},
+                "deadline": {"type": "object", "additionalProperties": false, "minProperties": 1, "description": "期限（從接下起算）", "properties": {"time": {"$ref": "#/$defs/duration"}, "ticks": {"$ref": "#/$defs/duration"}}},
+                "fail_when": {"$ref": "#/$defs/expr", "description": "條件成立時任務失敗"},
+                "effects": {"$ref": "#/$defs/effects", "description": "完成時的獎勵"},
+                "fact": {"$ref": "#/$defs/text"},
+                "fail_effects": {"$ref": "#/$defs/effects"},
+                "fail_fact": {"$ref": "#/$defs/text"}
+            }
+        },
+        "quests": {"type": "array", "items": {"$ref": "#/$defs/quest"}},
         "character": {
             "type": "object",
             "additionalProperties": false,
@@ -226,7 +309,10 @@
                 "schedule": {"type": "object", "additionalProperties": {"type": "string"}},
                 "summon": {"$ref": "#/$defs/summon"},
                 "moves": {"$ref": "#/$defs/ids", "description": "會的招式（id）"},
-                "on_defeat": {"enum": ["die", "flee", "captured"], "description": "戰敗時：die 死亡（預設）、flee 逃走、captured 被俘"}
+                "on_defeat": {"enum": ["die", "flee", "captured"], "description": "戰敗時：die 死亡（預設）、flee 逃走、captured 被俘"},
+                "inventory": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}, "description": "身上的物品 {物品: 數量}（運算式 npc.inv.<物品>）；主角的會放進起始背包"},
+                "shop": {"type": "array", "items": {"$ref": "#/$defs/shop_entry"}, "description": "商店：開了店的人物也會收購"},
+                "on_give": {"type": "array", "items": {"$ref": "#/$defs/on_give"}, "description": "收到東西時（第一個符合的生效）"}
             }
         },
         "exit": {
@@ -282,7 +368,7 @@
                 "name": {"$ref": "#/$defs/name"},
                 "hint": {"type": "string"},
                 "target": {"anyOf": [{"$ref": "#/$defs/target"}, {"type": "array", "items": {"$ref": "#/$defs/target"}}]},
-                "builtin": {"enum": ["look", "go", "take", "drop", "wait", "invite", "dismiss", "cover", "retreat", "other"], "description": "只有內建行動用"},
+                "builtin": {"enum": ["look", "go", "take", "drop", "wait", "invite", "dismiss", "cover", "retreat", "buy", "sell", "give", "ask", "steal", "loot", "other"], "description": "只有內建行動用"},
                 "disabled": {"type": "boolean", "description": "拿掉同名的內建行動"},
                 "where": {"$ref": "#/$defs/ids"},
                 "for": {"$ref": "#/$defs/ids"},
@@ -364,7 +450,8 @@
                 "name": {"$ref": "#/$defs/name"},
                 "desc": {"type": "string"},
                 "fields": {"type": "object", "additionalProperties": {"type": "string"}},
-                "hidden": {"type": "boolean"}
+                "hidden": {"type": "boolean"},
+                "value": {"type": "number", "minimum": 0, "description": "基本價格（商店沒寫售價時用它，收購也照它）"}
             }
         },
         "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
@@ -416,7 +503,8 @@
                 "status": {"type": "object", "additionalProperties": {"type": ["integer", "string"]}},
                 "factions": {"$ref": "#/$defs/ids"},
                 "moves": {"$ref": "#/$defs/ids", "description": "會的招式（id）"},
-                "flee_at": {"type": ["integer", "string"], "description": "生命小於等於這個值時逃走（可寫運算式，self 是這個敵人）"}
+                "flee_at": {"type": ["integer", "string"], "description": "生命小於等於這個值時逃走（可寫運算式，self 是這個敵人）"},
+                "loot": {"type": "array", "items": {"$ref": "#/$defs/loot"}, "description": "倒下時留下的東西（可以搜刮）"}
             }
         },
         "enemies": {"type": "array", "items": {"$ref": "#/$defs/enemy"}},

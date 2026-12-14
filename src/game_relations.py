@@ -200,6 +200,9 @@ class NpcView(Mapping):
             return to_player(self.scen, self.state, self.cid)[key]
         if key == STANCE:
             return stance(self.scen, self.state, self.cid, self.state["player"]["id"])
+        if key == "inv":   # npc.inv.<物品>：沒有時讀作 0
+            import game_items as items
+            return items.InvView(self.scen, self.npc)
         return self.npc[key]
 
     def __iter__(self):

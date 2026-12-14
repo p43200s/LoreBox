@@ -205,7 +205,8 @@ def reconcile(scen: Scenario, state: dict) -> list[str]:
     就地修改，回傳給玩家看的說明（同一件事只說一次）。主角被刪掉時沒辦法接續，丟出 ValueError。"""
     import game_items as items
     from game_scenario import is_tag, stat_init, tag_option
-    from game_state import _holder
+    import game_quests as quests
+    from game_state import npc_entry
 
     notes: list[str] = []
     pid = state["player"]["id"]
@@ -221,7 +222,7 @@ def reconcile(scen: Scenario, state: dict) -> list[str]:
         del npcs[cid]
     for cid, card in scen.characters.items():
         if cid != pid and cid not in npcs:
-            npcs[cid] = {**_holder(scen, cid, card), "location": "away"}
+            npcs[cid] = npc_entry(scen, cid, card)
             notes.append(f"新人物「{npcs[cid]['name']}」加入")
 
     # 數值欄位：刪掉的移除、新加的補初始值；標籤狀態的值不在選項裡時回到初始值
@@ -237,6 +238,13 @@ def reconcile(scen: Scenario, state: dict) -> list[str]:
             if k not in h:
                 h[k] = stat_init(sd)
         h.setdefault("alive", True)
+    known = {it["id"] for it in scen.items}
+    for h in npcs.values():   # 身上的物品、商店庫存：刪掉的物品移除
+        h["inv"] = {k: v for k, v in h.get("inv", {}).items() if k in known}
+        h["stock"] = {k: v for k, v in h.get("stock", {}).items() if k in known}
+    state["drops"] = {loc: {k: v for k, v in pile.items() if k in known}
+                      for loc, pile in state.get("drops", {}).items() if loc in scen.locations}
+    quests.reconcile(scen, state)
 
     # 地點
     if state.get("location") not in locs:

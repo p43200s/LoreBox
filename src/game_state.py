@@ -52,6 +52,13 @@ def _holder(scen: Scenario, cid: str, card: dict) -> dict:
             "factions": list(card.get("factions") or []), "alive": True}
 
 
+def npc_entry(scen: Scenario, cid: str, card: dict) -> dict:
+    """NPC 的開局資料：人物卡的數值，加上身上的物品（inventory）與有限的商店庫存（shop 的 stock）。"""
+    return {**_holder(scen, cid, card), "location": "away",
+            "inv": {k: int(v) for k, v in (card.get("inventory") or {}).items() if int(v) > 0},
+            "stock": {s["item"]: s["stock"] for s in card.get("shop") or [] if "stock" in s}}
+
+
 def empty_legacy() -> dict:
     return {"ending": "", "flags": {}, "summary": "", "chapter": "", "left_behind": []}
 
@@ -71,8 +78,8 @@ def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", lega
         player["name"] = player_name
     # 住處：playable 的 home，沒寫時為起始地點；運算式用 player.home（例如「回住處才睡得著」）
     player["home"] = entry.get("home") or entry.get("location") or start["location"]
-    npcs = {cid: {**_holder(scen, cid, card), "location": "away"}
-            for cid, card in scen.characters.items() if cid != pid}
+    npcs = {cid: npc_entry(scen, cid, card) for cid, card in scen.characters.items() if cid != pid}
+    import game_quests as quests   # game_quests 依賴本模組，於此延後 import
 
     state = {
         "turn": 0,
@@ -97,6 +104,8 @@ def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", lega
         "party": [c for c in start.get("party", []) if c in npcs],   # 主角本人不算
         "legacy": empty_legacy(),
         "overrides": {"cards": {}},
+        "quests": quests.initial(scen), "kills": {}, "abandons": [],
+        "drops": {},   # 地點 -> {物品: 數量}：死者與倒下的敵人留下的東西（game_trade）
     }
     if legacy:
         apply_legacy(scen, state, legacy)
@@ -108,6 +117,7 @@ def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", lega
         for sid, sd in scen.status_defs.items():
             if is_tag(sd):
                 set_timer(scen, state, h["id"], sid, lasts_ticks(scen, tag_option(sd, h["status"].get(sid)), ctx, rng))
+    quests.activate_opening(scen, state, rng)
     return state
 
 
@@ -422,12 +432,14 @@ def build_ctx(scen: Scenario, state: dict, target: str | None = None, new_day: b
         flags = state["flags"] = Flags(flags)
     leg = state.get("legacy") or empty_legacy()
     mode = state.get("mode")
+    import game_quests as quests
     return {
         "player": state["player"],
         "npc": npc,
         "npcs": relations.NpcsView(scen, state),
         "rel": relations.RelView(scen, state, target if npc is not None else None),
         "inv": items.InvView(scen, state),
+        "quests": quests.QuestsView(scen, state),
         "flags": flags,
         "time": {"day": state["time"]["day"], "slot": state["time"]["slot"], "tick": state["time"].get("tick", 0),
                  "slot_name": slot_name(scen, state), "new_day": new_day, "crossed": list(crossed or []),

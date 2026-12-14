@@ -8,9 +8,10 @@ import re
 import game_combat as combat
 import game_geo as geo
 import game_items as items
+import game_quests as quests
 import game_relations as relations
-from game_rules import (EXIT_ACTION_ID, available_actions, learned_skills, mode_name, parse_ref, target_name,
-                        with_item_options)
+from game_rules import (EXIT_ACTION_ID, available_actions, learned_skills, mode_name, option_name, parse_ref,
+                        target_name, with_item_options)
 from game_scenario import NARRATION_DEFAULTS, Scenario, is_tag, narration_settings
 from game_state import build_ctx, card, current_weather, present_npcs, season_info, slot_name, time_text
 
@@ -20,13 +21,14 @@ OUTCOME_TEXT = {"crit": "大成功", "success": "成功", "failure": "失敗", "
 # === ① 意圖解析 ===
 
 KIND_LABEL = {"slot": "等到某個時段", "self": "自己", "here": "這裡", "npc": "在場人物", "absent": "不在場人物", "item": "隨身物品",
-              "object": "環境中的東西", "exit": "前往", "skill": "技能", "foe": "敵人"}
+              "object": "環境中的東西", "exit": "前往", "skill": "技能", "foe": "敵人", "ware": "人物的東西",
+              "offer": "自己的東西"}
 
 
-def ref_label(scen: Scenario, state: dict, ref: str) -> str:
+def ref_label(scen: Scenario, state: dict, ref: str, action: dict | None = None) -> str:
     """給模型看的對象：「npc:莉莉絲（在場人物）」「here（這裡：橡木酒館）」。模型照抄 ref 即可。"""
     kind, _ = parse_ref(ref)
-    name = target_name(scen, state, ref)
+    name = option_name(scen, state, action, ref) if action else target_name(scen, state, ref)
     if kind in ("self", "here"):
         return f"{ref}（{KIND_LABEL[kind]}{'：' + name if name else ''}）"
     rid = ref.split(":", 1)[1]
@@ -56,7 +58,7 @@ def intent_id(a: dict, taken) -> str:
 def action_lines(scen: Scenario, state: dict, avail: list, skip: str = "") -> list[str]:
     """給模型看的行動清單（skip：不列的行動 id）。"""
     taken = {a["id"] for a, _ in avail}
-    return [f"- {intent_id(a, taken)}（{a['name']}）：{a.get('hint', '')}。可選對象：{'、'.join(ref_label(scen, state, r) for r in refs)}"
+    return [f"- {intent_id(a, taken)}（{a['name']}）：{a.get('hint', '')}。可選對象：{'、'.join(ref_label(scen, state, r, a) for r in refs)}"
             + _item_part(scen, state, a)
             for a, refs in avail if a["id"] != skip]
 
@@ -437,6 +439,7 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
         + (f"【主角陣營】{pfac}\n" if pfac else "")
         + (f"【主角狀態】{ptiers}\n" if ptiers else "")
         + (f"【主角隨身物品】{held}\n" if (held := items.held_text(scen, state)) else "")
+        + (f"【進行中的任務】{qs}\n" if (qs := quests.narrator_text(scen, state)) else "")
         + (f"\n【重要經歷（大事記）】\n{chronicle}\n" if chronicle else "")
         + (f"\n【相關設定】\n{lore}\n" if lore else "")
         + f"\n【玩家輸入】{player_input}\n\n"

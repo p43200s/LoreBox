@@ -5,7 +5,8 @@
 對象（target ref）一律帶類別，因為同一個行動可能適用多種對象、不同類別的 ID 也可能相同：
     "self"（自己）、"here"（目前地點）、"npc:<id>"（在場人物）、"absent:<id>"（不在場人物）、
     "item:<id>"（背包物品）、"object:<id>"（環境物）、"exit:<id>"（可前往的地點）、"skill:<id>"（已會的技能）、
-    "foe:<範本>#<n>"（戰鬥中的雜兵，見 game_combat.py）
+    "foe:<範本>#<n>"（戰鬥中的雜兵，見 game_combat.py）、
+    "ware:<人物>.<物品>"（人物身上或店裡的東西）、"offer:<人物>.<物品>"（要賣給或交給人物的東西，見 game_trade.py）
 """
 import random
 
@@ -13,10 +14,13 @@ import game_combat as combat
 import game_geo as geo
 import game_items as items
 import game_memory as memory
+import game_quests as quests
 import game_relations as relations
+import game_trade as trade
 from game_chrono import cn_number
 from game_expr import ExprError, adv_sign, evaluate, parse_dice, render, roll_detail, sum_distribution
-from game_scenario import GROW_FACTOR, Scenario, effect_target, faction_category_clash, is_tag, tag_option, targets_of
+from game_scenario import (GROW_FACTOR, TRADE_BUILTINS, Scenario, effect_target, faction_category_clash, is_tag,
+                           tag_option, targets_of)
 from game_state import (absent_npcs, advance_time, build_ctx, current_weather, holder, join_party, lasts_ticks,
                         leave_party, now_ticks, present_npcs, refresh_npc_locations, release_on_leave, set_timer,
                         set_weather, slots_between, time_text, update_ages, weather_area)
@@ -32,7 +36,7 @@ class InvalidAction(Exception):
 
 # === 對象 ===
 
-REF_KINDS = ("npc", "absent", "item", "object", "exit", "skill", "slot", "foe")   # slot：「等待」等到哪個時段（引擎產生，世界不能寫）
+REF_KINDS = ("npc", "absent", "item", "object", "exit", "skill", "slot", "foe", "ware", "offer")   # slot：「等待」等到哪個時段（引擎產生，世界不能寫）
 EXIT_ACTION_ID = "_退出模式"   # 模式的退出行動由引擎依模式定義產生，id 固定
 DEATH_ENDING = "_殞落"         # 主角死亡、世界沒有寫對應結局時的內建失敗結局
 
@@ -61,6 +65,9 @@ def ref_id(ref: str | None) -> str | None:
 def npc_of(state: dict, ref: str | None) -> str | None:
     """對象是在場人物時回傳人物 id（運算式的 npc）；其他對象回傳 None。"""
     kind, rid = parse_ref(ref) if ref else ("self", None)
+    if kind in (trade.WARE, trade.OFFER):   # 交易：對象是「人物＋物品」
+        rid = trade.split(rid)[0]
+        return rid if rid in state["npcs"] else None
     return rid if kind == "npc" and rid in state["npcs"] else None
 
 
@@ -82,7 +89,14 @@ def target_name(scen: Scenario, state: dict, ref: str | None) -> str:
         return rid
     if kind == "foe":
         return combat.name(state, rid)
+    if kind in (trade.WARE, trade.OFFER):
+        return trade.ref_name(scen, state, kind, rid)
     return scen.skill_defs.get(rid, {}).get("name", rid)
+
+
+def option_name(scen: Scenario, state: dict, action: dict, ref: str) -> str:
+    """選單上的對象名稱：一般和 target_name 相同，買賣附上價格。"""
+    return trade.option_name(scen, state, action, ref) or target_name(scen, state, ref)
 
 
 # === 可用行動 ===
@@ -187,9 +201,13 @@ def _candidates(scen: Scenario, state: dict, action: dict, kind: str) -> list[st
     if kind == "self":
         return ["self"]
     if kind == "here":
+        if action.get("builtin") == "loot":   # 搜刮：這裡有遺留的東西才能用
+            return ["here"] if trade.drops_here(state) else []
         return ["here"]
     if kind == "any":
         return ["self", *(make_ref("npc", c) for c in present_npcs(state))]
+    if kind == "npc" and action.get("builtin") in TRADE_BUILTINS:
+        return trade.candidates(scen, state, action)
     if kind == "npc":
         party = state.get("party", [])
         if action.get("builtin") == "invite":    # 邀請同行：在場、還沒同行的人
@@ -350,6 +368,8 @@ def _resolve_path(scen: Scenario, state: dict, ctx: dict, path: str, where: str)
         return (relations.entry(scen, state, cid, pid), key, group, f"rel.{cid}.{pid}.{key}",
                 who, state["player"]["name"], cid)
     prefix = "player" if cid == pid else f"npcs.{cid}"
+    if group == "npc_inv":
+        return h.setdefault("inv", {}), key, group, f"{prefix}.inv.{key}", who, "", cid
     if group in ("skills", "status"):
         return h[group], key, group, f"{prefix}.{group}.{key}", who, "", cid
     return h, key, group, f"{prefix}.{key}", who, "", cid   # attrs、override
@@ -402,6 +422,12 @@ def apply_effects(scen: Scenario, state: dict, ctx: dict, effects: dict, rng: ra
             continue
         if path == "ambush":   # 偷襲：這一回合（剛進入戰鬥）敵方立刻出手，在回合結尾結算
             combat.tmp(state)["ambush"] = bool(value)
+            continue
+        if path.startswith("quests."):
+            tgt = effect_target(scen, path)
+            if tgt is None:
+                raise RuleError(f"{where}：未知的效果欄位「{path}」")
+            quests.set_status(scen, state, tgt[1], value, rng, deltas)
             continue
         container, key, owner, full, who, whom, cid = _resolve_path(scen, state, ctx, path, where)
 
@@ -464,7 +490,7 @@ def apply_effects(scen: Scenario, state: dict, ctx: dict, effects: dict, rng: ra
 
         label = key
         hit = None
-        if owner == "inv":
+        if owner in ("inv", "npc_inv"):
             label = items.catalog(scen)[key]["name"]
             new = max(0, int(round(new)))
         elif sd is not None:
@@ -476,7 +502,7 @@ def apply_effects(scen: Scenario, state: dict, ctx: dict, effects: dict, rng: ra
                 if owner == "status" and new != before:
                     hit = "on_min" if lo is not None and new <= lo else "on_max" if hi is not None and new >= hi else None
         container[key] = new
-        if owner == "inv" and new == 0:
+        if owner in ("inv", "npc_inv") and new == 0:
             del container[key]   # 背包只存持有的物品
         if new != before:
             deltas.append({"path": full, "owner": owner, "stat": key, "who": who, "whom": whom,
@@ -1125,11 +1151,13 @@ def resolve(scen: Scenario, state: dict, action_id: str, target: str | None,
     arrivals 是回合開始時 process_summons、process_send_offs 產生的事實。"""
     state[HOOKED] = []
     state[combat.TMP] = {"facts": [], "fallen": [], "cover": {}}
+    state[quests.TMP] = {"facts": [], "talked": [], "given": []}
     try:
         return _resolve(scen, state, action_id, target, rng, player_input, arrivals, item)
     finally:
         state.pop(HOOKED, None)
         state.pop(combat.TMP, None)
+        state.pop(quests.TMP, None)
 
 
 def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rng: random.Random,
@@ -1158,6 +1186,7 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
     else:
         item = None
     deltas: list[dict] = []
+    quests.process_abandons(scen, state, rng, deltas)   # 玩家在回合之間放棄的任務（事實在回合結尾交出）
     weather_before = current_weather(scen, state)
     mode_before = mode_name(scen, state)
     fighting = combat.active(scen, state)   # 回合開始時就在戰鬥：主角出手後敵我都出手（剛進入戰鬥的這一回合不算）
@@ -1169,8 +1198,12 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
         tmp["facts"] = []
 
     exit_info = _builtin_before(scen, state, action, kind, rid, deltas, facts, rng)
-    npc_target = rid if kind == "npc" and rid in state["npcs"] else None
-    ctx = build_ctx(scen, state, npc_target or rid, with_item=item or "")
+    npc_target = npc_of(state, target)
+    if kind in (trade.WARE, trade.OFFER):   # 交易的物品就是運算式的 with_item
+        item_ctx = trade.split(rid)[1]
+        ctx = build_ctx(scen, state, npc_target, with_item=item_ctx)
+    else:
+        ctx = build_ctx(scen, state, npc_target or rid, with_item=item or "")
 
     apply_effects(scen, state, ctx, action.get("cost", {}), rng, deltas, f"{where} 的 cost")
     if item and action["with_item"][item] > 0:
@@ -1194,6 +1227,12 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
     elif action.get("builtin") == "cover":
         facts.append(combat.cover(state, state["player"]["id"], rid) if ok
                      else f"{state['player']['name']}沒能趕到{state['npcs'][rid]['name']}身前")
+    elif action.get("builtin") in TRADE_BUILTINS:
+        trade.perform(scen, state, action, rid, ok, ctx, rng, deltas, facts)
+    elif action.get("builtin") == "loot":
+        trade.loot(scen, state, ctx, rng, deltas, facts)
+    if npc_target and action.get("builtin") not in ("look", "steal", "dismiss"):   # 任務的「和人物交談」
+        quests.note_talk(state, npc_target)
     apply_effects(scen, state, ctx, block.get("effects", {}), rng, deltas, where)
     grow_skill(scen, state, action, target, check["outcome"] if check else None, ctx, rng, deltas)
     if block.get("fact"):
@@ -1237,7 +1276,7 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
     if tmp.pop("ambush", False) and not fighting and combat.active(scen, state):   # 偷襲：敵方先出手
         combat.enemies_act(scen, state, rng, deltas)
     flush_combat()
-    _update_focus(state, kind, rid, action.get("builtin"))
+    _update_focus(state, "npc" if npc_target else kind, npc_target or rid, action.get("builtin"))
     _mode_auto_exit(scen, state, rng)
     mode_after = mode_name(scen, state)
     if fighting and not combat.active(scen, state):
@@ -1250,6 +1289,7 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
             names += [combat.name(state, u) for u in combat.sides(scen, state)["enemy"] if combat.is_foe(u)]
             facts.append(f"進入「{mode_after}」" + (f"，對手：{'、'.join(names)}" if names else ""))
 
+    facts += quests.update(scen, state, rng, deltas, crossed)
     merged = _merge_deltas(deltas)
     for text, keep in _tier_facts(scen, merged):
         facts.append(text)

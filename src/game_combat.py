@@ -17,7 +17,9 @@ state 裡的戰鬥資料：
 """
 import random
 
+import game_quests as quests
 import game_relations as relations
+import game_trade as trade
 from game_scenario import TIER_NAMES, Scenario
 from game_state import _holder, build_ctx, present_npcs, refresh_npc_locations, time_text
 
@@ -302,6 +304,8 @@ def _after_hit(scen: Scenario, state: dict, uid: str, target: str, mv: dict, was
         if low:
             h["out"] = "dead"
             t["facts"].append(f"{whom}倒下了")
+            quests.add_kill(state, h["enemy"])
+            trade.foe_died(scen, state, h, rng)
             return
         flee = scen.enemies.get(h["enemy"], {}).get("flee_at")
         if flee is not None and hp(scen, state, target) <= _rules()._eval(flee, {**ctx, "self": h}, rng,
@@ -338,6 +342,10 @@ def defeat(scen: Scenario, state: dict, uid: str, cause: str, rng, deltas: list[
     pid = state["player"]["id"]
     t = tmp(state)
     ctx = build_ctx(scen, state, uid if uid in state["npcs"] else None)
+    if uid != pid:
+        quests.add_kill(state, uid)   # 任務的「擊敗具名人物」（死亡、逃走、被俘都算）
+    if how == "die" and uid != pid:
+        trade.npc_died(scen, state, uid)   # 身上的物品留在原地，可以搜刮
     if how == "die":
         h["alive"] = False
         text = f"{h['name']}{cause}，傷重身亡" if cause != "傷重不治" else f"{h['name']}傷重不治，離開了人世"

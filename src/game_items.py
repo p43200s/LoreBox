@@ -6,9 +6,12 @@ world／劇本的 items.json（劇本專屬的是 scn_<劇本>__items.json）：
 ]
 - name 必填、id 選填（從名稱產生）。劇本的 items.json 與世界的合併，同 id 時劇本的取代世界的。
 - desc 與 fields（world.json 的 fields.item 定義）會隨持有物品一起給說書人參考；hidden 為 true 的物品不告訴說書人。
+- value（選填）是基本價格：商店沒寫售價時用它，開店的人物也照它（乘上收購成數）收購（見 game_trade）。
 
 起始物品：劇本的 start.items，或 playable 項目的 items（指定主角專屬的起始物品）。
 運算式：inv.<物品id> 是持有數量（沒有時為 0）。效果：「inv.<物品id>」照一般數值規則加減，最少為 0。
+人物身上的物品（人物卡的 inventory）存在 state["npcs"][id]["inv"]：運算式 npc.inv.<物品>、npcs.<人物>.inv.<物品>，
+效果路徑相同（分組 npc_inv，不產生「得到了」的事實：交易的事實由 game_trade 寫）。
 環境物撿起後變成物品、丟棄就是數量減少（都在 game_rules 的內建行動處理）；環境物的定義見 game_geo.py。
 """
 import re
@@ -24,17 +27,22 @@ def catalog(scen: Scenario) -> dict[str, dict]:
 
 
 def starting_inventory(scen: Scenario, pid: str) -> dict[str, int]:
+    """主角的起始物品：人物卡的 inventory，加上 playable 的 items（沒寫時用劇本的 start.items）。"""
     entry = scen.playable_entry(pid)
     src = entry["items"] if "items" in entry else scen.meta.get("start", {}).get("items", {})
-    return {k: int(v) for k, v in src.items() if int(v) > 0}
+    out = {k: int(v) for k, v in (scen.characters.get(pid, {}).get("inventory") or {}).items()}
+    for k, v in src.items():
+        out[k] = out.get(k, 0) + int(v)
+    return {k: v for k, v in out.items() if v > 0}
 
 
 class InvView(Mapping):
-    """運算式用的背包視圖：已定義但沒持有的物品讀作 0；未定義的物品照一般規則報錯。"""
+    """運算式用的背包視圖：已定義但沒持有的物品讀作 0；未定義的物品照一般規則報錯。
+    owner 是有 "inv" 的 dict：state（主角）或 state["npcs"][id]（人物）。"""
 
-    def __init__(self, scen: Scenario, state: dict):
+    def __init__(self, scen: Scenario, owner: dict):
         self.known = catalog(scen)
-        self.inv = state.setdefault("inv", {})
+        self.inv = owner.setdefault("inv", {})
 
     def __getitem__(self, key):
         if key not in self.known:
@@ -90,6 +98,9 @@ def validate(scen: Scenario, errors: list[str]) -> None:
             check_keys(it, ITEM_KEYS, where, errors)
             if "hidden" in it and not isinstance(it["hidden"], bool):
                 errors.append(f"{where}：hidden 必須是 true 或 false")
+            if "value" in it and not (isinstance(it["value"], (int, float)) and not isinstance(it["value"], bool)
+                                      and it["value"] >= 0):
+                errors.append(f"{where}：value（基本價格）必須是 0 以上的數字")
             for k in it.get("fields") or {}:
                 if k not in field_ids:
                     errors.append(f"{where}：欄位「{k}」未在 world.json 的 fields.item 中定義")
@@ -112,6 +123,9 @@ def validate(scen: Scenario, errors: list[str]) -> None:
              + [(("keyword", x["id"]), f"關鍵字「{x['name']}」", x) for x in scen.keywords]
              + [(("ending", x.get("id")), f"結局「{x.get('name')}」", x) for x in scen.meta.get("endings", [])
                 if isinstance(x, dict)]
+             + [(("quest", x["id"]), f"任務「{x['name']}」", x) for x in scen.quests]
+             + [(("character", c), f"人物「{c}」 的 on_give 與 shop", {k: card.get(k) for k in ("on_give", "shop")})
+                for c, card in scen.characters.items()]
              + [(None, f"模式「{m.get('name')}」", m) for m in scen.modes.values()])
     for lid, loc in scen.locations.items():
         owned += [(("exit", lid, i), f"地點「{lid}」 的 exits[{i}]", x) for i, x in enumerate(loc.get("exits") or [])]

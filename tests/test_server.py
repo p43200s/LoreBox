@@ -151,6 +151,17 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(view["turns"][-1]["target"], ref)
         self.api("/api/undo", {})
 
+    def test_a3_quests_and_trade_view(self):
+        """畫面狀態有任務清單；放棄不是進行中的任務會被拒絕；交易行動的對象是「人物＋物品」。"""
+        st = self.api("/api/new", {"scenario": _paths.SID, "protagonist": "亞瑟"})
+        self.assertIsInstance(st["quests"], list)
+        with self.assertRaises(ApiError) as cm:
+            self.api("/api/quest_abandon", {"quest": "沒有這個任務"})
+        self.assertEqual(cm.exception.status, 400)
+        give = next(a for a in st["actions"] if a["builtin"] == "give")
+        self.assertTrue(all(t["ref"].startswith("offer:") for t in give["targets"]))
+        self.assertIn("（給", give["targets"][0]["name"])
+
     def test_a2_card_summon_export(self):
         """人物檢視與修改、安排出場佇列、回合的 at、故事匯出、開新局預覽、全域預設。"""
         self.api("/api/new", {})

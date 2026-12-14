@@ -15,7 +15,8 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   GET  /api/turns?before=N            索引 N 之前的 STORY_PAGE 回合 {turns, from}（故事區往前載入）
   POST /api/turn     {text} 或 {action, target, item, text}   NDJSON 串流：verdict → token… → done → suggestions → state
                      item：組合互動（行動有 with_item）時選的物品 id，只有一件可用時可省略
-                     target 是對象 ref：self、here、npc:<id>、absent:<id>、item:<id>、object:<id>、exit:<id>、skill:<id>
+                     target 是對象 ref：self、here、npc:<id>、absent:<id>、item:<id>、object:<id>、exit:<id>、skill:<id>、
+                     ware:<人物>.<物品>（購買、索取、偷竊）、offer:<人物>.<物品>（出售、贈送）
   POST /api/reroll                    NDJSON 串流
   POST /api/stop | /api/undo | /api/redo | /api/suggest | /api/settings | /api/save | /api/load
   POST /api/new      {scenario, protagonist, player_name, legacy}   player_name：這一局主角的名字（留空＝人物卡的名字）；
@@ -26,6 +27,7 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/summon   {npc, reason} | /api/summon_cancel {npc}   安排出場（下一回合開始時到場）
   POST /api/send_off {npc, reason} | /api/send_off_cancel {npc}   送走臨時出場的人物（下一回合開始時離開）
   POST /api/order    {npc, move, target} | /api/order_cancel {npc}   戰鬥中指揮同行者下一回合的招式與對象
+  POST /api/quest_abandon {quest} | /api/quest_abandon_cancel {quest}   放棄進行中的任務（下一回合開始時生效，等同失敗）
   POST /api/export   {format, with_input, with_rolls}   故事匯出到 data/exports
   POST /api/export_legacy {file}      傳承包（data/legacy 的檔名）複製到 data/exports
   POST /api/open_exports              用檔案總管開啟 data/exports
@@ -97,8 +99,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E40
 from game_game import Game  # noqa: E402
 from game_prompts import OUTCOME_TEXT  # noqa: E402
 from game_rules import (InvalidAction, RuleError, actions_now, dice_rules, learned_skills,  # noqa: E402
-                        is_temporary, make_ref, mode_name, success_chance, summon_block, target_name, target_options, visible,
-                        with_item_options)
+                        is_temporary, make_ref, mode_name, option_name, success_chance, summon_block, target_name,
+                        target_options, visible, with_item_options)
+import game_quests as quests  # noqa: E402
 import game_combat as combat  # noqa: E402
 import game_export  # noqa: E402
 import game_geo as geo  # noqa: E402
@@ -784,7 +787,7 @@ class App:
                 locked.append(a["name"])
                 continue
             actions.append({"id": a["id"], "name": a["name"], "hint": a.get("hint", ""), "builtin": a.get("builtin"),
-                            "targets": [{"ref": t, "name": target_name(scen, s, t),
+                            "targets": [{"ref": t, "name": option_name(scen, s, a, t),
                                          "chance": success_chance(scen, s, a, t) if chance_on else None}
                                         for t in opts],
                             # 組合互動：可以搭配的物品（前端先選物品再選對象）；一般行動是空清單
@@ -813,6 +816,7 @@ class App:
             "mode": {"id": mode["id"], "name": mode_name(scen, s),
                      "with": [s["npcs"][w["id"]]["name"] for w in mode["with"] if w["id"] in s["npcs"]]} if mode else None,
             "npcs": npcs, "actions": actions, "locked": locked, "ending": s.get("ending"),
+            "quests": quests.visible(scen, s),   # 任務：可接、進行中（只列目前階段）、已完成、失敗
             "combat": self.combat_view(),
             "graveyard": [{"id": d["id"], "name": d["name"], "cause": d["cause"], "when": d["when"], "location": d["location"]}
                           for d in s.get("graveyard", [])],
@@ -1330,6 +1334,14 @@ class Handler(BaseHTTPRequestHandler):
                 g.set_order(npc, str(body.get("move") or ""), str(body.get("target") or ""))
             else:
                 g.cancel_order(npc)
+            app.autosave()
+            return self.send_json(app.view())
+        if path in ("/api/quest_abandon", "/api/quest_abandon_cancel"):
+            qid = str(body.get("quest") or "")
+            if path == "/api/quest_abandon":
+                g.abandon_quest(qid)
+            else:
+                g.cancel_abandon_quest(qid)
             app.autosave()
             return self.send_json(app.view())
         if path == "/api/export":

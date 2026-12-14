@@ -15,6 +15,7 @@ from eng_llm import LLMClient, LLMError
 import game_combat as combat
 import game_export
 import game_memory as mem
+import game_quests as quests
 import game_rules as rules
 import game_suggest as sug
 import sys_appinfo as appinfo
@@ -320,6 +321,20 @@ class Game:
         rules.cancel_send_off(self.state, npc)
         self._commit()
         return self.state["send_offs"]
+
+    def abandon_quest(self, qid: str) -> list[str]:
+        """放棄進行中的任務：下一回合開始時生效，等同失敗（送出前可以取消）。回傳目前要放棄的任務。"""
+        try:
+            quests.abandon(self.scen, self.state, qid)
+        except ValueError as e:
+            raise InvalidAction(str(e)) from e
+        self._commit()
+        return self.state["abandons"]
+
+    def cancel_abandon_quest(self, qid: str) -> list[str]:
+        quests.cancel_abandon(self.state, qid)
+        self._commit()
+        return self.state.setdefault("abandons", [])
 
     def edit_card(self, cid: str, values: dict) -> None:
         """玩家修改人物的簡介、描述（名字不能改）：存在這一局的 overrides，不改 data/worlds 的人物卡，撤回時不還原。"""

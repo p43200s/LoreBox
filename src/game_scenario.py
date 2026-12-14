@@ -34,14 +34,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from game_chrono import Calendar
-from game_expr import ExprError, compile_expr, parse_dice, _TEMPLATE_RE
+from game_expr import ExprError, compile_expr, parse_dice, sum_distribution, _TEMPLATE_RE
 
 # 行動的對象類別（決定出現在哪個選單）。target 也可以寫成清單，例如內建的「檢視」適用多種對象
 # enemy、ally 只在戰鬥中有對象：參戰的敵方（雜兵與對手）、主角身邊參戰的同伴
 TARGET_KINDS = ("self", "skill", "here", "npc", "absent", "item", "object", "exit", "enemy", "ally", "any")
 # 內建行動的種類：引擎依 builtin 決定特殊處理，而不是依 id
 BUILTINS = {"look": None, "go": "exit", "take": "object", "drop": "item", "wait": "here",
-            "invite": "npc", "dismiss": "npc", "cover": "ally", "retreat": "ally", "other": None}   # 值：這種內建行動必須的 target（None＝不限）
+            "invite": "npc", "dismiss": "npc", "cover": "ally", "retreat": "ally", "other": None,
+            "buy": "npc", "sell": "npc", "give": "npc", "ask": "npc", "steal": "npc", "loot": "here"}   # 值：這種內建行動必須的 target（None＝不限）
+# 交易類內建行動（game_trade）：對象是「人物＋物品」一組（ref 為 ware:人物.物品 或 offer:人物.物品），一步選定
+TRADE_BUILTINS = ("buy", "sell", "give", "ask", "steal")
+# 索取、偷竊的預設檢定：沒寫 check 時，依世界的預設骰子取最接近這個成功率的 dc（見 default_dc）
+TRADE_CHANCE = {"ask": 0.6, "steal": 0.45}
 # 內建行動的預設欄位（實際效果寫在 game_rules 的 _builtin_before）。每個世界都有；
 # 世界或劇本寫同 id（＝name）的行動時只覆蓋有寫的欄位，寫 "disabled": true 可以拿掉（「其他」不能拿掉）
 BUILTIN_ACTIONS = (
@@ -59,6 +64,14 @@ BUILTIN_ACTIONS = (
      "target": "ally"},
     {"name": "撤退", "builtin": "retreat", "hint": "戰鬥中把倒下或受傷的同伴拖離戰場，之後敵人不會再攻擊他",
      "target": "ally"},
+    {"name": "購買", "builtin": "buy", "hint": "向開店的人物買東西，付出貨幣", "target": "npc", "time": 0},
+    {"name": "出售", "builtin": "sell", "hint": "把身上的東西賣給開店的人物，換取貨幣", "target": "npc", "time": 0},
+    {"name": "贈送", "builtin": "give", "hint": "把身上的東西送給、交給或還給在場的人物", "target": "npc", "time": 0},
+    {"name": "索取", "builtin": "ask", "hint": "開口向在場的人物討要、借用對方身上的東西，對方不一定答應",
+     "target": "npc", "time": 0},
+    {"name": "偷竊", "builtin": "steal", "hint": "趁對方不注意，偷走對方身上的東西；失手會被發現",
+     "target": "npc", "time": 0},
+    {"name": "搜刮", "builtin": "loot", "hint": "把倒下的敵人或遺體身上留下的東西全部搜刮帶走", "target": "here", "time": 0},
     {"name": "其他", "builtin": "other", "hint": "不屬於上述任何一種的行動、對話或觀察",
      "target": ["self", "here", "npc", "absent", "item", "object", "exit"], "time": 0},
 )
@@ -74,7 +87,11 @@ NARRATION_KEYS = ("style", "person", "length", "rules", "away_text")
 NARRATION_DEFAULTS = {"style": "生動的小說筆法", "person": "third", "length": {"min": 150, "max": 350},
                       "rules": [], "away_text": "不在附近"}
 WORLD_KEYS = ("name", "description", "setting", "narration", "calendar", "dice", "default_action_time",
-              "default_action_ticks", "sheet", "fields", "modes", "factions", "faction_categories", "order", "combat")
+              "default_action_ticks", "sheet", "fields", "modes", "factions", "faction_categories", "order", "combat",
+              "trade")
+# 交易設定（world.json 的 trade）：貨幣（一個物品）、收購價是售價的幾成、偷竊失手時對方對主角的關係值變化
+TRADE_KEYS = ("currency", "sell_ratio", "steal_penalty")
+DEFAULT_SELL_RATIO = 0.5
 ORDER_KEYS = ("characters", "scenarios")   # world.json 的 order：工坊與開新局的排序（沒列到的照檔名排在後面）
 CALENDAR_KEYS = ("time_slots", "ticks", "tick_unit", "era", "days_per_year", "months", "seasons", "weather", "format")
 # 時段的天色（畫面替時段格子上色用；由創作者決定哪個時段是凌晨還是晚上）。值是 CSS 的 sky-<key>
@@ -94,7 +111,9 @@ SCENARIO_KEYS = ("name", "description", "opening", "cast", "playable", "start", 
 START_KEYS = ("location", "year", "month", "date", "day_of_year", "day", "slot", "tick", "items", "flags", "party")
 PLAYABLE_KEYS = ("id", "location", "home", "items", "opening")
 CARD_KEYS = ("id", "name", "gender", "age", "birthday", "brief", "minor", "factions", "desc", "status", "attrs", "skills",
-             "schedule", "summon", "moves", "on_defeat")
+             "schedule", "summon", "moves", "on_defeat", "inventory", "shop", "on_give")
+SHOP_KEYS = ("item", "price", "stock")          # 人物卡的 shop：賣什麼、售價（沒寫時用物品的 value）、庫存（沒寫＝無限）
+ON_GIVE_KEYS = ("items", "when", "effects", "fact")   # 人物卡的 on_give：收到東西時（第一個符合的生效）
 ON_DEFEAT = ("die", "flee", "captured")   # 具名人物戰敗（瀕死後再受攻擊或傷重不治）時：死亡／逃走／被俘
 SUMMON_KEYS = ("when", "deny_text")
 LOCATION_KEYS = ("id", "name", "aliases", "area", "indoor", "desc", "slot_desc", "weather", "fields", "exits", "objects")
@@ -107,7 +126,7 @@ CHECK_KEYS = ("dice", "bonus", "dc", "adv", "vs", "crit", "fumble")
 CHECK_VS_KEYS = ("dice", "bonus", "adv")
 EVENT_KEYS = ("id", "name", "when", "once", "npc", "check_on", "at", "chance", "kind", "cooldown", "chronicle",
               "hint", "effects", "fact")
-ITEM_KEYS = ("id", "name", "desc", "fields", "hidden")
+ITEM_KEYS = ("id", "name", "desc", "fields", "hidden", "value")
 KEYWORD_KEYS = ("id", "name", "type", "keys", "exclude", "scan", "when", "always", "content", "about",
                 "reveal", "reveal_text")
 ENDING_KEYS = ("id", "name", "kind", "for", "when", "text")
@@ -128,7 +147,9 @@ COMBAT_KEYS = ("mode", "hp", "initiative", "power", "tiers", "enemy_actions", "d
 DYING_KEYS = ("status", "option")
 MOVE_KEYS = ("id", "name", "desc", "target", "hit", "damage", "heal", "when", "priority")
 MOVE_TARGETS = ("foe", "ally", "self")    # 招式的對象：敵方、己方（含自己）、只有自己
-ENEMY_KEYS = ("id", "name", "brief", "attrs", "skills", "status", "factions", "moves", "flee_at")
+ENEMY_KEYS = ("id", "name", "brief", "attrs", "skills", "status", "factions", "moves", "flee_at", "loot")
+LOOT_KEYS = ("item", "count", "chance")
+QUEST_EFFECTS = ("start", "next", "done", "fail")   # 效果 quests.<任務> 的值：接下、完成目前階段、直接完成、失敗   # 敵人範本的 loot：倒下時留下的東西（數量、機率）
 TIER_NAMES = ("碾壓", "優勢", "均衡", "劣勢", "絕望")   # 位階差：雙方戰力比 ≥ tiers[0]、[1]、[2]、[3]、其餘
 DEFAULT_TIERS = (3, 1.5, 0.67, 0.33)
 DEFAULT_ENEMY_ACTIONS = 4
@@ -140,8 +161,8 @@ STANCES = ("盟友", "敵對", "中立")
 
 ID_PAT = r"[^\W\d]\w*"                  # 識別字：運算式可以直接寫 npcs.月娘.trust
 ID_RE = re.compile(ID_PAT)
-WORLD_LISTS = ("actions", "events", "items", "keywords", "moves", "enemies")
-SCENARIO_LISTS = ("relations", "events", "actions", "items", "keywords", "moves", "enemies")
+WORLD_LISTS = ("actions", "events", "items", "keywords", "moves", "enemies", "quests")
+SCENARIO_LISTS = ("relations", "events", "actions", "items", "keywords", "moves", "enemies", "quests")
 ENTITY_PREFIX = {"chr": "character", "loc": "location"}
 _ENTITY_RE = re.compile(rf"(chr|loc)_({ID_PAT})")
 _SCN_RE = re.compile(rf"scn_({ID_PAT}?)(?:__(.+))?")
@@ -246,6 +267,7 @@ SHEET_GROUPS = ("desc", "status", "attrs", "skills", "relation")
 STAT_GROUPS = ("status", "attrs", "skills", "relation")
 # 存在 state 人物資料裡的固定鍵，不能拿來當能力值 id
 _HOLDER_KEYS = ("id", "name", "location", "home", "age", "skills", "status", "override", "tags", "factions", "stance",
+                "inv", "stock",
                 "alive", "enemy", "out")
 
 
@@ -269,6 +291,7 @@ class Scenario:
     factions: dict[str, dict] = field(default_factory=dict)       # 陣營：id -> 定義（依 world.json 的順序）
     moves: dict[str, dict] = field(default_factory=dict)          # 招式：id -> 定義（世界＋劇本）
     enemies: dict[str, dict] = field(default_factory=dict)        # 敵人範本：id -> 定義（世界＋劇本）
+    quests: list[dict] = field(default_factory=list)              # 任務（世界＋劇本，見 game_quests）
     overrides: list[str] = field(default_factory=list)   # 劇本取代了世界同名的項目（「事件「新事件」」），給工坊提醒
     fingerprint: str = ""   # 這個劇本讀到的世界檔內容的雜湊（存檔記下，讀檔時判斷世界有沒有改過）
     disabled: list[str] = field(default_factory=list)   # 遊玩模式（strict=False）停用的項目與原因，開局時提示玩家
@@ -283,6 +306,13 @@ class Scenario:
         if not isinstance(c, dict):
             return None
         return {"tiers": list(DEFAULT_TIERS), "enemy_actions": DEFAULT_ENEMY_ACTIONS, **c}
+
+    @property
+    def trade(self) -> dict:
+        """world.json 的 trade 補上預設值：{"currency": 物品 id 或 None, "sell_ratio", "steal_penalty"}。"""
+        t = self.world.get("trade")
+        t = t if isinstance(t, dict) else {}
+        return {"currency": None, "sell_ratio": DEFAULT_SELL_RATIO, "steal_penalty": None, **t}
 
     @property
     def calendar(self) -> Calendar:
@@ -637,7 +667,8 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool, stric
     factions = {f["id"]: f for f in _named(assign_ids(world.get("factions", []), "world.json factions", errors))}
 
     overrides: list[str] = []
-    list_label = {"events": "事件", "actions": "行動", "items": "物品", "keywords": "關鍵字", "moves": "招式", "enemies": "敵人"}
+    list_label = {"events": "事件", "actions": "行動", "items": "物品", "keywords": "關鍵字", "moves": "招式", "enemies": "敵人",
+                  "quests": "任務"}
 
     def lst(kind: str) -> list:
         base = r.read(wroot / file_name(kind), [], optional=True) if kind in WORLD_LISTS else []
@@ -652,7 +683,7 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool, stric
         return _merge_by_id(base, extra, errors, f"{kind}.json")
 
     relations = lst("relations")
-    events, items, keywords = (_named(lst(k)) for k in ("events", "items", "keywords"))
+    events, items, keywords, quests = (_named(lst(k)) for k in ("events", "items", "keywords", "quests"))
     moves, enemies = ({x["id"]: x for x in _named(lst(k))} for k in ("moves", "enemies"))
     builtins = _named(assign_ids(copy.deepcopy(list(BUILTIN_ACTIONS)), "內建行動", errors))
     actions = _with_builtins(builtins, _named(lst("actions")))
@@ -712,7 +743,9 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool, stric
 
     scen = Scenario(scenario_id, wroot, meta, sheet, actions, events, characters, keywords, errors,
                     world_id=world_id, world=world, relations=relations, items=items, modes=modes, fields=fields,
-                    factions=factions, moves=moves, enemies=enemies, fingerprint=r.fingerprint(), overrides=overrides)
+                    factions=factions, moves=moves, enemies=enemies, quests=quests, fingerprint=r.fingerprint(),
+                    overrides=overrides)
+    _default_trade_checks(scen)
     if not strict:
         _validate_lenient(scen, sc)
         return scen
@@ -720,6 +753,33 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool, stric
     if scen.errors:
         raise ValueError(f"劇本「{scenario_id}」有 {len(scen.errors)} 個錯誤：\n  - " + "\n  - ".join(scen.errors))
     return scen
+
+
+def default_dc(dice: str, chance: float) -> int:
+    """成功率最接近 chance 的 dc（擲 dice、總和 ≥ dc 算成功；不計大成功與大失敗）。"""
+    n, sides = parse_dice(dice)
+    dist = sum_distribution(n, sides)
+    best, best_gap = n, 2.0
+    for dc in range(n, n * sides + 1):
+        p = sum(pr for total, pr in dist.items() if total >= dc)
+        if abs(p - chance) < best_gap:
+            best, best_gap = dc, abs(p - chance)
+    return best
+
+
+def _default_trade_checks(scen: Scenario) -> None:
+    """索取、偷竊沒寫 check 時，依世界（劇本）的預設骰子補上預設檢定（成功率見 TRADE_CHANCE）。"""
+    dice = "2d6"
+    for src in (scen.world.get("dice"), scen.meta.get("dice")):
+        if isinstance(src, dict) and isinstance(src.get("default"), str):
+            dice = src["default"]
+    for a in scen.actions:
+        b = a.get("builtin")
+        if b in TRADE_CHANCE and "check" not in a:
+            try:
+                a["check"] = {"dc": default_dc(dice, TRADE_CHANCE[b])}
+            except ExprError:
+                pass   # 骰子格式錯誤由 _check_dice_rules 報
 
 
 NOTE = ("note",)   # 只提醒、不停用的錯誤（例如出口被停用後變成死路的地點：遊玩時仍可以待在那裡）
@@ -756,6 +816,7 @@ def _prune(scen: Scenario, owners: set) -> None:
     scen.events = [x for x in scen.events if not has("event", x["id"])]
     scen.keywords = [x for x in scen.keywords if not has("keyword", x["id"])]
     scen.items = [x for x in scen.items if not has("item", x["id"])]
+    scen.quests = [x for x in scen.quests if not has("quest", x["id"])]
     if isinstance(scen.meta.get("endings"), list):
         scen.meta["endings"] = [x for x in scen.meta["endings"] if not has("ending", x.get("id"))]
     if isinstance(scen.relations, list):
@@ -853,6 +914,7 @@ def effect_target(scen: Scenario, path: str) -> tuple[str, str] | None:
     npc.<能力值或關係值>  npc.skills.<技能>  npc.status.<狀態>（npc 換成 npcs.<人物> 同理；npcs.<人物>.override 為位置覆寫）
     player.factions  npc.factions  npcs.<人物>.factions（加入、退出陣營）
     rel.<甲>.<乙>.<關係值或 tags>  inv.<物品>  flags.<名稱>  mode（進入或退出模式）  weather（天氣覆寫）
+    npc.inv.<物品>  npcs.<人物>.inv.<物品>（人物身上的物品，分組 npc_inv）  quests.<任務>（start、next、done、fail）
     self.<能力值>  self.skills.<技能>  self.status.<狀態>  self.factions：帶著這個狀態的人（主角或 NPC），
     只能用在狀態本身的效果（per_slot、on_expire、on_min、on_max），由 _check_effects 的 own 把關"""
     parts = path.split(".")
@@ -863,6 +925,8 @@ def effect_target(scen: Scenario, path: str) -> tuple[str, str] | None:
         return ("flags", rest[0]) if len(rest) == 1 else None
     if root == "inv":
         return ("inv", rest[0]) if len(rest) == 1 and any(it.get("id") == rest[0] for it in scen.items) else None
+    if root == "quests":
+        return ("quest", rest[0]) if len(rest) == 1 and any(q.get("id") == rest[0] for q in scen.quests) else None
     if root == "rel":
         ok_id = lambda x: x in scen.characters or x in ("player", "npc")  # noqa: E731
         if len(rest) == 3 and ok_id(rest[0]) and ok_id(rest[1]):
@@ -879,6 +943,8 @@ def effect_target(scen: Scenario, path: str) -> tuple[str, str] | None:
             return "override", "override"
     elif root not in ("player", "npc", "self"):
         return None
+    if root in ("npc", "npcs") and len(rest) == 2 and rest[0] == "inv":   # 人物身上的物品
+        return ("npc_inv", rest[1]) if any(it.get("id") == rest[1] for it in scen.items) else None
     if rest == ["factions"]:
         return "factions", "factions"
     if len(rest) == 2 and rest[0] in ("skills", "status") and rest[1] in scen.sheet[rest[0]]:
@@ -908,7 +974,7 @@ def _check_effects(scen: Scenario, effects: dict, where: str, errors: list[str],
         if tgt is None:
             errors.append(f"{where}：無效的效果欄位「{path}」（可用 player.<能力值>、player.skills.<技能>、"
                           "player.status.<狀態>、player.factions、npc.…、npcs.<人物>.…、rel.<甲>.<乙>.<關係值或 tags>、"
-                          "inv.<物品>、flags.<名稱>、mode、weather、spawn"
+                          "inv.<物品>、npc.inv.<物品>、npcs.<人物>.inv.<物品>、quests.<任務>、flags.<名稱>、mode、weather、spawn"
                           + ("、self.<能力值>、self.skills.<技能>、self.status.<狀態>、self.factions" if own else "") + "）")
             continue
         group, key = tgt
@@ -930,6 +996,10 @@ def _check_effects(scen: Scenario, effects: dict, where: str, errors: list[str],
             _check_weather_effect(scen, value, f"{where} 的 weather", errors)
         elif group == "spawn":
             _check_spawn_effect(scen, value, f"{where} 的 spawn", errors)
+        elif group == "quest":
+            if value not in QUEST_EFFECTS:
+                errors.append(f"{where}：「{path}」的值必須是 {'、'.join(QUEST_EFFECTS)} 之一"
+                              "（接下任務、完成目前階段、直接完成、失敗）")
         elif group == "ambush":
             if scen.combat is None:
                 errors.append(f"{where} 的 ambush：world.json 沒有 combat（戰鬥設定）")
@@ -1109,6 +1179,32 @@ def _check_world(scen: Scenario, e: list[str]) -> None:
         if k in w and not (isinstance(w[k], int) and not isinstance(w[k], bool) and w[k] >= 0):
             e.append(f"world.json {k} 必須是非負整數")
     _check_factions(scen, e)
+    _check_trade(scen, e)
+
+
+def _check_trade(scen: Scenario, e: list[str]) -> None:
+    tr = scen.world.get("trade")
+    if tr is None:
+        return
+    if not isinstance(tr, dict):
+        e.append("world.json 的 trade 必須是物件")
+        return
+    check_keys(tr, TRADE_KEYS, "world.json trade", e)
+    if "currency" in tr and tr["currency"] not in {it["id"] for it in scen.items}:
+        e.append(f"world.json trade.currency：沒有物品「{tr['currency']}」（貨幣是一個物品，例如金幣）")
+    r = tr.get("sell_ratio", DEFAULT_SELL_RATIO)
+    if not (isinstance(r, (int, float)) and not isinstance(r, bool) and 0 <= r <= 1):
+        e.append("world.json trade.sell_ratio（收購價是售價的幾成）必須是 0～1 的數字")
+    pen = tr.get("steal_penalty")
+    if pen is not None:
+        if not isinstance(pen, dict):
+            e.append("world.json trade.steal_penalty 必須是 {關係值: 變化量}，例如 {\"信任\": -20}")
+        else:
+            for k, v in pen.items():
+                if k not in scen.relation_defs:
+                    e.append(f"world.json trade.steal_penalty：「{k}」不是 sheet.relation 定義的關係值")
+                elif not (isinstance(v, (int, float)) and not isinstance(v, bool)):
+                    e.append(f"world.json trade.steal_penalty 的 {k}：變化量必須是數字")
 
 
 def faction_category_clash(scen: Scenario, ids) -> str | None:
@@ -1284,6 +1380,72 @@ def _check_card(scen: Scenario, cid: str, card: dict, e: list[str]) -> None:
         _check_id_list(card["moves"], scen.moves, "招式", f"{who} 的 moves", e)
     if "on_defeat" in card and card["on_defeat"] not in ON_DEFEAT:
         e.append(f"{who}：on_defeat（戰敗時）必須是 die（死亡，預設）、flee（逃走）或 captured（被俘）")
+    _check_card_trade(scen, card, who, e)
+
+
+def _check_card_trade(scen: Scenario, card: dict, who: str, e: list[str]) -> None:
+    """人物卡的 inventory（身上的物品）、shop（商店）、on_give（收到東西時）。"""
+    cat = {it["id"]: it for it in scen.items}
+    if "inventory" in card:
+        inv = card["inventory"]
+        if not isinstance(inv, dict):
+            e.append(f"{who} 的 inventory 必須是 {{物品id: 數量}}")
+        else:
+            for iid, n in inv.items():
+                if iid not in cat:
+                    e.append(f"{who} 的 inventory：沒有物品「{iid}」")
+                if not (isinstance(n, int) and not isinstance(n, bool) and n >= 0):
+                    e.append(f"{who} 的 inventory：「{iid}」的數量必須是非負整數")
+    if "shop" in card:
+        shop = card["shop"]
+        if not isinstance(shop, list):
+            e.append(f"{who} 的 shop 必須是陣列：[{{\"item\": 物品, \"price\": 售價, \"stock\": 庫存}}]")
+        else:
+            if scen.trade["currency"] is None:
+                e.append(f"{who} 的 shop：world.json 的 trade 沒有指定 currency（貨幣），沒辦法買賣")
+            seen = set()
+            for i, s in enumerate(shop):
+                w = f"{who} 的 shop[{i}]"
+                if not isinstance(s, dict):
+                    e.append(f"{w} 必須是物件")
+                    continue
+                check_keys(s, SHOP_KEYS, w, e)
+                iid = s.get("item")
+                if iid not in cat:
+                    e.append(f"{w}：沒有物品「{iid}」")
+                    continue
+                if iid in seen:
+                    e.append(f"{w}：物品「{iid}」重複")
+                seen.add(iid)
+                if iid == scen.trade["currency"]:
+                    e.append(f"{w}：貨幣不能拿來賣")
+                p = s.get("price")
+                if p is None:
+                    if "value" not in cat[iid]:
+                        e.append(f"{w}：沒寫 price，物品「{iid}」也沒有 value（基本價格）")
+                elif isinstance(p, str):
+                    _check_expr(p, f"{w} 的 price", e)
+                elif not (isinstance(p, (int, float)) and not isinstance(p, bool) and p >= 0):
+                    e.append(f"{w}：price 必須是 0 以上的數字或運算式")
+                if "stock" in s and not (isinstance(s["stock"], int) and not isinstance(s["stock"], bool)
+                                         and s["stock"] >= 0):
+                    e.append(f"{w}：stock（庫存）必須是非負整數；沒寫＝賣不完")
+    if "on_give" in card:
+        og = card["on_give"]
+        if not isinstance(og, list):
+            e.append(f"{who} 的 on_give 必須是陣列：[{{\"items\", \"when\", \"effects\", \"fact\"}}]")
+        else:
+            for i, g in enumerate(og):
+                w = f"{who} 的 on_give[{i}]"
+                if not isinstance(g, dict):
+                    e.append(f"{w} 必須是物件")
+                    continue
+                check_keys(g, ON_GIVE_KEYS, w, e)
+                if "items" in g:
+                    _check_id_list(g["items"], cat, "物品", f"{w} 的 items", e)
+                if "when" in g:
+                    _check_expr(g["when"], f"{w} 的 when", e)
+                _check_outcome(scen, g, w, e)
 
 
 def _check_stats(scen: Scenario, card: dict, who: str, e: list[str]) -> None:
@@ -1382,8 +1544,8 @@ def _check_action(scen: Scenario, a: dict, default_dice: str, e: list[str]) -> N
             if oc in a:
                 check_keys(a[oc], OUTCOME_KEYS, f"{where} 的 {oc}", e)
                 _check_outcome(scen, a[oc], f"{where} 的 {oc}", e)
-        if ("success" not in a or "failure" not in a) and a.get("builtin") not in ("cover", "retreat"):
-            e.append(f"{where}：有 check 時必須同時定義 success 與 failure")   # 掩護、撤退：成敗由程式處理，結果區塊選填
+        if ("success" not in a or "failure" not in a) and a.get("builtin") not in ("cover", "retreat", *TRADE_BUILTINS):
+            e.append(f"{where}：有 check 時必須同時定義 success 與 failure")   # 掩護、撤退、交易：成敗由程式處理，結果區塊選填
         if "effects" in a or "fact" in a:
             e.append(f"{where}：有 check 時，effects 與 fact 要寫在 success、failure 等結果裡")
     else:
@@ -1487,6 +1649,22 @@ def _check_combat(scen: Scenario, default_dice: str, e: list[str]) -> None:
             _check_id_list(en.get("moves", []), scen.moves, "招式", f"{where} 的 moves", e)
             if not en.get("moves"):
                 e.append(f"{where}：moves 至少要有一個招式（敵人每回合從裡面挑一個出手）")
+            for i, lt in enumerate(en.get("loot") or []) if isinstance(en.get("loot", []), list) else [(0, None)]:
+                lw = f"{where} 的 loot[{i}]"
+                if not isinstance(lt, dict):
+                    e.append(f"{lw}：必須是 {{\"item\": 物品, \"count\": 數量, \"chance\": 機率}}")
+                    continue
+                check_keys(lt, LOOT_KEYS, lw, e)
+                if lt.get("item") not in {it["id"] for it in scen.items}:
+                    e.append(f"{lw}：沒有物品「{lt.get('item')}」")
+                c = lt.get("count", 1)
+                if isinstance(c, str):
+                    _check_expr(c, f"{lw} 的 count", e)
+                elif not (isinstance(c, int) and not isinstance(c, bool) and c >= 1):
+                    e.append(f"{lw}：count 必須是 1 以上的整數或運算式（例如 \"1d6\"）")
+                ch = lt.get("chance", 1)
+                if not (isinstance(ch, (int, float)) and not isinstance(ch, bool) and 0 < ch <= 1):
+                    e.append(f"{lw}：chance（機率）必須是大於 0、最多 1 的數字")
             if "flee_at" in en:
                 v = en["flee_at"]
                 if isinstance(v, str):
@@ -1800,3 +1978,6 @@ def _validate(scen: Scenario, raw_scenario: dict) -> None:
         geo.validate(scen, e)
     with _Guard(e, "物品"):
         items.validate(scen, e)
+    import game_quests as quests
+    with _Guard(e, "任務"):
+        quests.validate(scen, e)
