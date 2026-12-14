@@ -131,6 +131,17 @@ class WebUITests(unittest.TestCase):
         p.click("#dlg-env #btn-env-close")
         p.wait("!document.querySelector('#dlg-env').open")
 
+    def test_1b_narrative_tab(self):
+        """環境設定的「敘事來源」分頁：來源選單（這一版沒有手動拋接）、連線 API 欄位、金鑰狀態。"""
+        p = self.open_settings("narrative")
+        opts = p.js("[...document.querySelectorAll('#dlg-env #narr-form select[name=\"narrative.source\"] option')].map(o => o.value)")
+        self.assertEqual(opts, ["local", "api", "none"])
+        self.assertTrue(p.js("!!document.querySelector('#dlg-env #narr-form input[name=\"narrative.api.base_url\"]')"))
+        self.assertIn("金鑰", p.js("document.querySelector('#dlg-env #api-key-state').textContent"))
+        p.screenshot(SHOTS / "01b_narrative.png")
+        self.close_settings(p)
+        self.no_errors(p)
+
     def test_2_models_filter_sort(self):
         p = self.open_settings("models")
         p.wait("document.querySelectorAll('#model-list .model').length > 0")

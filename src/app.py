@@ -13,7 +13,8 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   GET  /api/state                     畫面所需的完整狀態（含可點選的對象 things 與行動 actions，前端用它組左鍵選單）；
                                       回合只含最後 STORY_PAGE 回合（turns_from 是第一筆的索引，turns_total 是總數）
   GET  /api/turns?before=N            索引 N 之前的 STORY_PAGE 回合 {turns, from}（故事區往前載入）
-  POST /api/turn     {text} 或 {action, target, item, text}   NDJSON 串流：verdict → token… → done → suggestions → state
+  POST /api/turn     {text, mode} 或 {action, target, item, text}   NDJSON 串流：verdict →（手動拋接：relay）→ token… → done →
+                     suggestions → created → state；mode：act 行動、say 對話、narrate 敘事
                      item：組合互動（行動有 with_item）時選的物品 id，只有一件可用時可省略
                      target 是對象 ref：self、here、npc:<id>、absent:<id>、item:<id>、object:<id>、exit:<id>、skill:<id>、
                      ware:<人物>.<物品>（購買、索取、偷竊）、offer:<人物>.<物品>（出售、贈送）
@@ -42,6 +43,9 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   GET  /api/saves | /api/scenarios | /api/current | /api/debug/prompt
   POST /api/delete_save {scenario, name}
   POST /api/heartbeat {client, page} | /api/bye {client} | /api/shutdown
+  POST /api/generate {kind, idea, context, scenario}   生成器（game_generate.KINDS）→ {kind, fields, notes}；scenario 省略時用目前遊戲的劇本
+  POST /api/relay {text} | /api/relay_reset   手動拋接：貼回網頁版 AI 的回應（回合串流收到 relay 時）／下一回合送完整版
+  POST /api/narrative/key {key}       連線 API 金鑰存到 data\\secrets.json（空字串＝清除），回傳同 GET /api/config
   GET  /api/config                    環境設定的欄位定義、目前值、可選模型、是否需要重新載入模型
   POST /api/config {values: {路徑: 值}} 檢查後寫回 config.json（保留其他欄位），回傳同 GET
   POST /api/engine/restart            停掉 llama-server 並以目前設定重新載入
@@ -128,6 +132,8 @@ from game_state import (absent_npcs, build_ctx, card, clock, current_weather, pr
 from eng_llm import Cancelled, LLMClient, LLMError  # noqa: E402
 from game_expr import ExprError  # noqa: E402
 import eng_hardware as hardware  # noqa: E402
+import eng_narrative as nar  # noqa: E402
+import game_generate as gen  # noqa: E402
 import eng_installer as installer  # noqa: E402
 import eng_models as models  # noqa: E402
 from eng_server import LlamaServer, ServerError  # noqa: E402
@@ -318,6 +324,7 @@ class App:
         self.config_path = config_path or appinfo.CONFIG
         self.offline = offline
         self.running_server: dict | None = None   # 目前載入中的模型設定（啟動時的 server 區塊快照）
+        self.running_narrative: dict | None = None   # 目前使用中的敘事來源設定（啟動時的 narrative 區塊快照）
         self.lock = threading.Lock()          # 同一時間只處理一個遊戲操作
         self.ws_backed: set[str] = set()      # 這次進入編輯後已經備份過的世界（工坊第一次修改前備份）
         self.stop_event: threading.Event | None = None
@@ -411,6 +418,13 @@ class App:
         return BIN
 
     def start_engine(self) -> None:
+        """依敘事來源啟動：本機模型載入 llama-server；連線 API、手動拋接、無 AI 不需要推論伺服器。"""
+        self.running_narrative = copy.deepcopy(self.cfg.get("narrative") or {})
+        kind = nar.source_kind(self.cfg)
+        if kind != "local":
+            self._start_remote(kind)
+            return
+
         def status(msg):
             self.engine["message"] = msg
             log(msg)
@@ -437,6 +451,27 @@ class App:
         except ServerError as e:
             self.engine = {"state": "error", "message": str(e)}
             log(f"引擎啟動失敗：{e}")
+
+    def _start_remote(self, kind: str) -> None:
+        self.running_server = None
+        if kind == "none":
+            self.llm = None
+            self.engine = {"state": "offline", "source": kind, "message": "無 AI 模式（點人名、地點、物品選擇行動）"}
+        elif kind == "api":
+            try:
+                self.llm = nar.make_api(self.cfg)
+            except LLMError as e:
+                self.llm = None
+                self.engine = {"state": "error", "source": kind, "message": str(e)}
+                log(f"連線 API 無法使用：{e}")
+                return
+            self.engine = {"state": "ready", "source": kind, "message": f"連線 API：{self.llm.model}"}
+        else:
+            self.llm = nar.ManualRelay()
+            self.engine = {"state": "ready", "source": kind, "message": "手動拋接（每回合複製 Prompt 到網頁版 AI，再貼回回應）"}
+        if self._game:
+            self._game.llm = self.llm
+        log(self.engine["message"])
 
     def _vram_warning(self) -> str:
         """載入前估算顯存（模型檔大小、context、KV 量化），比對偵測到的顯示卡與模型目錄的 vram_min。"""
@@ -466,7 +501,7 @@ class App:
             if self.server:
                 self.server.stop()
                 self.server = None
-            log("重新載入模型")
+            log("重新載入模型（敘事來源：" + nar.SOURCE_LABEL[nar.source_kind(self.cfg)] + "）")
         finally:
             self.lock.release()
         threading.Thread(target=self.start_engine, daemon=True).start()
@@ -476,10 +511,16 @@ class App:
     def config_view(self) -> dict:
         restart = ([] if self.offline or self.running_server is None
                    else configfile.restart_fields(self.running_server, self.cfg))
+        if not self.offline and self.running_narrative is not None:
+            restart += configfile.narrative_restart(self.running_narrative, self.cfg)
+        key = nar.read_secrets().get("api_key", "")
+        narrative = {"source": nar.source_kind(self.cfg), "key_set": bool(key), "key_masked": nar.masked(key),
+                     "usage": dict(getattr(self.llm, "usage", None) or {}) or None}
         return {**configfile.describe(self.cfg, self.bin_dir), "restart_needed": restart,
                 "offline": self.offline, "engine": self.engine,
                 "external": bool(self.server and self.server.reused_external),
-                "config_path": appinfo.short_path(self.config_path), "bin_dir": appinfo.short_path(self.bin_dir)}
+                "config_path": appinfo.short_path(self.config_path), "bin_dir": appinfo.short_path(self.bin_dir),
+                "narrative": narrative}
 
     def settings_view(self) -> dict:
         """遊戲畫面用的設定：遊戲設定直接取自環境設定（寫入後下一次 /api/state 就是新值），加上除錯開關。"""
@@ -1278,6 +1319,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if path in ("/api/turn", "/api/reroll"):
                 return self.stream_turn(body, reroll=path == "/api/reroll")
+            if path in ("/api/relay", "/api/relay_reset"):
+                relay = app.llm if getattr(app.llm, "kind", "") == "manual" else None
+                if relay is None:
+                    return self.error("目前的敘事來源不是手動拋接")
+                if path == "/api/relay":
+                    relay.submit(str(body.get("text") or ""))
+                else:
+                    relay.reset()
+                return self.send_json({"ok": True})
+            if path == "/api/narrative/key":
+                nar.write_secret("api_key", str(body.get("key") or ""))
+                if nar.source_kind(app.cfg) == "api" and not app.offline:   # 使用中的連線 API 立即換上新金鑰
+                    app.restart_engine()
+                return self.send_json(app.config_view())
             if path == "/api/settings":
                 return self.settings(body)
             if path == "/api/config":
@@ -1308,7 +1363,8 @@ class Handler(BaseHTTPRequestHandler):
     def locked_post(self, path: str, body: dict):
         app = self.app
         # 開新局、讀檔、刪存檔在沒有可玩的劇本時也能用；其他操作需要進行中的遊戲（沒有時回報原因）
-        g = app._game if path in ("/api/new", "/api/load", "/api/delete_save", "/api/card_import") else app.game
+        g = app._game if path in ("/api/new", "/api/load", "/api/delete_save", "/api/card_import",
+                                  "/api/generate") else app.game
         if path in ("/api/undo", "/api/redo"):
             rec = g.undo() if path == "/api/undo" else g.redo()
             if rec is None:
@@ -1316,10 +1372,23 @@ class Handler(BaseHTTPRequestHandler):
             app.autosave()
             return self.send_json(app.view())
         if path == "/api/suggest":
-            if not app.llm:
-                return self.error("模型尚未就緒")
+            if not app.ready:
+                return self.error(f"模型尚未就緒：{app.engine['message']}")
             g.suggest()
             return self.send_json(app.view())
+        if path == "/api/generate":
+            if not app.ready:
+                return self.error(f"模型尚未就緒：{app.engine['message']}")
+            sid = str(body.get("scenario") or "")
+            scen = load_scenario(DATA, sid, strict=False) if sid else app.game.scen   # 沒有劇本也沒有遊戲時回報原因
+            menu = gen.aftermath_menu(scen, g.state) if not sid else None
+            sampling = app.cfg["sampling"].get("suggest", {})
+            try:
+                out = gen.generate(app.llm, scen, str(body.get("kind") or ""), str(body.get("idea") or ""),
+                                   str(body.get("context") or ""), {**sampling, "max_tokens": 1500}, menu)
+            except gen.GenerateError as e:
+                return self.error(str(e))
+            return self.send_json(out)
         if path == "/api/save":
             name = "".join(ch for ch in (body.get("name") or time.strftime("%Y%m%d_%H%M%S")) if ch not in '\\/:*?"<>|').strip()
             if not name:
@@ -1517,6 +1586,8 @@ class Handler(BaseHTTPRequestHandler):
             stop = app.stop_event = threading.Event()
             send = self.start_stream()
             on_token = lambda t: send({"type": "token", "text": t})  # noqa: E731
+            if getattr(app.llm, "kind", "") == "manual":   # 畫面顯示 Prompt，玩家貼回後由 /api/relay 送回
+                app.llm.on_prompt = lambda p: send({"type": "relay", **p})
             try:
                 if reroll:
                     rec = g.reroll(on_token, stop)

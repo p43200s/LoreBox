@@ -22,7 +22,7 @@ const gb = (n) => (n / 1073741824).toFixed(n >= 1073741824 * 10 ? 1 : 2) + " GB"
 const mb = (n) => (n / 1048576).toFixed(0) + " MB";
 const size = (n) => (n >= 1073741824 ? gb(n) : mb(n));
 const SETUP_TABS = ["engine", "models"];
-const TABS = ["engine", "models", "params", "game", "ui"];
+const TABS = ["narrative", "engine", "models", "params", "game", "ui"];
 
 async function loadEnv() { env = await api("/api/config"); }
 async function loadSetup() { setup = await api("/api/setup"); }
@@ -42,6 +42,8 @@ function close() {
 }
 
 function renderAll() {
+  renderForm($("#narr-form"), byTab("narrative"));
+  renderNarrative();
   renderForm($("#env-form"), byTab("params"));
   renderForm($("#game-form"), byTab("game"));
   renderForm($("#ui-form"), byTab("ui"));
@@ -74,6 +76,9 @@ function fieldInput(f) {
     input = el("input");
     input.type = "number";
     Object.assign(input, { min: f.min, max: f.max, step: f.step || 1, value: f.value });
+  } else if (f.type === "text") {
+    input = el("input");
+    Object.assign(input, { type: "text", value: f.value || "", placeholder: f.placeholder || "", spellcheck: false });
   } else {   // choice / model
     input = el("select");
     for (const [v, text] of f.options) {
@@ -246,7 +251,9 @@ function renderEngineTab() {
   const label = (id) => setup.backends.find((x) => x.id === id)?.label || id;
   const st = el("div", b.llama ? "ok-text" : "bad-text",
     b.llama ? `已安裝 llama.cpp ${b.llama}${b.backend ? `（${label(b.backend)}）` : ""}` : "尚未安裝推論引擎");
-  $("#engine-status").replaceChildren(st, el("div", "small", `模型狀態：${env.engine.message || env.engine.state}`));
+  const parts = [st, el("div", "small", `模型狀態：${env.engine.message || env.engine.state}`)];
+  if (env.engine.warning) parts.push(el("div", "bad-text", `顯存警告：${env.engine.warning}`));
+  $("#engine-status").replaceChildren(...parts);
   const check = $("#btn-llama-check");
   check.textContent = b.llama ? "查詢最新版本並更新" : "下載並安裝";
   check.classList.toggle("primary", !b.llama);
@@ -643,6 +650,30 @@ function previewUi() {
 
 // === 對外 ===
 
+// === 敘事來源：連線 API 金鑰與用量 ===
+
+function renderNarrative() {
+  const n = env.narrative || {};
+  $("#api-key-state").textContent = n.key_set ? `已儲存金鑰：${n.key_masked}` : "還沒有儲存金鑰";
+  const u = n.usage;
+  $("#api-usage").textContent = u && u.calls
+    ? `這次執行已用：輸入 ${u.prompt_tokens.toLocaleString()} tokens、輸出 ${u.completion_tokens.toLocaleString()} tokens（${u.calls} 次呼叫）；費用依服務的價格計算`
+    : "";
+}
+
+async function saveKey(key) {
+  try {
+    env = await api("/api/narrative/key", { key });
+    $("#api-key").value = "";
+    renderNarrative();
+    renderBanner();
+    flashSaved(key ? "金鑰已儲存" : "金鑰已清除");
+  } catch (e) {
+    $("#env-error").textContent = e.message;
+    $("#env-error").hidden = false;
+  }
+}
+
 // 主選單首頁的引導需要的資料
 async function load() {
   await Promise.all([loadEnv(), loadSetup()]);
@@ -657,6 +688,8 @@ function bind() {
   $("#btn-env-close").onclick = close;
   root.addEventListener("close", () => { saver.flush(); LB.emit("settings-closed"); });
   $("#btn-env-reload").onclick = reloadEngine;
+  $("#btn-api-key").onclick = () => { const k = $("#api-key").value.trim(); if (k) saveKey(k); };
+  $("#btn-api-key-clear").onclick = () => { if (confirm("清除已儲存的 API 金鑰？")) saveKey(""); };
   $("#btn-env-restart").onclick = () => {
     if (confirm("重新載入模型需要一些時間，期間無法進行遊戲。確定？")) reloadEngine();
   };

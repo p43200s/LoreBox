@@ -34,6 +34,9 @@ PROTECTED = ("saves", "legacy", "backups", "trash", "cards")   # 測試期間會
 
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
+# 連線 API 的金鑰檔改到測試的暫存資料夾（子程序的伺服器測試也繼承），測試絕不碰玩家的 data\secrets.json
+import os  # noqa: E402
+os.environ["LOREBOX_SECRETS"] = str(TEMP / "secrets.json")
 for _s in (sys.stdout, sys.stderr):
     try:
         _s.reconfigure(encoding="utf-8", errors="replace")   # 主控台是 cp950 時印 ✓ 不會出錯

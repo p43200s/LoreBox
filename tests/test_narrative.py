@@ -566,3 +566,73 @@ class SmallGpuTests(unittest.TestCase):
         c = ev.load_cases(cases)[0]
         self.assertEqual((c["input"], c["expected"]), ("我四處看看", None))
         self.assertIn("location", c["state"])
+
+
+class NarrativeServerTests(unittest.TestCase):
+    """網頁版用連線 API（假的 API 伺服器）當敘事來源：金鑰、回合、生成器、用量、切換成無 AI。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from _server import AppServer
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), FakeApi)
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        cls.tmp = _paths.temp_dir(None, "lbnarr_")
+        (cls.tmp / "bin" / "models").mkdir(parents=True)
+        cls.cfg = cls.tmp / "config.json"
+        cfg = appinfo.default_config()
+        cfg["game"]["scenario"] = _paths.SID
+        cfg["narrative"] = {"source": "api", "api": {"base_url": f"http://127.0.0.1:{cls.httpd.server_port}/v1",
+                                                     "model": "fake-model", "timeout": 10}}
+        appinfo.write_json(cls.cfg, cfg)
+        nar.write_secret("api_key", KEY)
+        FakeApi.script = {}
+        cls.srv = AppServer("--port", "8797", "--config", str(cls.cfg),
+                            env={"LOREBOX_BIN": str(cls.tmp / "bin")}, log=_paths.OUT / "test_narrative_server.log")
+        cls.wait_engine("ready")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.stop()
+        cls.httpd.shutdown()
+        nar.write_secret("api_key", "")
+
+    @classmethod
+    def wait_engine(cls, state):
+        import time
+        for _ in range(100):
+            eng = cls.srv.api("/api/config")["engine"]
+            if eng["state"] == state:
+                return eng
+            time.sleep(0.1)
+        raise AssertionError(f"引擎沒有變成 {state}：{eng}")
+
+    def test_api_source_end_to_end(self):
+        from _server import ApiError
+        conf = self.srv.api("/api/config")
+        self.assertEqual(conf["engine"]["source"], "api")
+        self.assertEqual((conf["narrative"]["source"], conf["narrative"]["key_set"]), ("api", True))
+        self.assertNotIn(KEY, json.dumps(conf, ensure_ascii=False))                   # 金鑰全文不出現在畫面資料
+        self.assertTrue(any(f["key"] == "narrative.source" for f in conf["fields"]))
+        self.srv.api("/api/new", {"scenario": _paths.SID})
+        FakeApi.script = {"content": "API 寫的故事。"}
+        events = self.srv.api("/api/turn", {"action": "等待", "target": "here"})
+        done = next(e for e in events if e["type"] == "done")
+        self.assertEqual(done["turn"]["narration"], "API 寫的故事。")
+        usage = self.srv.api("/api/config")["narrative"]["usage"]
+        self.assertGreater(usage["calls"], 0)
+        FakeApi.script = {"json": '{"setting": "一個漂浮在雲海上的群島世界"}'}
+        out = self.srv.api("/api/generate", {"kind": "setting", "idea": "天空群島"})
+        self.assertEqual(out["fields"]["setting"], "一個漂浮在雲海上的群島世界")
+        with self.assertRaises(ApiError):
+            self.srv.api("/api/relay", {"text": "x"})                                 # 不是手動拋接
+        # 切換成無 AI：要重載才生效
+        conf = self.srv.api("/api/config", {"values": {"narrative.source": "none"}})
+        self.assertIn("敘事來源", conf["restart_needed"])
+        self.srv.api("/api/engine/restart", {})
+        self.assertEqual(self.wait_engine("offline")["source"], "none")
+        events = self.srv.api("/api/turn", {"action": "等待", "target": "here"})
+        sug = next(e for e in events if e["type"] == "suggestions")
+        self.assertTrue(sug["options"])                                               # 無 AI：列出可用行動
+        conf = self.srv.api("/api/narrative/key", {"key": ""})
+        self.assertFalse(conf["narrative"]["key_set"])
+        nar.write_secret("api_key", KEY)

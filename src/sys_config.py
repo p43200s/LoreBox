@@ -15,9 +15,23 @@ import sys_appinfo as appinfo
 
 from game_memory import DEFAULT_MEMORY_CFG
 
-# 每個欄位：key 為 config.json 中以點分隔的路徑。type：model / int / bool / choice。
+# 每個欄位：key 為 config.json 中以點分隔的路徑。type：model / int / bool / choice / text。
 # restart：改了要重新載入模型才生效；next_start：下次啟動程式才生效
 FIELDS = [
+    # 敘事來源（eng_narrative）：手動拋接的操作畫面在 0.11.0，這一版的選單先不列
+    {"key": "narrative.source", "group": "敘事來源", "label": "敘事來源", "type": "choice", "tab": "narrative",
+     "options": [["local", "本機模型（llama.cpp）"], ["api", "連線 API（OpenAI 相容：Gemini、OpenAI 等）"],
+                 ["none", "無 AI（點選行動遊玩，裁定結果排成文字）"]],
+     "default": "local", "restart": True,
+     "note": "連線 API 會把故事內容送到該服務，費用依服務計算；被服務的內容審查拒絕時，那一回合會取消"},
+    {"key": "narrative.api.base_url", "group": "連線 API", "label": "網址", "type": "text", "tab": "narrative",
+     "default": "", "restart": True, "max_len": 300, "url": True,
+     "placeholder": "https://generativelanguage.googleapis.com/v1beta/openai",
+     "note": "OpenAI 相容的網址（到 /v1 或服務文件寫的路徑為止，不含 /chat/completions）"},
+    {"key": "narrative.api.model", "group": "連線 API", "label": "模型名稱", "type": "text", "tab": "narrative",
+     "default": "", "restart": True, "max_len": 100, "placeholder": "gemini-2.5-flash"},
+    {"key": "narrative.api.timeout", "group": "連線 API", "label": "回應等待上限（秒）", "type": "int", "tab": "narrative",
+     "min": 10, "max": 600, "step": 10, "default": 120, "restart": True},
     {"key": "server.model", "group": "模型", "label": "模型檔", "type": "model", "restart": True,
      "note": "列出 bin\\models 的 .gguf 檔，以及自訂清單指定在其他位置的檔案", "tab": "models"},
     {"key": "server.ctx_size", "group": "模型", "label": "Context 長度（tokens）", "type": "int",
@@ -217,6 +231,15 @@ def coerce(key: str, value, bin_dir: Path):
         if value not in [o[0] for o in f["options"]]:
             raise ValueError(f"{label}：不認得的選項 {value}")
         return value
+    if t == "text":
+        if not isinstance(value, str):
+            raise ValueError(f"{label}：必須是文字")
+        v = value.strip()
+        if len(v) > f.get("max_len", 200):
+            raise ValueError(f"{label}：太長了（最多 {f.get('max_len', 200)} 字）")
+        if f.get("url") and v and not v.startswith(("http://", "https://")):
+            raise ValueError(f"{label}：要以 http:// 或 https:// 開頭")
+        return v
     if t == "model":
         names = [m["name"] for m in list_models(bin_dir)]
         if value not in names:
@@ -259,10 +282,20 @@ def restart_fields(running: dict, cfg: dict) -> list[str]:
     """執行中的模型設定（running = snapshot() 的結果）和目前設定不同、需要重新載入模型的欄位標籤。"""
     out = []
     for f in FIELDS:
-        if f.get("restart"):
+        if f.get("restart") and f["key"].startswith("server."):
             k = f["key"].split(".", 1)[1]
             if running.get(k, f.get("default")) != get_path(cfg, f["key"], f.get("default")):
                 out.append(f["label"])
+    return out
+
+
+def narrative_restart(running: dict, cfg: dict) -> list[str]:
+    """執行中的敘事來源設定（啟動時的 narrative 區塊）和目前設定不同的欄位標籤。"""
+    out = []
+    for f in FIELDS:
+        if f.get("restart") and f["key"].startswith("narrative."):
+            if get_path({"narrative": running}, f["key"], f.get("default")) != get_path(cfg, f["key"], f.get("default")):
+                out.append(f["label"] if f["group"] == "敘事來源" else f"{f['group']}{f['label']}")
     return out
 
 

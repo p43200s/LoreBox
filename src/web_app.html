@@ -334,6 +334,7 @@
   <header class="env-head">
     <h2>環境設定</h2>
     <div class="tabs" role="tablist">
+      <button type="button" data-tab="narrative">敘事來源</button>
       <button type="button" data-tab="engine">推論引擎</button>
       <button type="button" data-tab="models">模型管理</button>
       <button type="button" data-tab="params">參數設定</button>
@@ -399,6 +400,20 @@
         </div>
         <div id="model-msg" class="small"></div>
         <div id="model-list"></div>
+      </section>
+    </div>
+
+    <div data-tabpane="narrative" hidden>
+      <form id="narr-form" autocomplete="off"></form>
+      <section class="card">
+        <h3 data-fold="env.narrative.key" data-info="金鑰存在遊戲資料夾的 data\secrets.json，不寫進設定檔、畫面只顯示頭尾幾個字，也不會被打包給其他 AI。">連線 API 金鑰</h3>
+        <div class="btns">
+          <input type="password" id="api-key" placeholder="貼上金鑰" autocomplete="off" spellcheck="false">
+          <button type="button" id="btn-api-key" class="primary">儲存</button>
+          <button type="button" id="btn-api-key-clear">清除</button>
+        </div>
+        <div id="api-key-state" class="small"></div>
+        <div id="api-usage" class="small"></div>
       </section>
     </div>
 
