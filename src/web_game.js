@@ -460,7 +460,7 @@ async function sendRelay() {
   const text = $("#relay-reply").value.trim();
   if (!text) { $("#relay-error").textContent = "請貼上網頁版 AI 的回應"; return; }
   try {
-    await api("/api/relay", { text });
+    await api("/api/relay", { text, id: relayId });   // 換成完整版重送後，舊 Prompt 的回應會被拒絕
     closeRelay();
   } catch (e) {
     $("#relay-error").textContent = e.message;

@@ -667,7 +667,12 @@ async function saveKey(key) {
     $("#api-key").value = "";
     renderNarrative();
     renderBanner();
-    flashSaved(key ? "金鑰已儲存" : "金鑰已清除");
+    if (env.notice) {   // 存好了、但引擎正忙還不能換上
+      $("#env-error").textContent = env.notice;
+      $("#env-error").hidden = false;
+    } else {
+      flashSaved(key ? "金鑰已儲存" : "金鑰已清除");
+    }
   } catch (e) {
     $("#env-error").textContent = e.message;
     $("#env-error").hidden = false;

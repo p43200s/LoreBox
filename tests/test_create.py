@@ -185,6 +185,16 @@ class CreateTests(unittest.TestCase):
         with self.assertRaises(InvalidAction):
             self.g.create_entity("character", {"name": "怪人", "faction": ["王國"]})   # 清單不是陣營 id：拒絕而不是出錯
 
+    def test_save_as_world_symbol_name_and_cleanup(self):
+        """0.11.1：名稱只有符號時 ID 用 world；寫到一半失敗時不留下半個世界。"""
+        from unittest import mock
+        self.assertEqual(self.g.save_as_world(self.data, "！！！"), "world")
+        before = {p.name for p in (self.data / "worlds").iterdir()}
+        with mock.patch.object(create, "file_name", side_effect=OSError("磁碟滿了")):
+            with self.assertRaises(OSError):
+                self.g.save_as_world(self.data, "失敗的世界")
+        self.assertEqual({p.name for p in (self.data / "worlds").iterdir()}, before)
+
     def test_auto_reverse_exit_has_no_desc(self):
         """0.11.1：出口描述是單向的，自動補上的反向出口不沿用（否則走回去時寫成「推開酒館大門走到廣場」）。"""
         import game_geo as geo

@@ -840,6 +840,14 @@ class App:
                 "enemies": [unit(u) for u in sides["enemy"]],
                 "withdrawn": [combat.name(s, u) for u in s["mode"].get("withdrawn", [])]}
 
+    def freeze(self, g: Game | None) -> None:
+        """記下目前的畫面與狀態快照：佔著 lock 的長時間呼叫（回合、生成器、劇情建議）期間，
+        /api/state、/api/card、/api/current、/api/turns 讀它，不必等呼叫結束、也不會讀到改到一半的狀態。"""
+        if g is None:
+            return
+        self.view()
+        self.frozen = {"game": g, "state": copy.deepcopy(g.state), "turns": len(g.turns), "turn_list": list(g.turns)}
+
     def view(self) -> dict:
         """畫面資料（同時記成 last_view，回合進行中的讀取請求回傳它）。"""
         self.last_view = self._view()
@@ -1105,17 +1113,20 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         broken = threading.Event()
+        lock = threading.Lock()   # 手動拋接的「改送完整版」由另一個請求的執行緒送出
 
         def send(obj):
-            if broken.is_set():
-                return
-            try:
-                self.wfile.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
-                self.wfile.flush()
-            except OSError:  # 視窗關了或重新整理：停止生成
-                broken.set()
-                if self.app.stop_event:
-                    self.app.stop_event.set()
+            line = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
+            with lock:
+                if broken.is_set():
+                    return
+                try:
+                    self.wfile.write(line)
+                    self.wfile.flush()
+                except OSError:  # 視窗關了或重新整理：停止生成
+                    broken.set()
+                    if self.app.stop_event:
+                        self.app.stop_event.set()
         return send
 
     # --- 路由 ---
@@ -1144,8 +1155,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/debug/prompt":
                 return self.send_json(app.game.last_messages)
             if path == "/api/turns":
-                g = app.game
-                turns = list(g.turns)   # 已經發生的回合不會再變（重寫只換最後一回合），不必等回合結束
+                g, fz = app.game, app.frozen
+                # 進行中的呼叫（重寫會先拿掉最後一回合）期間讀呼叫前的回合列表，不必等它結束
+                turns = list(fz["turn_list"]) if fz and fz["game"] is g else list(g.turns)
                 try:
                     before = max(0, min(int(self.query().get("before", len(turns))), len(turns)))
                 except ValueError:
@@ -1402,14 +1414,19 @@ class Handler(BaseHTTPRequestHandler):
                 if relay is None:
                     return self.error("目前的敘事來源不是手動拋接")
                 if path == "/api/relay":
-                    relay.submit(str(body.get("text") or ""))
+                    relay.submit(str(body.get("text") or ""), str(body.get("id") or ""))
                 else:
                     relay.reset()
                 return self.send_json({"ok": True})
             if path == "/api/narrative/key":
                 nar.write_secret("api_key", str(body.get("key") or ""))
                 if nar.source_kind(app.cfg) == "api" and not app.offline:   # 使用中的連線 API 立即換上新金鑰
-                    app.restart_engine()
+                    try:
+                        app.restart_engine()
+                    except Busy as e:   # 金鑰已經存好了：不要回報成失敗（玩家會以為沒存而重試）
+                        return self.send_json({**app.config_view(),
+                                               "notice": f"金鑰已儲存，但現在還不能換上（{e}）；"
+                                                         "等目前的操作結束後，到「推論引擎」重新載入"})
                 return self.send_json(app.config_view())
             if path == "/api/settings":
                 return self.settings(body)
@@ -1452,7 +1469,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/suggest":
             if not app.ready:
                 return self.error(f"模型尚未就緒：{app.engine['message']}")
-            g.suggest()
+            app.freeze(g)   # 呼叫模型期間，讀取畫面的請求用呼叫前的快照（不必等）
+            try:
+                g.suggest()
+            finally:
+                app.frozen = None
             return self.send_json(app.view())
         if path == "/api/generate":
             if not app.ready:
@@ -1461,11 +1482,14 @@ class Handler(BaseHTTPRequestHandler):
             scen = load_scenario(DATA, sid, strict=False) if sid else app.game.scen   # 沒有劇本也沒有遊戲時回報原因
             menu = gen.aftermath_menu(scen, g.state) if not sid else None
             sampling = app.cfg["sampling"].get("suggest", {})
+            app.freeze(g)   # 工坊的 AI 生成可能要好幾分鐘：遊戲畫面的讀取不必等
             try:
                 out = gen.generate(app.llm, scen, str(body.get("kind") or ""), str(body.get("idea") or ""),
                                    str(body.get("context") or ""), {**sampling, "max_tokens": 1500}, menu)
             except gen.GenerateError as e:
                 return self.error(str(e))
+            finally:
+                app.frozen = None
             return self.send_json(out)
         if path == "/api/save":
             name = "".join(ch for ch in (body.get("name") or time.strftime("%Y%m%d_%H%M%S")) if ch not in '\\/:*?"<>|').strip()
@@ -1657,15 +1681,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(f"模型尚未就緒：{app.engine['message']}", 503)
         if not app.lock.acquire(timeout=0.5):
             return self.error("正在處理上一個操作，請稍候", 409)
+        relay = None
         try:
             g = app.game
-            app.view()   # 先記下回合開始前的畫面（回合進行中別的請求用）
-            app.frozen = {"game": g, "state": copy.deepcopy(g.state), "turns": len(g.turns)}
+            app.freeze(g)   # 先記下回合開始前的畫面（回合進行中別的請求用）
             stop = app.stop_event = threading.Event()
             send = self.start_stream()
             on_token = lambda t: send({"type": "token", "text": t})  # noqa: E731
-            if getattr(app.llm, "kind", "") == "manual":   # 畫面顯示 Prompt，玩家貼回後由 /api/relay 送回
-                app.llm.on_prompt = lambda p: send({"type": "relay", **p})
+            relay = app.llm if getattr(app.llm, "kind", "") == "manual" else None
+            if relay:   # 畫面顯示 Prompt，玩家貼回後由 /api/relay 送回；等待期間送 ping，視窗關了才會察覺並取消
+                relay.on_prompt = lambda p: send({"type": "relay", **p})
+                relay.on_wait = lambda: send({"type": "ping"})
             try:
                 if reroll:
                     rec = g.reroll(on_token, stop)
@@ -1685,8 +1711,7 @@ class Handler(BaseHTTPRequestHandler):
                     rec = g.play(text, on_token, forced=forced, stop=stop, defer_memory=True, mode=mode,
                                  before_narrate=lambda r: send({"type": "verdict", "turn": turn_view(r)}))
                 # 回合已經定案：之後產生建議、整理記憶、存檔時，別的讀取請求拿回合結束後的畫面
-                app.view()
-                app.frozen = {"game": g, "state": copy.deepcopy(g.state), "turns": len(g.turns)}
+                app.freeze(g)
                 send({"type": "done", "turn": turn_view(rec)})
                 if not stop.is_set():   # 回合後整理：劇情建議＋AI 新增事物的偵測（一次呼叫）
                     auto = app.settings_view()["suggestions"] == "auto"
@@ -1698,7 +1723,9 @@ class Handler(BaseHTTPRequestHandler):
                             send({"type": "suggestions", "options": after["suggestions"]})
                         if after["created"]:
                             send({"type": "created", "items": after["created"]})
-                    except LLMError as e:
+                    except Exception as e:   # 回合本身已經成立：任何錯誤都只提示，照樣整理記憶與存檔
+                        if not isinstance(e, LLMError):
+                            traceback.print_exc()
                         send({"type": "notice", "message": f"回合後整理（建議選項、新事物）失敗：{e}"})
                 g.start_memory()
                 app.autosave()
@@ -1706,8 +1733,13 @@ class Handler(BaseHTTPRequestHandler):
                 send({"type": "error", "message": str(e)})
             except (Cancelled, KeyboardInterrupt):   # 狀態已由 Game 還原，回合不成立
                 send({"type": "cancelled", "message": "已取消重寫，保留原本的敘事" if reroll else "已取消這一回合"})
+            except Exception as e:   # 串流已經開始，不能再回一份 HTTP 錯誤：在串流裡回報（回合狀態已由 Game 還原）
+                traceback.print_exc()
+                send({"type": "error", "message": f"伺服器錯誤：{e}"})
             send({"type": "state", "view": app.view()})
         finally:
+            if relay:
+                relay.on_prompt = relay.on_wait = None
             app.stop_event = None
             app.frozen = None
             app.lock.release()
@@ -1782,9 +1814,9 @@ def main() -> int:
     if not lock.acquire():
         url = lock.running_url()
         if not url:
-            log("LoreBox 已經在執行，但還沒有回應；請稍候再試，或先關閉另一個 LoreBox")
+            log(f"{appinfo.NAME} 已經在執行，但還沒有回應；請稍候再試，或先關閉另一個 {appinfo.NAME}")
             return 1
-        log(f"LoreBox 已經在執行，改為開啟它的視窗：{url}")
+        log(f"{appinfo.NAME} 已經在執行，改為開啟它的視窗：{url}")
         if not args.no_browser:
             open_window(url)
         return 0

@@ -27,6 +27,7 @@ AI 只提供文字欄位與「從清單中挑選」的欄位，數值一律來�
 import copy
 import json
 import re
+import shutil
 from pathlib import Path
 
 import game_items as items
@@ -520,10 +521,20 @@ def save_as_world(data_dir: Path, scen: Scenario, state: dict, name: str) -> str
     name = str(name or "").strip()
     if not name:
         raise CreateError("請輸入新世界的名稱")
-    src = scen.root
-    wid = ws._free_id(data_dir, make_id(name))
+    wid = ws._free_id(data_dir, make_id(name) or "world")   # 名稱只有符號時沒有可以當 ID 的字
     dst = ws.worlds_dir(data_dir) / wid
     dst.mkdir(parents=True)
+    try:
+        _fill_world(data_dir, scen, state, name, dst)
+    except BaseException:   # 寫到一半失敗：不留下只複製了一半、會出現在世界清單裡的世界
+        shutil.rmtree(dst, ignore_errors=True)
+        raise
+    return wid
+
+
+def _fill_world(data_dir: Path, scen: Scenario, state: dict, name: str, dst: Path) -> None:
+    import ws_workshop as ws
+    src = scen.root
     for p in ws._world_files(src):
         (dst / p.name).write_bytes(p.read_bytes())
     world = json.loads((dst / "world.json").read_text(encoding="utf-8"))
@@ -600,4 +611,3 @@ def save_as_world(data_dir: Path, scen: Scenario, state: dict, name: str) -> str
         sc["cast"] += new_chars
         ws.write_json(scn_path, sc)
     assert all(classify_file(p.name) or p.name == "workshop_layout.json" for p in dst.iterdir())
-    return wid

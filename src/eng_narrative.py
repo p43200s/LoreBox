@@ -135,7 +135,13 @@ class ApiClient(LLMClient):
                    429: "API 使用量達到上限或請求太頻繁，請稍後再試"}.get(e.code, f"API 拒絕請求 HTTP {e.code}")
             raise ApiError(f"{msg}：{detail}" if detail else msg, e.code) from e
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-            raise ApiError(f"無法連線 API（{self.base}）：{e}") from e
+            raise ApiError(f"無法連線 API（{self._safe_base()}）：{e}") from e
+
+    def _safe_base(self) -> str:
+        """錯誤訊息裡的網址：去掉查詢字串與帳密（有人把金鑰寫在網址裡，例如 ?key=），也遮掉金鑰本身。"""
+        base = re.sub(r"[?#].*$", "", self.base)
+        base = re.sub(r"//[^/@]*@", "//", base)
+        return base.replace(self.key, "***") if self.key else base
 
     def _check(self, body: dict, choice: dict) -> None:
         usage = body.get("usage") or {}
@@ -258,6 +264,9 @@ class ManualRelay:
         self.last_notes: list[str] = []
         self.last_stats: dict = {}
         self.on_prompt: Callable[[dict], None] | None = None
+        self.on_wait: Callable[[], None] | None = None   # 等待貼回期間每隔 WAIT_BEAT 秒呼叫一次（網頁版用來偵測視窗關了）
+
+    WAIT_BEAT = 2.0
 
     @staticmethod
     def _key(messages: list[dict], narration: str, n: int) -> str:
@@ -287,14 +296,22 @@ class ManualRelay:
             pending = dict(self.pending)
         if self.on_prompt:
             self.on_prompt(pending)
-        with self._cv:
-            try:
-                while self._reply is None:
+        beat = time.monotonic()
+        try:
+            while True:
+                with self._cv:
                     if stop is not None and stop.is_set():
                         raise Cancelled("已取消")
+                    if self._reply is not None:
+                        reply = self._reply
+                        break
                     self._cv.wait(0.2)
-                reply = self._reply
-            finally:
+                # 等待貼回時串流沒有東西可寫，察覺不到視窗關了或重新整理：定時送一個空事件，寫入失敗時呼叫端會設定 stop
+                if self.on_wait and time.monotonic() - beat >= self.WAIT_BEAT:
+                    beat = time.monotonic()
+                    self.on_wait()
+        finally:
+            with self._cv:
                 self.pending, self._reply = None, None
         body, blocks = parse_reply(reply, list(extra))
         if not body:
@@ -307,11 +324,14 @@ class ManualRelay:
         on_token(body)
         return body
 
-    def submit(self, text: str) -> None:
+    def submit(self, text: str, pid: str = "") -> None:
+        """pid：畫面上顯示的 Prompt 的 id。Prompt 已經換成完整版重送時拒絕，玩家才不會把舊 Prompt 的回應當成新的。"""
         text = str(text or "").strip()
         with self._cv:
             if self.pending is None:
                 raise LLMError("目前沒有等待貼回的回合")
+            if pid and pid != self.pending["id"]:
+                raise LLMError("Prompt 已經更新成完整版：請把新的 Prompt 貼給網頁版 AI，再貼回它的回應")
             if not text:
                 raise LLMError("請貼上 AI 的回應")
             self._reply = text

@@ -241,6 +241,41 @@ class RelayTests(unittest.TestCase):
         with self.assertRaises(LLMError):
             relay.complete_json([], {}, {})
 
+    def test_wait_ping_and_stale_prompt(self):
+        """0.11.1：等待貼回期間定時呼叫 on_wait（網頁版靠它察覺視窗關了）；改送完整版後，舊 Prompt 的 id 貼回會被拒絕。"""
+        relay = nar.ManualRelay()
+        relay.WAIT_BEAT = 0.05
+        stop = threading.Event()
+        pings = []
+        relay.on_wait = lambda: (pings.append(1), len(pings) >= 3 and stop.set())
+        with self.assertRaises(Cancelled):
+            relay.stream(self.msgs(), {}, lambda t: None, stop)
+        self.assertGreaterEqual(len(pings), 3)
+        _relay_turn(relay, "第一段故事", self.msgs())
+        nxt = self.msgs() + [{"role": "assistant", "content": "第一段故事"}, {"role": "user", "content": "【玩家輸入】繼續"}]
+        seen, out = [], {}
+        relay.on_wait = None
+        relay.on_prompt = seen.append
+        t = threading.Thread(target=lambda: out.update(text=relay.stream(nxt, {}, lambda x: None)))
+        t.start()
+        for _ in range(100):
+            if seen:
+                break
+            threading.Event().wait(0.01)
+        relay.reset()
+        with self.assertRaisesRegex(LLMError, "完整版"):
+            relay.submit("舊的回應", seen[0]["id"])
+        relay.submit("新的回應", seen[1]["id"])
+        t.join(5)
+        self.assertEqual(out["text"], "新的回應")
+
+    def test_connection_error_hides_key_in_url(self):
+        c = nar.ApiClient("http://user:pw@127.0.0.1:9/v1?key=" + KEY, KEY, "m", timeout=1)
+        with self.assertRaises(LLMError) as cm:
+            c.complete([{"role": "user", "content": "x"}], {})
+        self.assertNotIn(KEY, str(cm.exception))
+        self.assertNotIn("pw", str(cm.exception))
+
 
 class GameSourceTests(unittest.TestCase):
     def setUp(self):
@@ -773,3 +808,40 @@ class NarrativeServerTests(unittest.TestCase):
         conf = self.srv.api("/api/narrative/key", {"key": ""})
         self.assertFalse(conf["narrative"]["key_set"])
         nar.write_secret("api_key", KEY)
+
+    def test_relay_window_closed_cancels_turn(self):
+        """0.11.1：手動拋接等待貼回時關掉或重新整理視窗：串流送 ping 察覺斷線、整回合取消、放開鎖（以前要重開程式）。"""
+        import http.client
+        import time
+        from urllib.parse import urlparse
+        self.srv.api("/api/config", {"values": {"narrative.source": "manual"}})
+        self.srv.api("/api/engine/restart", {})
+        self.wait_engine("ready")
+        self.srv.api("/api/new", {"scenario": _paths.SID})
+        before = self.srv.api("/api/current")["turns"]
+        u = urlparse(self.srv.url)
+        conn = http.client.HTTPConnection(u.hostname, u.port, timeout=10)
+        conn.request("POST", "/api/turn", json.dumps({"action": "等待", "target": "here"}),
+                     {"Content-Type": "application/json", "X-LoreBox": "1"})
+        sock = conn.sock
+        resp = conn.getresponse()
+        while True:
+            ev = json.loads(resp.fp.readline())
+            if ev["type"] == "relay":
+                break
+        with self.assertRaises(Exception):
+            self.srv.api("/api/save", {"name": "relay_busy"})                     # 回合進行中：鎖住
+        resp.close()                                                              # 關掉視窗
+        sock.close()
+        for _ in range(60):
+            try:
+                self.srv.api("/api/save", {"name": "relay_free", "overwrite": True})
+                break
+            except Exception:   # noqa: BLE001
+                time.sleep(0.25)
+        else:
+            self.fail("關掉視窗後回合沒有取消，鎖一直沒放開")
+        self.assertEqual(self.srv.api("/api/current")["turns"], before)           # 回合沒有成立
+        self.srv.api("/api/config", {"values": {"narrative.source": "api"}})
+        self.srv.api("/api/engine/restart", {})
+        self.wait_engine("ready")
