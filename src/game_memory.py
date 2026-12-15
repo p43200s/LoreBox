@@ -13,7 +13,8 @@
         turns[from:to] 是這一節；title 由程式產生；text 是這一節自己的摘要；
         threads 是這一節結束時的「未解伏筆」清單（撤回時跟著節退回，不另外存）；
         review 是節檢查：{"verdicts": {生成物 id: {verdict, into}}, "errors": [...], "applied": bool, "created": [...]}，
-        verdicts 在背景產生、下一回合開始時才由 game_create.apply_review 套用（applied 變 true，created 是實際的處理）。
+        verdicts 在背景產生、下一回合開始時才由 game_create.apply_review 套用（applied 變 true，created 是實際的處理，
+        applied_at 是套用時開始的那一回合：處理結果寫在那一回合的快照，撤回它時檢查改回還沒套用）。
     digest:   {upto_section, early, text}
         說書人收到的前情摘要：各節摘要接起來；超過 summary_max_chars 時，最舊的幾節再壓成一段「較早的經過」
         early = {"upto": k, "text"}（涵蓋前 k 節，偶爾一次額外呼叫）。
@@ -67,8 +68,18 @@ def pending_chunk(n_turns: int, sections: list[dict], cfg: dict, early: bool = F
 
 
 def trim_sections_after_undo(sections: list[dict], n_turns: int) -> list[dict]:
-    """撤回到已壓縮的範圍時，丟棄涵蓋了被撤回回合的節（至少保留 1 回合原文）。"""
-    return [s for s in sections if s["to"] < n_turns]
+    """撤回到已壓縮的範圍時，丟棄涵蓋了被撤回回合的節（至少保留 1 回合原文）。
+    節檢查是在第 applied_at 回合開始時套用、寫在那一回合的快照裡：那一回合被撤回時狀態回到套用前，
+    檢查改回「還沒套用」，下一回合開始時重新套用（換成新的 dict，重做紀錄裡的舊節不受影響）。"""
+    out = []
+    for s in sections:
+        if s["to"] >= n_turns:
+            continue
+        rv = s.get("review")
+        if rv and rv.get("applied") and (rv.get("applied_at") or 0) >= n_turns:
+            s = {**s, "review": {**rv, "applied": False, "applied_at": None, "created": []}}
+        out.append(s)
+    return out
 
 
 def threads_of(sections: list[dict]) -> list[str]:

@@ -63,7 +63,7 @@ class Game:
         self.last_suggest_info: dict = {}
         self._mem_lock = threading.Lock()
         self._early_chunk = False   # 說書人 prompt 超出預算、略去了舊原文：下次背景摘要不等視窗滿就先壓縮
-        # 估計 token 數的校正係數：實際 token 數÷估計值（每回合依模型回報的 prompt tokens 更新，不存檔）。
+        # 估計 token 數的校正係數：實際 token 數÷估計值（每回合依模型回報的 prompt tokens 更新，不存檔，讀檔時從回合紀錄重算）。
         # 0.11.0 實測 Gemma 4 E2B 約 0.86，不校正時 4G 的 8192 context 還剩一成多就開始裁內容
         self.tok_ratio = 1.0
         self._tok_measured = 0
@@ -141,10 +141,10 @@ class Game:
         if self.state.get("ending"):
             raise InvalidAction(f"故事已經結束（{self.state['ending']['name']}），可以撤回上一回合或開新局")
         self.suggestions = []
-        self.load_notes = []   # 玩了一回合，讀檔時的調整說明不再提示
-        self.apply_reviews()   # 背景完成的節檢查在回合開始時套用（和回合之間的修改一樣寫進最新快照）
         snapshot = copy.deepcopy(self.state)
         try:
+            # 背景完成的節檢查在回合開始時套用，處理結果屬於這一回合（回合不成立就一起還原，撤回這一回合時重新套用）
+            reviewed = self._apply_reviews()
             at = self._at(self.state)
             # 先讓送客的人離開、安排出場的人到，意圖解析才認得目前在場的人
             arrivals = rules.process_send_offs(self.scen, self.state) + rules.process_summons(self.scen, self.state)
@@ -169,6 +169,8 @@ class Game:
             raise
         self.turns.append(record)
         self.redo_stack = []
+        self.load_notes = []   # 玩了一回合，讀檔時的調整說明不再提示
+        self._mark_reviews(reviewed, len(self.turns) - 1)
         self._relay_section(record)
         if result.get("ending"):
             self.save_legacy(record)
@@ -209,11 +211,7 @@ class Game:
                 record["trimmed_tail"] = len(text) - len(cut)
                 text = cut
         record["chars"] = len(text)
-        real = (st.get("prompt_n") or 0) + (st.get("cache_n") or 0)
-        if real and record.get("prompt_estimate"):   # 校正估計：取平均，限制在 0.7～1.5 倍
-            r = min(1.5, max(0.7, real / record["prompt_estimate"]))
-            self.tok_ratio = r if self._tok_measured == 0 else (self.tok_ratio * 2 + r) / 3
-            self._tok_measured += 1
+        self._calibrate((st.get("prompt_n") or 0) + (st.get("cache_n") or 0), record.get("prompt_estimate"))
         record["narrate_stats"] = {
             "seconds": round(time.monotonic() - t0, 2),
             "prompt_tokens": st.get("prompt_n"), "cached_tokens": st.get("cache_n"),
@@ -223,6 +221,19 @@ class Game:
         if not text:
             raise LLMError("模型沒有產生任何文字")
         return text
+
+    def _calibrate(self, real: int, estimate: int | None) -> None:
+        """校正 token 估計：實際÷估計，取平均，限制在 0.7～1.5 倍。"""
+        if real and estimate:
+            r = min(1.5, max(0.7, real / estimate))
+            self.tok_ratio = r if self._tok_measured == 0 else (self.tok_ratio * 2 + r) / 3
+            self._tok_measured += 1
+
+    def _calibrate_from_turns(self, last: int = 5) -> None:
+        """讀檔後用最近幾回合記下的實際 token 數重算校正係數（係數本身不存檔），讀檔後的前幾回合才不會高估而提早裁內容。"""
+        for t in self.turns[-last:]:
+            st = t.get("narrate_stats") or {}
+            self._calibrate((st.get("prompt_tokens") or 0) + (st.get("cached_tokens") or 0), t.get("prompt_estimate"))
 
     def _reply_tokens(self, ending: bool) -> int:
         """說書人回應的 max_tokens：結局回合寫得比較長；平常依字數上限設軟上限（中文大約一字一 token，留五成餘裕）。"""
@@ -296,27 +307,33 @@ class Game:
         if len(self.turns) < 2:
             raise InvalidAction("還沒有可以重寫的回合")
         last = self.turns.pop()
+        before = copy.deepcopy(self.state)
+        new = dict(last)
         try:
-            new = dict(last)
+            # 舊敘事偵測到的新事物：沒互動過的跟著舊敘事一起拿掉。先拿掉再寫，新的敘事才不會提到它們
+            gone = self._drop_turn_created(new)
             new["narration"] = self._narrate(new, on_token, stop)
         except BaseException:
+            self.state = before
             self.turns.append(last)
             raise
         self.turns.append(new)
+        if gone:
+            self._commit()   # new["state"] 和 last 共用；寫進最新快照
         self.redo_stack = []
         self.suggestions = []   # 舊建議是照舊敘事產生的
-        self._drop_turn_created(new)   # 舊敘事偵測到的新事物：沒互動過的跟著舊敘事一起拿掉
+        self._relay_section(new)   # 手動拋接：重寫時網頁版 AI 附上的節摘要
         return new
 
-    def _drop_turn_created(self, rec: dict) -> None:
+    def _drop_turn_created(self, rec: dict) -> list[str]:
+        """拿掉這一回合偵測到、還沒互動過的生成物（只改目前狀態，呼叫端負責寫進快照）。回傳拿掉的 id。"""
         gone = []
         for c in rec.pop("created", []):
             x = create.find(self.state, c["id"])
             if x and not x.get("touched"):
                 create.remove(self.scen, self.state, c["id"])
                 gone.append(c["id"])
-        if gone:
-            self._commit()
+        return gone
 
     def undo(self) -> dict | None:
         """撤回上一回合，狀態（含大事記）回到該回合開始前；涵蓋被撤回回合的摘要一併退回。"""
@@ -697,19 +714,21 @@ class Game:
             self.digest = mem.digest_of(self.sections, self.digest.get("early"))
         self.memory_log.append(f"第 {start}～{end - 1} 回合壓縮成第 {len(self.sections)} 節（手動拋接）")
 
-    def apply_reviews(self) -> list[dict]:
-        """套用還沒套用的節檢查（AI 判定、程式決定），結果寫回該節的 review。回傳實際的處理。"""
-        out = []
+    def _apply_reviews(self) -> list[tuple[dict, list[dict]]]:
+        """把還沒套用的節檢查（AI 判定、程式決定）套到目前狀態，回傳 [(review, 實際的處理)]。
+        只改狀態；回合成立後才由 _mark_reviews 寫回節的 review（回合取消時狀態還原，節也維持還沒套用）。"""
         with self._mem_lock:
             pending = [s["review"] for s in self.sections if s.get("review") and not s["review"].get("applied")]
+        out = []
         for rv in pending:
             ids = set(rv.get("verdicts", {}))
-            done = create.apply_review(self.scen, self.state, rv.get("verdicts", {}), only=ids) if ids else []
-            rv["created"], rv["applied"] = done, True
-            out += done
-        if out:
-            self._commit()
+            out.append((rv, create.apply_review(self.scen, self.state, rv.get("verdicts", {}), only=ids) if ids else []))
         return out
+
+    def _mark_reviews(self, reviewed: list[tuple[dict, list[dict]]], turn_index: int) -> None:
+        with self._mem_lock:
+            for rv, done in reviewed:
+                rv.update(created=done, applied=True, applied_at=turn_index)
 
     def wait_memory(self) -> None:
         t = self._mem_thread
@@ -796,5 +815,6 @@ class Game:
         g.upgraded_from = upgraded[0] if upgraded else None
         g.load_notes = ([CHANGED_PREFIX + "；".join(notes)] if notes else []) + list(scen.disabled)
         g.game_id = data.get("game_id") or g.game_id
+        g._calibrate_from_turns()
         return g
 

@@ -311,6 +311,35 @@ def reconcile(scen: Scenario, state: dict) -> list[str]:
         if not isinstance(state.get(key), type(empty)):
             state[key] = empty
     state.setdefault("custom_card", None)
+    if _reconcile_created(scen, state, start_loc):
+        notes.append(f"有些 AI 新增的事物連著已刪除的地點，改連到「{locs[start_loc].get('name', start_loc)}」")
     ids = {x["id"] for x in state["created"]} | set(scen.characters) | set(locs) | set(cat)
     state["aliases"] = {k: v for k, v in state["aliases"].items() if k in ids}
     return notes
+
+
+def _reconcile_created(scen: Scenario, state: dict, start_loc: str) -> bool:
+    """AI 新增的事物指向已經刪掉的地點時（新地點連過去的地方、它自己的出口、人物的行程、放置的地點），
+    改指向開場地點，重新疊上。否則走那個出口、依行程找人物時會找不到地點。回傳有沒有改。"""
+    import game_create as create
+    locs = scen.locations   # 已經疊上這份狀態的 AI 地點
+    changed = False
+    for x in state.get("created", []):
+        d = x.get("def") or {}
+        if x.get("place") is not None and x["place"] not in locs:
+            x["place"], changed = start_loc, True
+        if x["kind"] == "location":
+            link = x.setdefault("link", {})
+            if link.get("from") not in locs or link.get("from") == x["id"]:
+                link["from"], changed = start_loc, True
+            exits = [e for e in d.get("exits") or [] if isinstance(e, dict) and e.get("to") in locs]
+            if len(exits) != len(d.get("exits") or []) or not exits:
+                d["exits"] = exits or [{"to": link["from"], **{k: link[k] for k in ("time", "ticks") if k in link}}]
+                changed = True
+        elif x["kind"] == "character":
+            sch = d.get("schedule") or {}
+            if sch.get("default") not in locs and sch.get("default") != "away":
+                d.setdefault("schedule", {})["default"], changed = start_loc, True
+    if changed:
+        create.sync(scen, state)
+    return changed

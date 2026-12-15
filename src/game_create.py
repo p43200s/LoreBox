@@ -215,9 +215,17 @@ def _all_ids(scen: Scenario) -> set[str]:
             | {q["id"] for q in scen.quests} | set(scen.objects))
 
 
-def _new_id(scen: Scenario, name: str) -> str:
+def _traces(state: dict) -> set[str]:
+    """移除了的生成物可能還留在狀態裡的 id（撿走的環境物、玩家改過的人物卡、擊敗數、關係）：新生成物不重用，
+    否則同名再出現時會接收到舊的紀錄（例如物品被當成已經撿走而不出現）。"""
+    out = set(state.get("taken", [])) | set((state.get("overrides") or {}).get("cards", {}))
+    out |= set(state.get("kills", {})) | set(state.get("rel", {}))
+    return out | {t[:-2] for t in state.get("taken", []) if isinstance(t, str) and t.endswith("_物")}
+
+
+def _new_id(scen: Scenario, name: str, state: dict | None = None) -> str:
     base = PREFIX + make_id(name)
-    used = _all_ids(scen)
+    used = _all_ids(scen) | (_traces(state) if state else set())
     out, i = base, 1
     while out in used:
         i += 1
@@ -259,7 +267,7 @@ def create_entity(scen: Scenario, state: dict, kind: str, fields: dict) -> dict:
     name = _text(fields, "name", NAME_MAX, required=True)
     if name in _all_names(scen):
         raise CreateError(f"已經有叫「{name}」的人物、物品、地點或任務")
-    eid = _new_id(scen, name)
+    eid = _new_id(scen, name, state)
     here = state["location"]
     entry = {"id": eid, "kind": kind, "place": here, "touched": False, "reviewed": False, "turn": state["turn"]}
     entry.update(globals()[f"_make_{kind}"](scen, state, s, eid, name, fields))
@@ -290,7 +298,7 @@ def _make_character(scen, state, s, eid, name, fields) -> dict:
             card[g] = dict(t[g])
     fac = fields.get("faction")
     if fac:
-        if fac not in scen.factions:
+        if not isinstance(fac, str) or fac not in scen.factions:
             raise CreateError(f"沒有陣營「{fac}」")
         card["factions"] = [fac]
     elif t.get("factions"):
@@ -330,7 +338,7 @@ def _make_quest(scen, state, s, eid, name, fields) -> dict:
     q = {"id": eid, "name": name, "desc": _text(fields, "desc"), "start": False, "offer": True}
     giver = fields.get("giver")
     if giver:
-        if giver not in scen.characters:
+        if not isinstance(giver, str) or giver not in scen.characters:
             raise CreateError(f"委託人「{giver}」不是人物")
         q["giver"] = giver
     stages = fields.get("stages")
@@ -338,7 +346,7 @@ def _make_quest(scen, state, s, eid, name, fields) -> dict:
         raise CreateError("stages（階段）至少要有一個")
     clean = []
     for st in stages[:5]:
-        if not isinstance(st, dict) or st.get("type", "custom") == "custom":
+        if not isinstance(st, dict) or not isinstance(st.get("type"), str) or st["type"] == "custom":
             raise CreateError("AI 新增的任務只能用 reach、deliver、talk、defeat、relation、time 這些類型")
         allowed = set(quests.STAGE_TYPES[st["type"]][0] + quests.STAGE_TYPES[st["type"]][1]) | {"type", "text"} \
             if st["type"] in quests.STAGE_TYPES else {"type"}

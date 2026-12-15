@@ -174,6 +174,49 @@ class CreateTests(unittest.TestCase):
         world = (self.data / "worlds" / W)
         self.assertFalse(any("ai_" in p.name or "老漁夫" in p.read_text(encoding="utf-8") for p in world.iterdir()))
 
+    def test_removed_id_not_reused(self):
+        """0.11.1：移除後同名再出現時換新 ID，不接收舊的紀錄（例如被當成已經撿走）。"""
+        iid = self.g.create_entity("item", {"name": "苦艾草", "archetype": "藥草"})["id"]
+        self.play("撿起", f"object:{iid}_物")
+        self.g.remove_created(iid)
+        again = self.g.create_entity("item", {"name": "苦艾草", "archetype": "藥草"})["id"]
+        self.assertNotEqual(again, iid)
+        self.assertIn(f"object:{again}_物", self.opts("撿起"))
+        with self.assertRaises(InvalidAction):
+            self.g.create_entity("character", {"name": "怪人", "faction": ["王國"]})   # 清單不是陣營 id：拒絕而不是出錯
+
+    def test_auto_reverse_exit_has_no_desc(self):
+        """0.11.1：出口描述是單向的，自動補上的反向出口不沿用（否則走回去時寫成「推開酒館大門走到廣場」）。"""
+        import game_geo as geo
+        lid = self.g.create_entity("location", {"name": "河邊小屋"})["id"]   # AI 地點只寫了回去的出口
+        here = create.find(self.st, lid)["link"]["from"]
+        self.scen.locations[lid]["exits"][0]["desc"] = "推開木門走出去"
+        hl = self.scen.locations[here]
+        hl["exits"] = [x for x in hl["exits"] if x.get("to") != lid]   # 只留單邊，另一邊靠自動補上
+        self.scen.__dict__.pop("_edges", None)
+        table = geo.edges(self.scen)
+        self.assertEqual(table[lid][here]["desc"], "推開木門走出去")
+        self.assertTrue(table[here][lid]["auto"])
+        self.assertNotIn("desc", table[here][lid])
+
+    def test_reconcile_deleted_location(self):
+        """0.11.1：AI 新增的地點、人物連著已刪除的地點時，讀檔改連到開場地點，不會在移動或排行程時出錯。"""
+        lid = self.g.create_entity("location", {"name": "河邊小屋"})["id"]
+        cid = self.g.create_entity("character", {"name": "老漁夫"})["id"]
+        loc, npc = create.find(self.st, lid), create.find(self.st, cid)
+        loc["link"]["from"] = "不存在的地點"
+        loc["def"]["exits"] = [{"to": "不存在的地點"}]
+        npc["def"]["schedule"]["default"] = "不存在的地點"
+        self.g._commit()
+        path = self.g.save(self.data / "saves" / f"{SID}__t.json")
+        g2 = Game.load(path, self.data, None, appinfo.default_config())
+        start = g2.scen.meta["start"]["location"]
+        self.assertEqual([x["to"] for x in g2.scen.locations[lid]["exits"]], [start])
+        self.assertTrue(any(x.get("to") == lid for x in g2.scen.locations[start].get("exits", [])))
+        self.assertEqual(g2.scen.characters[cid]["schedule"]["default"], start)
+        self.assertTrue(any("已刪除的地點" in n for n in g2.load_notes))
+        g2.play("x", lambda t: None, forced={"action": "等待", "target": "here"})
+
     def test_review(self):
         a = self.g.create_entity("character", {"name": "老漁夫"})["id"]
         b = self.g.create_entity("character", {"name": "船夫"})["id"]

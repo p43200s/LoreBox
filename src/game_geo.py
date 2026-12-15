@@ -51,7 +51,8 @@ def edges(scen: Scenario) -> dict[str, dict[str, dict]]:
         for ex in loc.get("exits") or []:
             back = table.get(ex["to"])
             if back is not None and not ex.get("oneway") and lid not in back:
-                back[lid] = {"to": lid, **{k: ex[k] for k in ("time", "ticks", "desc") if k in ex}, "auto": True}
+                # 描述是單向的（「推開酒館大門」反過來走就不對），自動補上的反向出口只沿用耗時
+                back[lid] = {"to": lid, **{k: ex[k] for k in ("time", "ticks") if k in ex}, "auto": True}
     scen._edges = table
     return table
 

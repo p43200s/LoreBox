@@ -236,7 +236,7 @@ class WorkshopTests(unittest.TestCase):
         # 範本是 data\worlds\赤焰龍谷 的副本：世界改了要重新產生（tool_make_template.py 赤焰龍谷）
         text = tpl.make_template(_paths.DATA / "worlds" / W)
         self.assertEqual(tpl.load(W)["files"], __import__("ast").literal_eval(text)["files"],
-                         "tpl_赤焰龍谷.py 和世界不同：執行 bin\python\python.exe -I -B src\tool_make_template.py 赤焰龍谷")
+                         r"tpl_赤焰龍谷.py 和世界不同：執行 bin\python\python.exe -I -B src\tool_make_template.py 赤焰龍谷")
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "tpl_壞.py").write_text("{'files': {'world.json': {}, '../x.json': {}}}", encoding="utf-8")
             (Path(d) / "tpl_程式.py").write_text("__import__('os').system('echo')", encoding="utf-8")

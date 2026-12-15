@@ -275,8 +275,9 @@ def add_kill(state: dict, key: str) -> None:
 def _threshold(scen: Scenario, stage: dict) -> float:
     if "value" in stage:
         return stage["value"]
-    sd = scen.relation_defs[stage["stat"]]
-    return next(v for v, label in sd.get("tiers", []) if label == stage["tier"])
+    # AI 新增的任務只存在存檔，世界改過後關係值或分級可能已經不在：當作達不到，不讓回合出錯
+    sd = scen.relation_defs.get(stage.get("stat")) or {}
+    return next((v for v, label in sd.get("tiers", []) if label == stage.get("tier")), float("inf"))
 
 
 def _stage_met(scen: Scenario, state: dict, q: dict, st: dict, stage: dict, crossed: list[str],

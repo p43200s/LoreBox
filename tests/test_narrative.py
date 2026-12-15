@@ -448,6 +448,80 @@ class SectionTests(unittest.TestCase):
         self.assertLess(md.index(g.sections[0]["title"]), md.index(g.sections[1]["title"]))
         self.assertIn("【" + g.sections[1]["title"] + "】", game_export.render(g.scen, g.state, g.turns, "txt", sections=g.sections))
 
+    def _poet_dropped_by_review(self):
+        g = self.game
+        g.play("", lambda t: None, forced=self.forced())
+        g.llm = FakeJsonLLM({"characters": [{"name": "流浪詩人卡洛", "gender": "", "brief": "", "desc": {}}],
+                             "items": [], "locations": [], "quests": []})
+        poet = g.after_turn(suggest=False)["created"][0]["id"]
+        g.llm = None
+        g.play("", lambda t: None, forced=self.forced())
+        g.play("", lambda t: None, forced=self.forced())
+        g.llm = FakeJsonLLM(
+            {"summary": "第一節", "threads_resolved": [], "threads_new": [], "errors": []},
+            {"summary": "第二節", "threads_resolved": [], "threads_new": [],
+             "created": [{"id": poet, "verdict": "drop", "into": ""}], "errors": []})
+        g._maybe_summarize(); g.wait_memory()
+        g._maybe_summarize(); g.wait_memory()
+        g.llm = None
+        return poet
+
+    def test_review_follows_its_turn(self):
+        """0.11.1：節檢查的處理屬於套用它的那一回合：回合取消時不套用、不清重做；撤回那一回合時生成物回來，下一回合重新套用。"""
+        import game_create as create
+        g = self.game
+        poet = self._poet_dropped_by_review()
+
+        def boom(*a, **k):
+            raise LLMError("模型出錯")
+        g._narrate, orig = boom, g._narrate
+        with self.assertRaises(LLMError):
+            g.play("", lambda t: None, forced=self.forced())                       # 回合不成立：不套用
+        g._narrate = orig
+        self.assertIn(poet, g.state["npcs"])
+        self.assertFalse(g.sections[1]["review"]["applied"])
+        g.play("", lambda t: None, forced=self.forced())
+        self.assertNotIn(poet, g.state["npcs"])
+        self.assertEqual(g.sections[1]["review"]["applied_at"], len(g.turns) - 1)
+        g.undo()                                                                   # 撤回套用的那一回合
+        self.assertIn(poet, g.state["npcs"])
+        self.assertFalse(g.sections[1]["review"]["applied"])
+        self.assertFalse(create.find(g.state, poet)["reviewed"])
+        g.redo()                                                                   # 重做：回到套用後
+        self.assertNotIn(poet, g.state["npcs"])
+        self.assertTrue(g.sections[1]["review"]["applied"])
+        g.undo()
+        g.play("", lambda t: None, forced=self.forced())                           # 下一回合重新套用
+        self.assertNotIn(poet, g.state["npcs"])
+        self.assertTrue(g.sections[1]["review"]["applied"])
+
+    def test_reroll_drops_created_before_narrating(self):
+        """0.11.1：重寫敘事先拿掉沒互動過的新事物再寫，新的敘事看不到它；重寫失敗時一起還原。"""
+        g = self.game
+        g.play("", lambda t: None, forced=self.forced())
+        g.llm = FakeJsonLLM({"characters": [{"name": "流浪詩人卡洛", "gender": "", "brief": "", "desc": {}}],
+                             "items": [], "locations": [], "quests": []})
+        poet = g.after_turn(suggest=False)["created"][0]["id"]
+        seen = {}
+
+        class LLM(FakeJsonLLM):
+            def stream(self, msgs, sampling, on_token, stop=None):
+                seen["prompt"] = "\n".join(m["content"] for m in msgs)
+                if seen.get("fail"):
+                    raise LLMError("模型出錯")
+                return "重寫的故事。"
+        g.llm = LLM()
+        seen["fail"] = True
+        with self.assertRaises(LLMError):
+            g.reroll(lambda t: None)
+        self.assertIn(poet, g.state["npcs"])
+        self.assertTrue(g.turns[-1].get("created"))
+        seen["fail"] = False
+        g.reroll(lambda t: None)
+        self.assertNotIn("流浪詩人卡洛", seen["prompt"])
+        self.assertNotIn(poet, g.state["npcs"])
+        self.assertNotIn(poet, g.turns[-1]["state"]["npcs"])
+
     def test_foreshadow_and_length(self):
         from game_prompts import trim_to_sentence
         g = self.game
@@ -566,6 +640,12 @@ class SmallGpuTests(unittest.TestCase):
         self.assertAlmostEqual(g.tok_ratio, 0.8, places=2)
         self.assertEqual(g.prompt_budget(), int(g.cfg["server"]["ctx_size"]) - g._reply_tokens(False) - 512)
         self.assertLess(g._reply_tokens(False), g._reply_tokens(True))                 # 結局回合留比較多
+        import tempfile                                                                # 0.11.1：讀檔後從回合紀錄重算
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            g.save(Path(d) / "s.json")
+            g2 = Game.load(Path(d) / "s.json", _paths.DATA, None, self.cfg)
+        self.assertAlmostEqual(g2.tok_ratio, 0.8, places=2)
 
     def test_over_budget_compresses_early(self):
         g = self.game
