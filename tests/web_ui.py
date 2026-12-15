@@ -477,6 +477,53 @@ class WebUITests(unittest.TestCase):
         self.api_new()
         self.no_errors(p)
 
+    def test_4g_quests_trade_created(self):
+        """0.11.0：側欄的任務（接下委託）、人物選單的「交易…」視窗、本局新增的「新」標記與移除、詳細資訊的商店。"""
+        api = self.srv.api
+        g = "document.querySelector('#scr-game')"
+        ready = f"{g}.querySelector('#player-name').textContent"
+        api("/api/new", {"scenario": _paths.SID})
+        api("/api/summon", {"npc": "巴林"})
+        api("/api/turn", {"action": "等待", "target": "here"})
+        made = api("/api/create", {"kind": "character", "fields": {"name": "流浪詩人卡洛", "brief": "背著魯特琴的旅人"}})
+        cid = made["created"]["id"]
+        self.go("menu")
+        p = self.go("game")
+        p.wait(f"{ready} && {g}.querySelector('#npcs [data-ref=\"npc:巴林\"]')", 20)
+        # 任務：可接的委託有「接下」，按了變成「取消接下」
+        quests = f"{g}.querySelector('[data-panel=\"quests\"]')"
+        self.assertFalse(p.js(f"{quests}.hidden"))
+        self.assertIn("巴林的酒", p.js(f"{g}.querySelector('#quests').textContent"))
+        accept = f"[...{g}.querySelectorAll('#quests button')].find(b => b.textContent === '接下')"
+        p.wait(f"{accept} && !{accept}.disabled", 10)
+        p.js(f"{accept}.click()")
+        p.wait(f"[...{g}.querySelectorAll('#quests button')].some(b => b.textContent === '取消接下')", 10)
+        p.screenshot(SHOTS / "15_quests.png")
+        # 本局新增：面板列出、名稱帶「新」標記、可以移除
+        self.assertFalse(p.js(f"{g}.querySelector('[data-panel=\"created\"]').hidden"))
+        self.assertIn("流浪詩人卡洛", p.js(f"{g}.querySelector('#created').textContent"))
+        self.assertTrue(p.js(f"[...{g}.querySelectorAll('#col-right [data-ref$=\":{cid}\"]')].every(n => n.classList.contains('is-new'))"))
+        # 交易：巴林的選單有「交易…」，視窗分成購買、出售……
+        p.click('#scr-game #npcs [data-ref="npc:巴林"]')
+        p.wait(f"!{g}.querySelector('#menu-pop').hidden")
+        p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item')].find(b => b.textContent === '交易…').click()")
+        p.wait(f"{g}.querySelector('#dlg-trade').open", 5)
+        body = p.js(f"{g}.querySelector('#dlg-trade').textContent")
+        self.assertIn("金幣", body)
+        self.assertIn("出售", body)
+        p.screenshot(SHOTS / "16_trade.png")
+        p.js(f"{g}.querySelector('#dlg-trade').close()")
+        # 詳細資訊：巴林的商店
+        p.click('#scr-game #npcs [data-ref="npc:巴林"]')
+        p.wait(f"{g}.querySelector('#menu-pop .pop-item.extra')")
+        p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item.extra')].find(b => b.textContent.startsWith('詳細資訊')).click()")
+        p.wait(f"{g}.querySelector('#dlg-card').open && {g}.querySelector('#card-body').textContent.includes('精鋼長劍')", 5)
+        p.js(f"{g}.querySelector('#dlg-card').close()")
+        p.js(f"[...{g}.querySelectorAll('#created button')].find(b => b.textContent === '移除').click()")
+        p.wait(f"{g}.querySelector('[data-panel=\"created\"]').hidden", 10)
+        self.api_new()
+        self.no_errors(p)
+
     def api_new(self):
         """把測試改過的局面換掉（人物簡介、排隊）：開新局。"""
         self.srv.api("/api/new", {})

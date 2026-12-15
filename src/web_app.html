@@ -113,6 +113,15 @@
           <h3 class="phead"><span id="here-name" class="ref" data-ref="here" title="點一下看看這裡能做什麼"></span> <small id="here-meta"></small></h3>
           <div id="here-desc" class="small"></div>
           <div id="here-things" class="refs"></div>
+          <div id="here-drops" class="small" hidden></div>
+        </section>
+        <section class="panel" data-panel="quests" hidden>
+          <h3 class="phead" data-info="可以接的委託、進行中的任務（目前階段與期限）、已經完成或失敗的任務。接下與放棄都在下一回合開始時生效，送出前可以取消。">任務 <small id="quest-info"></small></h3>
+          <div id="quests"></div>
+        </section>
+        <section class="panel" data-panel="created" hidden>
+          <h3 class="phead" data-info="說書人在這一局新增的人物、物品、地點與任務，只存在這一局的存檔。沒有互動過的會在節檢查時由程式決定要不要留下；不想要的可以直接移除（撤回仍然有效）。">本局新增 <small id="created-info"></small></h3>
+          <div id="created"></div>
         </section>
         <section class="panel" data-panel="memory">
           <h3 class="phead">記憶 <small id="memory-info"></small></h3>
@@ -214,6 +223,14 @@
     <label>出場方式（選填）<input id="summon-reason" maxlength="100" placeholder="例如：巧遇、找上門、緊急救援、暗中偷襲"></label>
     <div id="summon-quick" class="row small"><button type="button">巧遇</button><button type="button">找上門</button><button type="button">緊急救援</button><button type="button">暗中偷襲</button></div>
     <div class="dlg-btns"><button type="button" value="close">取消</button><button type="button" id="summon-ok" class="primary">安排</button></div>
+  </dialog>
+
+  <!-- 交易：在場人物的商店與身上的東西。選了就當作這一回合的行動送出 -->
+  <dialog id="dlg-trade" class="big">
+    <h3 id="trade-title">交易</h3>
+    <p id="trade-money" class="small"></p>
+    <div id="trade-body"></div>
+    <div class="dlg-btns"><button type="button" value="close">關閉</button></div>
   </dialog>
 
   <!-- 詳細資訊：預設唯讀；按「修改」才變成輸入欄，「儲存」或「取消」回到唯讀 -->

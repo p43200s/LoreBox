@@ -161,6 +161,13 @@ class ServerTests(unittest.TestCase):
         give = next(a for a in st["actions"] if a["builtin"] == "give")
         self.assertTrue(all(t["ref"].startswith("offer:") for t in give["targets"]))
         self.assertIn("（給", give["targets"][0]["name"])
+        # 0.11.0：主角的錢、這裡留下的東西、人物的商店（售價、庫存）
+        self.assertEqual(st["player"]["money"]["name"], "金幣")
+        self.assertEqual(st["drops"], [])
+        c = self.api("/api/card?id=" + urllib.parse.quote("巴林"))
+        self.assertEqual([x["name"] for x in c["shop"]], ["精鋼長劍", "矮人圓盾", "治療藥水"])
+        self.assertTrue(all(isinstance(x["price"], int) for x in c["shop"]))
+        self.assertIsInstance(c["inv"], list)
 
     def test_a4_custom_protagonist_and_created(self):
         """自創主角開新局、人物卡匯出入；建立與移除 AI 新增事物。"""

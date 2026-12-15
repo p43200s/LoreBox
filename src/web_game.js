@@ -161,6 +161,14 @@ function openMenu(ref, anchor) {
         pop.append(c);
       }
     }
+    if (ref.startsWith("npc:") && tradeOptions(cid).length) {   // 交易：買賣、贈送、索取、偷竊
+      const b = el("button", "pop-item", "交易…");
+      b.type = "button";
+      b.title = "看看對方賣什麼、身上有什麼，或把東西賣給、送給對方";
+      b.disabled = !ready;
+      b.onclick = () => { closeMenu(); openTrade(cid); };
+      pop.append(b);
+    }
     const npc = ref.startsWith("npc:") && view.npcs.find((n) => n.id === cid);
     if (npc && (npc.temporary || npc.leaving)) {   // 臨時出場的人：下一回合開始時離開，不占回合
       const b = el("button", "pop-item extra", npc.leaving ? "取消目送離去" : "目送離去");
@@ -190,6 +198,138 @@ function openMenu(ref, anchor) {
   pop.hidden = false;
   LB.place(pop, anchor);   // 貼著被點的東西出現，整個留在視窗內
   pop.querySelector("button:not(:disabled)")?.focus();
+}
+
+// === 任務、本局新增、交易 ===
+
+const QUEST_ORDER = { active: 0, pending: 1, done: 2, failed: 3 };
+
+function renderQuests(v) {
+  const list = [...(v.quests || [])].sort((a, b) => QUEST_ORDER[a.status] - QUEST_ORDER[b.status]);
+  root.querySelector('[data-panel="quests"]').hidden = !list.length;
+  const active = list.filter((q) => q.status === "active").length;
+  $("#quest-info").textContent = list.length ? `進行中 ${active}` : "";
+  const off = busy || !!v.ending;
+  $("#quests").replaceChildren(...list.map((q) => {
+    const box = el("div", "quest " + q.status);
+    const head = el("div", "qhead");
+    head.append(el("b", null, q.name), el("span", "badge " + ({ done: "good", failed: "bad" }[q.status] || ""), q.status_label));
+    if (q.deadline) head.append(el("small", "qdeadline", "剩 " + q.deadline));
+    box.append(head);
+    if (q.giver) box.append(el("div", "small", "委託人：" + q.giver));
+    if (q.desc && q.status !== "done") box.append(el("div", "small", q.desc));
+    if (q.status === "active" || q.status === "done") {
+      const ul = el("ul", "qstages");
+      for (const st of q.stages) ul.append(el("li", st.done || q.status === "done" ? "done" : "now", st.text));
+      if (q.stages.length) box.append(ul);
+    }
+    const btn = (label, title, fn) => {
+      const b = el("button", "mini", label);
+      b.type = "button";
+      b.title = title;
+      b.disabled = off;
+      b.onclick = fn;
+      box.append(b);
+    };
+    if (q.offer) btn(q.accepting ? "取消接下" : "接下", "下一回合開始時接下這個任務，不占回合",
+      () => simple(q.accepting ? "/api/quest_accept_cancel" : "/api/quest_accept", { quest: q.id }));
+    else if (q.status === "active") btn(q.abandoning ? "取消放棄" : "放棄", "下一回合開始時放棄這個任務",
+      () => simple(q.abandoning ? "/api/quest_abandon_cancel" : "/api/quest_abandon", { quest: q.id }));
+    return box;
+  }));
+}
+
+function renderCreated(v) {
+  const list = v.created || [];
+  root.querySelector('[data-panel="created"]').hidden = !list.length;
+  $("#created-info").textContent = list.length ? `${list.length} 項` : "";
+  $("#created").replaceChildren(...list.map((c) => {
+    const row = el("div", "created-row");
+    const ref = { character: "npc", item: "item", location: "exit" }[c.kind];
+    const t = ref && (thing(`${ref}:${c.id}`) || (c.kind === "character" && thing(`absent:${c.id}`)));
+    row.append(t ? refNode("span", t.ref, c.name) : el("span", null, c.name),
+      el("small", null, c.kind_label + (c.touched ? "・互動過" : "") + (c.reviewed ? "・已檢查" : "")));
+    const b = el("button", "mini del", "移除");
+    b.type = "button";
+    b.title = "從這一局拿掉（撤回可以還原）";
+    b.disabled = busy;
+    b.onclick = () => removeCreated(c);
+    row.append(b);
+    return row;
+  }));
+}
+
+async function removeCreated(c) {
+  if (busy || !confirm(`從這一局移除${c.kind_label}「${c.name}」？\n（撤回上一回合可以還原）`)) return;
+  setBusy(true);
+  try {
+    const r = await api("/api/created_remove", { id: c.id });
+    view = r.view;
+    renderStory();
+    renderSide();
+    if (r.removed?.length) notice("已移除：" + r.removed.join("、"));
+  } catch (e) {
+    notice(e.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+// 側欄與故事裡屬於「本局新增」的名稱加上「新」標記
+function markNew() {
+  const ids = new Set((view.created || []).map((c) => c.id));
+  for (const n of root.querySelectorAll("#col-left [data-ref], #col-right [data-ref], #story [data-ref]")) {
+    const id = n.dataset.ref.slice(n.dataset.ref.indexOf(":") + 1);
+    n.classList.toggle("is-new", ids.has(id));
+  }
+}
+
+function renderDrops(v) {
+  const box = $("#here-drops");
+  box.hidden = !v.drops?.length;
+  box.textContent = v.drops?.length ? "留在這裡的東西：" + v.drops.map((d) => d.name + (d.count > 1 ? `×${d.count}` : "")).join("、")
+    + "（點地點名稱「搜刮」）" : "";
+}
+
+const TRADE_KINDS = [["buy", "購買"], ["sell", "出售"], ["give", "贈送"], ["ask", "索取"], ["steal", "偷竊"]];
+
+// 交易行動的對象 ware:<人物>.<物品>／offer:<人物>.<物品>：屬於這個人物的選項
+function tradeOptions(cid) {
+  const out = [];
+  for (const [b, label] of TRADE_KINDS) {
+    const a = view.actions.find((x) => x.builtin === b);
+    const ts = a ? a.targets.filter((t) => t.ref.slice(t.ref.indexOf(":") + 1).split(".")[0] === cid) : [];
+    if (ts.length) out.push({ a, label, targets: ts });
+  }
+  return out;
+}
+
+function openTrade(cid) {
+  const n = view.npcs.find((x) => x.id === cid);
+  const groups = tradeOptions(cid);
+  $("#trade-title").textContent = `交易：${n ? n.name : cid}`;
+  const m = view.player.money;
+  $("#trade-money").textContent = m ? `你身上有 ${m.count} ${m.name}。選一項就當作這一回合的行動送出。`
+    : "這個世界沒有貨幣，只能贈送、索取或偷竊。選一項就當作這一回合的行動送出。";
+  const ready = ["ready", "offline"].includes(view.engine.state) && !busy && !view.ending;
+  $("#trade-body").replaceChildren(...(groups.length ? groups.map(({ a, label, targets }) => {
+    const sec = el("section", "trade-sec");
+    const h = el("h4", null, label);
+    if (a.hint) h.title = a.hint;
+    sec.append(h);
+    const list = el("div", "trade-list");
+    for (const t of targets) {
+      const b = el("button", "trade-opt", t.name);
+      b.type = "button";
+      b.disabled = !ready;
+      addChance(b, t);
+      b.onclick = () => { $("#dlg-trade").close(); act(a, t, `${a.name}：${t.name}`); };
+      list.append(b);
+    }
+    sec.append(list);
+    return sec;
+  }) : [el("p", "small", "現在沒有可以交易的東西。")]));
+  $("#dlg-trade").showModal();
 }
 
 // === 戰鬥 ===
@@ -401,6 +541,12 @@ function renderSep(node, at, prev) {
     el("span", cls(prev && prev.loc_id === at.loc_id, prev && prev.loc_id !== at.loc_id), at.loc), " ──");
 }
 
+// 回合後整理時 AI 新增的事物：故事區那一回合底下一行小字，不跳視窗
+function renderNews(node, list) {
+  node.hidden = !list?.length;
+  node.textContent = list?.length ? "新登場：" + list.map((c) => c.name).join("、") : "";
+}
+
 function turnNode(t, prev) {
   const div = el("div", "turn");
   const sep = el("div", "sep");
@@ -408,9 +554,10 @@ function turnNode(t, prev) {
   if (t.turn > 0) div.append(el("div", "player", t.input));
   const verdict = el("div", "verdict");
   const narr = el("div", "narration");
+  const news = el("div", "news small");
   const debug = el("div");
-  div.append(verdict, narr, debug);
-  div._parts = { sep, verdict, narr, debug };
+  div.append(verdict, narr, news, debug);
+  div._parts = { sep, verdict, narr, news, debug };
   div._prevAt = prev || null;
   div._turn = t;
   fillTurn(div, t, false);
@@ -422,6 +569,7 @@ function fillTurn(div, t, link) {
   renderSep(div._parts.sep, t.at, div._prevAt);
   renderVerdict(div._parts.verdict, t);
   renderNarration(div._parts.narr, t.narration || "", link);
+  renderNews(div._parts.news, t.created);
   renderDebug(div._parts.debug, t);
 }
 
@@ -669,6 +817,9 @@ function renderSide() {
     if (list.length) parts.push(el("div", "small", title), ...list);
   }
   $("#here-things").replaceChildren(...parts);
+  renderDrops(v);
+  renderQuests(v);
+  renderCreated(v);
   const m = v.memory;
   $("#memory-info").textContent = `原文 ${m.window[0]}～${m.window[1]} 回合・摘要 ${m.summary_count} 次${m.busy ? "・整理中…" : ""}`
     + (m.error ? "・上次整理失敗，下回合重試" : "");
@@ -708,6 +859,7 @@ function renderSide() {
     return row;
   }) : [el("div", "small", "（所有人都在這裡）")]));
   renderSummons();
+  markNew();
 
   renderEngine(v.engine);
   renderSuggestions(v.suggestions);
@@ -757,7 +909,8 @@ function updateButtons() {
   $("#btn-suggest").disabled = busy || !llm || ended;
   $("#btn-suggest").hidden = view?.settings.suggestions === "off";
   for (const b of root.querySelectorAll("#suggestions button")) b.disabled = busy || !ready || ended;
-  for (const b of root.querySelectorAll("#pool button, #summons button")) b.disabled = busy || ended;
+  for (const b of root.querySelectorAll("#pool button, #summons button, #quests button")) b.disabled = busy || ended;
+  for (const b of root.querySelectorAll("#created button")) b.disabled = busy;
   $("#input").placeholder = ended ? "故事已經結束：可以撤回上一回合，或從主選單開新局"
     : llm ? "輸入你的行動或台詞（Enter 送出，Shift+Enter 換行）"
     : ready ? "離線模式：點人名、地點、物品選擇行動" : "等待模型載入…";
@@ -842,6 +995,9 @@ async function runStream(path, body, div) {
           break;
         case "suggestions":
           renderSuggestions(ev.options);
+          break;
+        case "created":
+          renderNews(div._parts.news, ev.items);
           break;
         case "notice":
           notice(ev.message);
@@ -1217,6 +1373,12 @@ function renderCard() {
   if (c.status.length) secs.push(cardSection("狀態", "status", [statGrid(c.status, c.path + ".status.")]));
   if (c.skills.length) secs.push(cardSection("技能", "skills", ownedGrid(c.skills, (s) => s.learned, c.path + ".skills.", "技能")));
   if (c.items) secs.push(cardSection("隨身物品", "items", ownedGrid(c.items, (i) => i.value > 0, "inv.", "物品")));
+  if (c.inv?.length) secs.push(cardSection("身上的東西", "npcinv",
+    [el("div", "small", c.inv.map((i) => i.name + (i.count > 1 ? `×${i.count}` : "")).join("、"))],
+    "看得到的物品（藏起來的不列）。可以從人物的選單「交易…」索取或偷竊。"));
+  if (c.shop?.length) secs.push(cardSection("商店", "shop",
+    [el("div", "small", c.shop.map((i) => `${i.name} ${i.price}` + (i.stock != null ? `（剩 ${i.stock}）` : "")).join("、"))],
+    "售價（沒有寫剩幾件的賣不完）。在場時從人物的選單「交易…」購買或出售。"));
   for (const r of c.rel || []) {
     const nodes = [statGrid(r.stats, `rel.${r.from}.${r.to}.`)];
     if (editing) {

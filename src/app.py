@@ -117,6 +117,7 @@ import game_cards  # noqa: E402
 from game_cards import CUSTOM_ID  # noqa: E402
 import game_create as create  # noqa: E402
 import game_quests as quests  # noqa: E402
+import game_trade as trade  # noqa: E402
 import game_combat as combat  # noqa: E402
 import game_export  # noqa: E402
 import game_geo as geo  # noqa: E402
@@ -307,6 +308,9 @@ def turn_view(rec: dict) -> dict:
         "facts": r.get("facts", []), "intent": rec.get("intent"), "lore": rec.get("lore", []),
         "stats": rec.get("narrate_stats"), "revealed": r.get("revealed_names", []),
         "trimmed": rec.get("trimmed", []), "prompt_estimate": rec.get("prompt_estimate"),
+        # 回合後整理時 AI 新增的事物（故事區那一回合底下的一行「新登場：…」）
+        "created": [{"id": c["id"], "name": c["name"], "kind": c["kind"],
+                     "kind_label": create.KIND_LABEL.get(c["kind"], "")} for c in rec.get("created", [])],
     }
 
 
@@ -869,6 +873,11 @@ class App:
         things = self.things()
         leg = {k: (s.get("legacy") or {}).get(k, "") for k in ("ending", "summary")}
         season = season_info(scen, s)
+        cat = items.catalog(scen)
+        cur = scen.trade.get("currency")
+        money = {"id": cur, "name": cat[cur]["name"], "count": s.get("inv", {}).get(cur, 0)} if cur in cat else None
+        drops = [{"id": i, "name": cat[i]["name"], "count": n}
+                 for i, n in trade.drops_here(s).items() if i in cat and n > 0]
         return {
             "scenario": {"id": scen.id, "name": scen.name},
             "time": time_text(scen, s), "clock": clock(scen, s),
@@ -878,7 +887,8 @@ class App:
             "environment": {"season": season["name"], "season_desc": season["desc"], "weather": current_weather(scen, s)},
             "player": {"id": pid, "name": s["player"]["name"], "status": stat_list(scen, "status", s["player"]["status"]),
                        "factions": faction_list(scen, s["player"].get("factions")),
-                       "items": [t for t in things if t["kind"] == "item"]},
+                       "items": [t for t in things if t["kind"] == "item"], "money": money},
+            "drops": drops,   # 這裡留下的東西（搜刮）
             "party": [{"id": c, "name": s["npcs"][c]["name"]} for c in party if c in s["npcs"]],
             "factions": [{"id": f["id"], "name": f["name"], "desc": f.get("desc", "")} for f in scen.factions.values()],
             "things": things,
@@ -945,6 +955,14 @@ class App:
             out.update(stance_fields(scen, s, cid, pid))
             out["party"] = cid in s.get("party", [])
             out["rel"] = [rel_pair(scen, s, cid, pid), rel_pair(scen, s, pid, cid)]
+            cat = items.catalog(scen)
+            # 身上的物品（隱藏的不列）與商店（售價、庫存）
+            out["inv"] = [{"id": i, "name": cat[i]["name"], "count": n} for i, n in (h.get("inv") or {}).items()
+                          if n > 0 and i in cat and not cat[i].get("hidden")]
+            stock = h.get("stock") or {}
+            out["shop"] = [{"id": e["item"], "name": cat[e["item"]]["name"],
+                            "price": trade.buy_price(scen, s, cid, e), "stock": stock.get(e["item"])}
+                           for e in scen.characters[cid].get("shop") or [] if e["item"] in cat]
         return out
 
     def edit_card(self, body: dict) -> dict:
