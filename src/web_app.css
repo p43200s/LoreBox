@@ -797,3 +797,14 @@ html[data-theme="dark"] { --tone-love: #e07aa3; --tone-plot: #7ba6e6; --tone-lif
 #scr-workshop #val-list .badge, #scr-workshop .badge { display: inline-block; font-size: 11px; border: 1px solid var(--line); border-radius: 8px; padding: 0 6px; margin-left: 6px; color: var(--muted); }
 #scr-workshop .badge.bad { color: var(--bad); border-color: var(--bad); }
 #scr-workshop .badge.warn { color: var(--mid); border-color: var(--mid); }
+#scr-workshop .ai-btn, #scr-workshop .cond-btn { padding: 0 5px; font-size: 11px; line-height: 1.4; color: var(--accent); border-color: var(--accent); }
+#scr-workshop #dlg-ai .row, #scr-workshop #dlg-cond .row { display: flex; gap: 6px; margin-bottom: 6px; align-items: center; }
+#scr-workshop #dlg-ai .row input { flex: 1; }
+#scr-workshop #dlg-ai textarea { width: 100%; }
+#scr-workshop .cond-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 4px; }
+#scr-workshop #cond-preview { font-family: var(--mono); word-break: break-all; }
+#scr-workshop .cond-row { flex-wrap: nowrap; }
+#scr-workshop .cond-row > select, #scr-workshop .cond-row > input { width: auto; min-width: 0; flex: 0 1 auto; margin: 0; }
+#scr-workshop .cond-row > input:not([type=number]) { flex: 1 1 auto; }
+#scr-workshop .cond-row > span { white-space: nowrap; font-size: 13px; }
+#scr-workshop #dlg-cond .row > select { width: auto; }

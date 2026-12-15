@@ -380,6 +380,28 @@
     </form>
   </dialog>
 
+  <!-- AI 草稿：先預覽，按「套用」才寫進欄位 -->
+  <dialog id="dlg-ai" class="long">
+    <h3 id="ai-title">AI 草稿</h3>
+    <div class="row"><input id="ai-idea" maxlength="200" placeholder="一句想法（選填），例如：表面和善、其實是間諜的旅店老闆"><button type="button" id="ai-go" class="primary">產生</button></div>
+    <textarea id="ai-preview" rows="10" placeholder="AI 草稿會出現在這裡，套用前可以修改"></textarea>
+    <p id="ai-note" class="small"></p>
+    <div class="btns"><button type="button" id="ai-close">關閉</button><button type="button" id="ai-apply" class="primary" disabled>套用</button></div>
+  </dialog>
+
+  <!-- 條件產生器 -->
+  <dialog id="dlg-cond" class="long">
+    <h3>條件產生器</h3>
+    <p id="cond-unknown" class="small" hidden>這個運算式比較複雜（有括號、混用「且」與「或」，或用了下拉選單沒有的寫法），請直接用文字編輯。</p>
+    <div id="cond-editor">
+      <div class="row small">以下條件 <select id="cond-join"><option value="and">全部成立（且）</option><option value="or">任一成立（或）</option></select></div>
+      <div id="cond-rows"></div>
+      <button type="button" id="cond-add" class="mini">＋ 加一條</button>
+      <p class="small">運算式：<code id="cond-preview"></code></p>
+    </div>
+    <div class="btns"><button type="button" id="cond-close">取消</button><button type="button" id="cond-ok" class="primary">套用</button></div>
+  </dialog>
+
   <dialog id="dlg-long" class="long">
     <form method="dialog">
       <h3 id="long-title"></h3>

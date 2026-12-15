@@ -228,6 +228,50 @@ def create(data_dir: Path, world: str, kind: str, name: str, scenario: str | Non
     return rel
 
 
+def create_locations(data_dir: Path, world: str, locs: list) -> list[str]:
+    """AI 從一句概念生成的一組地點（[{name, desc, indoor, exits: [名稱]}]）一次建檔，回傳新檔名。
+    出口只連到這一組裡的地點或世界已經有的地點（用名稱比對），而且在這一組之間補成雙向；
+    連到已有地點的出口只寫在新地點這一邊（已有的地點檔不動，要回程時創作者自己加）。撞名的地點略過。"""
+    if not isinstance(locs, list) or not locs:
+        raise WorkshopError("沒有要建立的地點")
+    root = world_dir(data_dir, world)
+    have = {}
+    for p in root.glob("loc_*.json"):
+        try:
+            have[str(_read(p).get("name", ""))] = p.stem[4:]
+        except WorkshopError:
+            continue
+    new: dict[str, dict] = {}
+    for x in locs:
+        name = str((x or {}).get("name", "")).strip() if isinstance(x, dict) else ""
+        if not name or name in have or name in new:
+            continue
+        eid = make_id(name)
+        if not eid or (root / file_name("location", None, eid)).exists() or any(d["id"] == eid for d in new.values()):
+            continue
+        new[name] = {"id": eid, "name": name, "desc": str(x.get("desc", "")).strip(),
+                     **({"indoor": x["indoor"]} if isinstance(x.get("indoor"), bool) else {}),
+                     "_to": [str(t).strip() for t in x.get("exits") or [] if isinstance(t, str)]}
+    if not new:
+        raise WorkshopError("這些地點的名稱都已經有了，或沒有可以當 ID 的文字")
+    links = {n: [] for n in new}
+    for n, d in new.items():
+        for t in d.pop("_to"):
+            target = new[t]["id"] if t in new else have.get(t)
+            if target and target != d["id"] and target not in links[n]:
+                links[n].append(target)
+            if t in new and new[n]["id"] not in links[t]:
+                links[t].append(new[n]["id"])
+    out = []
+    for n, d in new.items():
+        if links[n]:
+            d["exits"] = [{"to": t} for t in links[n]]
+        rel = file_name("location", None, d["id"])
+        write(data_dir, world, rel, d, create=True)
+        out.append(rel)
+    return out
+
+
 def delete(data_dir: Path, world: str, rel: str) -> None:
     p, info = _resolve(data_dir, world, rel)
     if info["kind"] not in ENTITY_KINDS:

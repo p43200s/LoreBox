@@ -149,6 +149,21 @@ class WorkshopTests(unittest.TestCase):
         v = workshop.validate(self.data, W)
         self.assertEqual(next(x for x in v["errors"] if x["file"] == "world.json")["effect"], "fatal")
 
+    def test_create_locations(self):
+        """0.11.0：AI 生成的一組地點一次建檔：出口在這一組之間補成雙向，連到已有地點的只寫在新地點；撞名的略過。"""
+        made = workshop.create_locations(self.data, W, [
+            {"name": "沙之古城", "desc": "被沙暴掩埋的古城", "indoor": False, "exits": ["地底墓穴", "村莊廣場"]},
+            {"name": "地底墓穴", "desc": "陰冷的墓穴", "indoor": True, "exits": []},
+            {"name": "橡木酒館", "desc": "撞名", "exits": []}])
+        self.assertEqual(made, ["loc_沙之古城.json", "loc_地底墓穴.json"])
+        city = workshop.read(self.data, W, "loc_沙之古城.json")["data"]
+        self.assertEqual([e["to"] for e in city["exits"]], ["地底墓穴", "村莊廣場"])
+        tomb = workshop.read(self.data, W, "loc_地底墓穴.json")["data"]
+        self.assertEqual(([e["to"] for e in tomb["exits"]], tomb["indoor"]), (["沙之古城"], True))
+        self.assertTrue(workshop.validate(self.data, W)["ok"])
+        with self.assertRaises(workshop.WorkshopError):
+            workshop.create_locations(self.data, W, [{"name": "橡木酒館"}])
+
     def test_read_write_roundtrip(self):
         r = workshop.read(self.data, W, "chr_莉莉絲.json")
         self.assertTrue(r["exists"])

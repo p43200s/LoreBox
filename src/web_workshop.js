@@ -694,6 +694,8 @@ const Forms = (() => {
       let input = null;
       const kind = exprKind(f);
       if (kind && hooks.names) label.append(" ", hooks.names(() => input, kind));
+      if (kind === "expr" && hooks.cond && !f.readonly && /(^|\.)(when|requires|fail_when)$/.test(f.key || "")) label.append(" ", hooks.cond(() => input));
+      if (f.ai && hooks.ai && !f.readonly) label.append(" ", hooks.ai(() => input, f));
       row.append(label);
       if (wide) {
         const t = (f.type === "table" ? table : stances)(f, work, changed);
@@ -769,7 +771,8 @@ const Editors = (() => {
         : "世界設定還沒有定義這類欄位。" }];
     for (const f of defs) {
       out.push({ key: `${key}.${idOf(f)}`, label: f.name || idOf(f), type: f.multiline ? "textarea" : "text",
-        rows: 4, note: f.ai === false ? "不會送給說書人" : "" });
+        rows: 4, note: f.ai === false ? "不會送給說書人" : "",
+        ai: kind === "character" && f.ai !== false ? { kind: "character", pick: `desc.${idOf(f)}` } : undefined });
     }
     return out;
   }
@@ -875,7 +878,7 @@ const Editors = (() => {
       { type: "section", label: "基本", tab: "world" },
       { key: "name", label: "世界名稱", optional: false },
       { key: "description", label: "簡介", type: "textarea", rows: 2, note: "顯示在劇本清單，不給說書人" },
-      { key: "setting", label: "世界觀", type: "textarea", rows: 6, optional: false, note: "每回合都會給說書人" },
+      { key: "setting", label: "世界觀", type: "textarea", rows: 6, optional: false, note: "每回合都會給說書人", ai: { kind: "setting", pick: "setting" } },
 
       { type: "section", label: "說書人", tab: "world", note: "說書人（AI）寫故事的方式。劇本可以再覆寫。" },
       { key: "narration.style", label: "說書人口氣", type: "textarea", rows: 3 },
@@ -1076,7 +1079,7 @@ const Editors = (() => {
       { key: "gender", label: "性別" },
       { key: "age", label: "開場年齡", type: "int", note: "會隨遊戲中的年份增長" },
       birthdayField(ctx, { label: "生日", note: "用來在遊戲中增長年齡；沒寫時算新年第一天" }),
-      { key: "brief", label: "一行簡介", note: "人物多時，不在場或超過上限的人物只給說書人這一行" },
+      { key: "brief", label: "一行簡介", note: "人物多時，不在場或超過上限的人物只給說書人這一行", ai: { kind: "character", pick: "brief" } },
       { key: "minor", label: "配角", type: "bool", note: "不能當主角；不在場時不告訴說書人，在場時只給簡介與描述" },
       { key: "factions", label: "陣營", type: "multi", ordered: true, options: factionOpts(ctx),
         note: factionOpts(ctx).length ? "第一個勾的是主要陣營" : "世界設定還沒有陣營" },
@@ -1165,7 +1168,7 @@ const Editors = (() => {
         note: "玩家用這些說法也算是提到這個地點（判斷「要不要移動」時用）" },
       { key: "area", label: "區域", note: "例如：邊境荒野。目前只用於顯示與分組" },
       { key: "indoor", label: "室內／室外", type: "tri", yes: "室內", no: "室外" },
-      { key: "desc", label: "描述", type: "textarea", rows: 4, note: "避免寫特定時段的景象（例如「清晨霧最濃」），模型容易在其他時段照抄；特定時段的景象寫在下方「時段描述」" },
+      { key: "desc", label: "描述", type: "textarea", rows: 4, ai: { kind: "location", pick: "desc" }, note: "避免寫特定時段的景象（例如「清晨霧最濃」），模型容易在其他時段照抄；特定時段的景象寫在下方「時段描述」" },
       { key: "slot_desc", label: "時段描述", type: "table",
         note: "這個時段改用這段描述（例如深夜的酒館），沒寫的時段用上方的描述",
         keyed: { label: "時段", type: "select", options: slots(ctx).map((s) => [s, s]), scalar: true, width: "18%" },
@@ -1210,7 +1213,7 @@ const Editors = (() => {
       { type: "section", label: "基本", tab: "basic" },
       { key: "name", label: "劇本名稱", optional: false },
       { key: "description", label: "簡介", type: "textarea", rows: 2 },
-      { key: "opening", label: "開場白", type: "textarea", rows: 8, optional: false, note: "可用 {player.name} 等寫法" },
+      { key: "opening", label: "開場白", type: "textarea", rows: 8, optional: false, note: "可用 {player.name} 等寫法", ai: { kind: "opening", pick: "opening" } },
 
       { type: "section", label: "出場人物", tab: "cast",
         note: "列出要出場的世界人物；整個清單留空時，世界的所有人物都出場。劇本專屬人物一律出場。"
@@ -1331,7 +1334,7 @@ const Editors = (() => {
       { type: "section", label: "物品" },
       { key: "name", label: "名稱", optional: false },
       { key: "id", label: "ID（選填）", placeholder: "空白時從名稱產生", note: "運算式用 inv.<ID> 讀取持有數量；同 ID 的劇本物品會取代世界物品" },
-      { key: "desc", label: "描述", type: "textarea", rows: 2 },
+      { key: "desc", label: "描述", type: "textarea", rows: 2, ai: { kind: "item", pick: "desc" } },
       { key: "hidden", label: "不告訴說書人", type: "bool" },
       { key: "value", label: "價值", type: "int", note: "商店沒寫售價時用它，收購價也從它算" },
       ...useFields(),
@@ -1517,7 +1520,8 @@ const Editors = (() => {
       { key: "fact", label: "事實", type: "textarea", rows: 3 },
       { key: "chronicle", label: "記入大事記", type: "bool", default: true, note: "跨日這類例行事件應取消" },
       { key: "interrupt", label: "打斷長時間的行動", type: "bool", default: true, note: "等待、休息這類跨好幾個時段的行動遇到這個事件（有事實時）就停下來" },
-      { key: "hint", label: "劇情建議提示", type: "textarea", rows: 2, note: "玩家看不到；劇情建議用來引導玩家朝這個事件前進" },
+      { key: "hint", label: "劇情建議提示", type: "textarea", rows: 2, ai: { kind: "hint", pick: "hint" },
+        note: "玩家看不到；說書人會暗示這個方向（不說破），劇情建議也會引導玩家朝這個事件前進" },
     ],
   };
 
@@ -1608,7 +1612,7 @@ const Editors = (() => {
       relation: [npc, { key: "stat", label: "關係值", type: "select", options: sheetDefs(ctx, "relation").map(([id, sd]) => [id, sd.name || id]) },
         { key: "tier", label: "分級", note: "達到這個分級；或改填下面的數值" }, { key: "value", label: "或：數值達到", type: "value", expr: false }],
       time: [{ key: "slot", label: "時段", type: "select", options: slots(ctx).map((s) => [s, s]) }],
-      custom: [{ key: "when", label: "條件", mono: true }],
+      custom: [{ key: "when", label: "條件", mono: true, expr: true }],
     }[t] || [];
     return [...f, fx("effects", "完成這個階段時的效果"), { key: "fact", label: "完成時的事實", type: "textarea", rows: 2, tpl: true }];
   };
@@ -1636,7 +1640,7 @@ const Editors = (() => {
       { type: "section", label: "期限與失敗" },
       { key: "deadline.time", label: "期限（時段，從接下起算）", type: "int" },
       { key: "deadline.ticks", label: "期限（刻）", type: "int" },
-      { key: "fail_when", label: "失敗條件", mono: true, placeholder: "例如 not npcs.巴林.alive" },
+      { key: "fail_when", label: "失敗條件", mono: true, expr: true, placeholder: "例如 not npcs.巴林.alive" },
       { type: "section", label: "結果" },
       fx("effects", "完成時的效果（獎勵）"),
       { key: "fact", label: "完成時的事實", type: "textarea", rows: 2, tpl: true },
@@ -1900,6 +1904,280 @@ Forms.hooks.expr = ExprHelp.attach;
 Forms.hooks.names = ExprHelp.namesButton;
 Forms.hooks.long = ExprHelp.longButton;
 
+// === AI 輔助：欄位旁的「AI」按鈕。結果先放在預覽框（AI 草稿），按「套用」才寫進欄位（走一般的修改與撤銷） ===
+// 欄位定義寫 ai: {kind, pick}：kind 是生成器的類別（/api/generate），pick 是回應裡要用的欄位（desc.<id> 取描述欄位）
+
+const AIHelp = (() => {
+  const el = LB.el;
+  let target = null;   // {input, f}
+
+  function scenarioId() {
+    const w = curWorld();
+    const sid = S.doc?.scenario || w?.scenarios[0]?.id;
+    return sid ? `${S.world}.${sid}` : "";
+  }
+
+  // 給 AI 的參考：這個人物、地點、事件目前已經寫的文字（名稱、簡介、描述）
+  function context() {
+    const d = S.doc?.work;
+    if (!d || typeof d !== "object") return "";
+    const pick = (Array.isArray(d) ? d[S.doc.sel] : d) || {};
+    const parts = [];
+    for (const k of ["name", "brief", "desc", "text", "fact", "when"]) {
+      const v = pick[k];
+      if (typeof v === "string" && v.trim()) parts.push(`${k}：${v.trim()}`);
+      else if (v && typeof v === "object") for (const [x, t] of Object.entries(v)) if (typeof t === "string" && t.trim()) parts.push(`${x}：${t.trim()}`);
+    }
+    return parts.join("\n").slice(0, 1200);
+  }
+
+  function pickValue(fields, pick) {
+    const v = Forms.getPath(fields, pick);
+    if (Array.isArray(v)) return v.join("、");
+    return v == null ? "" : String(v);
+  }
+
+  function button(getInput, f) {
+    const b = el("button", "mini ai-btn", "AI");
+    b.type = "button";
+    b.title = "請 AI 寫一份草稿（先預覽，按「套用」才寫進來，可以撤銷）";
+    b.onclick = () => open(getInput(), f);
+    return b;
+  }
+
+  function open(input, f) {
+    if (!input) return;
+    target = { input, f };
+    $("#ai-title").textContent = `AI 草稿：${f.label}`;
+    $("#ai-idea").value = "";
+    $("#ai-preview").value = "";
+    $("#ai-note").textContent = scenarioId() ? "可以先寫一句想法，按「產生」。" : "這個世界還沒有劇本：先新增一個劇本才能使用 AI。";
+    $("#ai-apply").disabled = true;
+    $("#ai-go").disabled = !scenarioId();
+    $("#dlg-ai").showModal();
+    $("#ai-idea").focus();
+  }
+
+  async function go() {
+    const { f } = target;
+    $("#ai-go").disabled = true;
+    $("#ai-note").textContent = "AI 正在寫…（要等模型就緒）";
+    try {
+      const r = await api("/api/generate", { kind: f.ai.kind, scenario: scenarioId(), idea: $("#ai-idea").value.trim(), context: context() });
+      const v = pickValue(r.fields, f.ai.pick);
+      $("#ai-preview").value = v;
+      $("#ai-apply").disabled = !v;
+      $("#ai-note").textContent = v ? "這是 AI 草稿，可以先在框裡修改再套用。" + (r.notes?.length ? `（${r.notes.join("；")}）` : "")
+        : "AI 的回應裡沒有這個欄位，再試一次或換個想法。";
+    } catch (e) {
+      $("#ai-note").textContent = e.message;
+    } finally {
+      $("#ai-go").disabled = false;
+    }
+  }
+
+  function apply() {
+    const { input } = target;
+    input.value = $("#ai-preview").value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    $("#dlg-ai").close();
+  }
+
+  function bind() {
+    $("#ai-go").onclick = go;
+    $("#ai-apply").onclick = apply;
+    $("#ai-close").onclick = () => $("#dlg-ai").close();
+    $("#ai-idea").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+  }
+
+  return { button, bind, scenarioId };
+})();
+Forms.hooks.ai = AIHelp.button;
+
+// === 條件產生器：常用的條件用下拉組合，轉成運算式；看得懂的運算式可以切回下拉，看不懂的維持文字 ===
+
+const CondHelp = (() => {
+  const el = LB.el;
+  const TYPES = [["rel", "關係達到分級"], ["flag", "旗標成立"], ["noflag", "旗標不成立"], ["item", "持有物品"],
+    ["slot", "時段是"], ["quest", "任務狀態"], ["stage", "任務進行到第幾階段"]];
+  const QSTATUS = [["active", "進行中"], ["done", "已完成"], ["failed", "失敗"], ["pending", "還沒接下"]];
+  let input = null;
+  let rows = [];
+
+  const ident = (s) => /^[\p{L}_][\p{L}\p{N}_]*$/u.test(s);
+  const relDefs = () => (S.worldData?.sheet?.relation || []).filter((x) => x && (x.id || x.name));
+  const relId = (x) => x.id || x.name;
+  const tiersOf = (stat) => (relDefs().find((x) => relId(x) === stat)?.tiers || []).filter((t) => Array.isArray(t));
+  const slotsOf = () => (S.worldData?.calendar?.time_slots || []).map((s) => (Array.isArray(s) ? s[0] : s));
+
+  // 一條條件 → 運算式
+  function toExpr(r) {
+    switch (r.type) {
+      case "rel": { const t = tiersOf(r.stat).find((x) => x[1] === r.tier); return `npcs.${r.npc}.${r.stat} >= ${t ? t[0] : 0}`; }
+      case "flag": return `flags.${r.flag}`;
+      case "noflag": return `not flags.${r.flag}`;
+      case "item": return `inv.${r.item} >= ${r.count || 1}`;
+      case "slot": return `time.slot_name == '${r.slot}'`;
+      case "quest": return `quests.${r.quest}.status == '${r.status}'`;
+      case "stage": return `quests.${r.quest}.stage >= ${r.count || 0}`;
+    }
+    return "";
+  }
+
+  // 運算式 → 條件列（全部用同一個「且」或「或」連接、每一條都是上面的句型時才看得懂）；看不懂時回傳 null
+  function parse(src) {
+    const s = src.trim();
+    if (!s) return { join: "and", rows: [] };
+    const hasAnd = / and /.test(s), hasOr = / or /.test(s);
+    if ((hasAnd && hasOr) || /[()]/.test(s)) return null;
+    const join = hasOr ? "or" : "and";
+    const out = [];
+    for (const part of s.split(join === "or" ? / or / : / and /)) {
+      const p = part.trim();
+      let m;
+      if ((m = p.match(/^npcs\.([\p{L}\p{N}_]+)\.([\p{L}\p{N}_]+) >= (-?\d+(?:\.\d+)?)$/u))) {
+        const t = tiersOf(m[2]).find((x) => String(x[0]) === m[3]);
+        if (!t) return null;
+        out.push({ type: "rel", npc: m[1], stat: m[2], tier: t[1] });
+      } else if ((m = p.match(/^not flags\.([\p{L}\p{N}_]+)$/u))) out.push({ type: "noflag", flag: m[1] });
+      else if ((m = p.match(/^flags\.([\p{L}\p{N}_]+)$/u))) out.push({ type: "flag", flag: m[1] });
+      else if ((m = p.match(/^inv\.([\p{L}\p{N}_]+) >= (\d+)$/u))) out.push({ type: "item", item: m[1], count: Number(m[2]) });
+      else if ((m = p.match(/^time\.slot_name == '([^']+)'$/u))) out.push({ type: "slot", slot: m[1] });
+      else if ((m = p.match(/^quests\.([\p{L}\p{N}_]+)\.status == '(\w+)'$/u))) out.push({ type: "quest", quest: m[1], status: m[2] });
+      else if ((m = p.match(/^quests\.([\p{L}\p{N}_]+)\.stage >= (\d+)$/u))) out.push({ type: "stage", quest: m[1], count: Number(m[2]) });
+      else return null;
+    }
+    return { join, rows: out };
+  }
+
+  function select(opts, value, onChange, empty) {
+    const s = el("select");
+    for (const [v, t] of [...(empty ? [["", empty]] : []), ...opts]) {
+      const o = el("option", null, t);
+      o.value = v;
+      o.selected = String(v) === String(value ?? "");
+      s.append(o);
+    }
+    if (value && !opts.some(([v]) => String(v) === String(value))) {
+      const o = el("option", null, `${value}（不存在）`);
+      o.value = value;
+      o.selected = true;
+      s.append(o);
+    }
+    s.onchange = () => { onChange(s.value); draw(); };
+    return s;
+  }
+
+  function textBox(value, onInput, placeholder) {
+    const i = el("input");
+    i.value = value ?? "";
+    i.placeholder = placeholder;
+    i.oninput = () => { onInput(i.value.trim()); preview(); };
+    return i;
+  }
+
+  function numBox(value, onInput) {
+    const i = el("input");
+    i.type = "number";
+    i.min = 0;
+    i.value = value ?? "";
+    i.style.width = "70px";
+    i.oninput = () => { onInput(Number(i.value) || 0); preview(); };
+    return i;
+  }
+
+  function rowNode(r, i) {
+    const line = el("div", "cond-row");
+    line.append(select(TYPES, r.type, (v) => { rows[i] = { type: v }; }));
+    const chars = S.condCtx?.characters || [];
+    const items = S.items || [];
+    const quests = S.quests || [];
+    if (r.type === "rel") {
+      const stats = relDefs().map((x) => [relId(x), x.name || relId(x)]);
+      if (!r.stat && stats.length) r.stat = stats[0][0];
+      line.append(select(chars, r.npc, (v) => { r.npc = v; }, "（人物）"), el("span", null, "對主角的"),
+        select(stats, r.stat, (v) => { r.stat = v; r.tier = ""; }),
+        el("span", null, "達到"), select(tiersOf(r.stat).map((t) => [t[1], `${t[1]}（${t[0]}）`]), r.tier, (v) => { r.tier = v; }, "（分級）"));
+    } else if (r.type === "flag" || r.type === "noflag") {
+      line.append(textBox(r.flag, (v) => { r.flag = v; }, "旗標名稱，例如 巨龍已討伐"));
+    } else if (r.type === "item") {
+      line.append(select(items, r.item, (v) => { r.item = v; }, "（物品）"), el("span", null, "至少"), numBox(r.count ?? 1, (v) => { r.count = v; }), el("span", null, "個"));
+    } else if (r.type === "slot") {
+      line.append(select(slotsOf().map((x) => [x, x]), r.slot, (v) => { r.slot = v; }, "（時段）"));
+    } else if (r.type === "quest") {
+      line.append(select(quests, r.quest, (v) => { r.quest = v; }, "（任務）"), el("span", null, "是"),
+        select(QSTATUS, r.status || "active", (v) => { r.status = v; }));
+      r.status = r.status || "active";
+    } else if (r.type === "stage") {
+      line.append(select(quests, r.quest, (v) => { r.quest = v; }, "（任務）"), el("span", null, "進行到第"),
+        numBox(r.count ?? 1, (v) => { r.count = v; }), el("span", null, "階段以後（從 0 起算）"));
+    }
+    const del = el("button", "mini del", "✕");
+    del.type = "button";
+    del.onclick = () => { rows.splice(i, 1); draw(); };
+    line.append(del);
+    return line;
+  }
+
+  function complete(r) {
+    return { rel: r.npc && r.stat && r.tier, flag: r.flag && ident(r.flag), noflag: r.flag && ident(r.flag), item: r.item,
+      slot: r.slot, quest: r.quest && r.status, stage: r.quest }[r.type];
+  }
+
+  function result() {
+    const join = $("#cond-join").value === "or" ? " or " : " and ";
+    return rows.filter(complete).map(toExpr).join(join);
+  }
+
+  function preview() {
+    const bad = rows.filter((r) => !complete(r)).length;
+    $("#cond-preview").textContent = (result() || "（還沒有條件）") + (bad ? `　（${bad} 條沒填完，不會加進去）` : "");
+  }
+
+  function draw() {
+    $("#cond-rows").replaceChildren(...rows.map(rowNode));
+    preview();
+  }
+
+  function button(getInput) {
+    const b = el("button", "mini cond-btn", "條件…");
+    b.type = "button";
+    b.title = "用下拉選單組合常用的條件（好感分級、旗標、物品、時段、任務），自動轉成運算式";
+    b.onclick = () => open(getInput());
+    return b;
+  }
+
+  function open(inp) {
+    if (!inp) return;
+    input = inp;
+    const p = parse(inp.value);
+    $("#cond-unknown").hidden = !!p;
+    $("#cond-editor").hidden = !p;
+    $("#cond-ok").disabled = !p;
+    if (p) {
+      rows = p.rows;
+      $("#cond-join").value = p.join;
+      if (!rows.length) rows.push({ type: "rel" });
+      draw();
+    }
+    $("#dlg-cond").showModal();
+  }
+
+  function bind() {
+    $("#cond-add").onclick = () => { rows.push({ type: "flag" }); draw(); };
+    $("#cond-join").onchange = preview;
+    $("#cond-ok").onclick = () => {
+      input.value = result();
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      $("#dlg-cond").close();
+    };
+    $("#cond-close").onclick = () => $("#dlg-cond").close();
+  }
+
+  return { button, bind, parse, toExpr };
+})();
+Forms.hooks.cond = CondHelp.button;
+
 // === 檔案樹 ===
 
 async function loadWorlds(selectWorld) {
@@ -2011,6 +2289,11 @@ function renderTree() {
   // 左邊清單只列目前分頁的項目。檔名由後端（tree）提供；新增時的檔名是「前綴＋ID」：chr_、loc_，劇本專屬再加 scn_<劇本>__
   if (S.tab === "locations") {
     const locs = group("地點", () => createEntity("location", {}), "loc_");
+    const gen = el("button", "mini ai-btn", "AI 生成一組地點…");
+    gen.type = "button";
+    gen.title = "寫一句概念，請 AI 產生 2～6 個彼此相連的地點（先預覽，確定後才建檔）";
+    gen.onclick = aiLocations;
+    locs.append(gen);
     for (const e of w.locations) locs.append(treeItem(e.name, e.path, "location"));
     box.replaceChildren(treeItem("連接圖（全部地點）", "workshop_layout.json", "map", { title: "連接圖" }), locs);
   } else if (S.tab === "scenarios") {
@@ -2019,6 +2302,34 @@ function renderTree() {
     box.replaceChildren();
   }
   markActive();
+}
+
+// 「AI 生成一組地點」：概念 → /api/generate（locations）→ 預覽 → 建檔（出口在這一組之間是雙向的）
+async function aiLocations() {
+  const sid = AIHelp.scenarioId();
+  if (!sid) return alert("這個世界還沒有劇本：先新增一個劇本才能使用 AI");
+  const idea = (prompt("一句概念（例如：被沙暴掩埋的古城，地面上是市集，地底是墓穴）：") || "").trim();
+  if (!idea) return;
+  await saver.flush();
+  flash("AI 正在產生地點…");
+  let r;
+  try {
+    r = await api("/api/generate", { kind: "locations", scenario: sid, idea });
+  } catch (e) {
+    return alert(e.message);
+  }
+  const list = r.fields.locations || [];
+  if (!list.length) return alert("AI 的回應裡沒有地點，再試一次或換個說法");
+  const text = list.map((l) => `・${l.name}${l.indoor ? "（室內）" : ""}：${l.desc}\n　出口：${(l.exits || []).join("、") || "（無）"}`).join("\n");
+  if (!confirm(`AI 草稿：\n\n${text}\n\n建立這些地點嗎？（之後可以個別修改或刪除）`)) return;
+  try {
+    const res = await api("/api/workshop/create_locations", { world: S.world, locations: list });
+    await loadWorlds();
+    showValidation(res.validation);
+    flash(`已建立 ${res.paths.length} 個地點`);
+  } catch (e) {
+    alert(e.message);
+  }
 }
 
 // === 劇本分頁：左邊是劇本清單，編輯區上方是子分頁 ===
@@ -2295,12 +2606,14 @@ async function openDoc(doc) {
   doc.sel = 0;
   doc.entity = entityId(doc.path) !== null;
   if (doc.entity && typeof data === "object" && data) data.id = entityId(doc.path);
-  const items = ["scenario", "world", "charsheet", "character"].includes(doc.kind)
-    || (doc.kind === "list" && ["actions", "enemies", "quests", "items"].includes(doc.list)) ? await loadItems(doc) : [];
+  const items = doc.kind === "map" ? [] : await loadItems(doc);
   const moves = ["charsheet", "character"].includes(doc.kind) || (doc.kind === "list" && doc.list === "enemies") ? await loadItems(doc, "moves") : [];
+  const quests = doc.kind === "map" ? [] : await loadItems(doc, "quests");
   if (seq !== openSeq) return;
   S.items = items;
   S.moves = moves;
+  S.quests = quests;
+  S.condCtx = context(doc);
   const text = JSON.stringify(data);
   doc.saved = text;
   doc.savedMeta = metaOf(data);
@@ -3228,6 +3541,8 @@ function showValidation(v) {
 // === 啟動 ===
 
 function bind() {
+  AIHelp.bind();
+  CondHelp.bind();
   $("#btn-import-world").onclick = importWorld;
   $("#btn-undo").onclick = () => step(-1);
   $("#btn-redo").onclick = () => step(1);

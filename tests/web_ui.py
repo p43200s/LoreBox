@@ -750,6 +750,45 @@ class WebUITests(unittest.TestCase):
         self.go("menu")
         self.no_errors(p)
 
+    def test_6b_workshop_ai_and_conditions(self):
+        """0.11.0：工坊欄位旁的「AI」（預覽框；離線時說明原因）與「條件…」（下拉組合 ⇄ 運算式；看不懂的維持文字）。"""
+        wid = "UI測試世界AI"
+        wdir = _paths.DATA / "worlds" / wid
+        shutil.rmtree(wdir, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, wdir, True)
+        w = "document.querySelector('#scr-workshop')"
+        p = self.ws_home()
+        p.click("#scr-workshop #btn-new-world")
+        p.wait(f"{w}.querySelector('#dlg-new').open")
+        p.set_value("#scr-workshop #new-name", wid)
+        p.set_value("#scr-workshop #new-from", "赤焰龍谷", "change")
+        p.click("#scr-workshop #new-ok")
+        p.wait(f"{w}.querySelector('#world-title').textContent === '{wid}' && {w}.querySelector('.field[data-fp=\"setting\"] .ai-btn')", 15)
+        p.click('#scr-workshop .field[data-fp="setting"] .ai-btn')
+        p.wait(f"{w}.querySelector('#dlg-ai').open", 5)
+        p.click("#scr-workshop #ai-go")
+        p.wait(f"{w}.querySelector('#ai-note').textContent.includes('模型')", 10)   # 離線：模型尚未就緒
+        self.assertTrue(p.js(f"{w}.querySelector('#ai-apply').disabled"))
+        p.click("#scr-workshop #ai-close")
+        # 條件產生器：事件的條件
+        p.click('#scr-workshop #tabs [data-tab="events"]')
+        p.wait(f"{w}.querySelector('.litem')", 10)
+        p.js(f"{w}.querySelector('.litem').click()")
+        when = '#scr-workshop .itemform .field[data-fp="when"] input'
+        p.wait(f"document.querySelector('{when}')", 5)
+        p.set_value(when, "flags.巨龍已討伐 and inv.治療藥水 >= 2")
+        p.click('#scr-workshop .itemform .field[data-fp="when"] .cond-btn')
+        p.wait(f"{w}.querySelector('#dlg-cond').open && {w}.querySelectorAll('#cond-rows .cond-row').length === 2", 5)
+        p.screenshot(SHOTS / "19_condition.png")
+        p.set_value("#scr-workshop #cond-join", "or", "change")
+        p.click("#scr-workshop #cond-ok")
+        p.wait(f"document.querySelector('{when}').value === 'flags.巨龍已討伐 or inv.治療藥水 >= 2'", 5)
+        p.set_value(when, "(flags.a or flags.b) and flags.c")
+        p.click('#scr-workshop .itemform .field[data-fp="when"] .cond-btn')
+        p.wait(f"{w}.querySelector('#dlg-cond').open && !{w}.querySelector('#cond-unknown').hidden", 5)
+        p.click("#scr-workshop #cond-close")
+        self.no_errors(p)
+
     def test_6_workshop_autosave(self):
         """工坊：自動存檔、撤銷／重做、還原到開啟時、陣營立場表、驗證錯誤標紅欄位、劇本的新元件。
         在複製出來的測試世界裡修改，結束時刪掉。"""

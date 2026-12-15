@@ -1238,7 +1238,7 @@ class Handler(BaseHTTPRequestHandler):
         if home is not None:
             return self.send_json(home)
         world, rel = body.get("world", ""), body.get("path", "")
-        if name in ("file", "create", "delete", "order", "new_scenario", "delete_scenario") and world not in self.app.ws_backed:
+        if name in ("file", "create", "create_locations", "delete", "order", "new_scenario", "delete_scenario")                 and world not in self.app.ws_backed:
             workshop.backup_world(DATA, world)   # 進入編輯後第一次修改前先備份（世界不存在時丟出錯誤）
             self.app.ws_backed.add(world)
         if name == "file":
@@ -1246,6 +1246,11 @@ class Handler(BaseHTTPRequestHandler):
         elif name == "create":
             rel = workshop.create(DATA, world, str(body.get("kind") or ""), str(body.get("name") or ""),
                                   body.get("scenario") or None, str(body.get("id") or ""))
+        elif name == "create_locations":
+            made = workshop.create_locations(DATA, world, body.get("locations"))
+            rel = "、".join(made)
+            log(f"工坊：AI 地點 {world}/{rel}")
+            return self.send_json({"ok": True, "world": world, "paths": made, "validation": workshop.validate(DATA, world)})
         elif name == "delete":
             workshop.delete(DATA, world, rel)
         elif name == "order":
