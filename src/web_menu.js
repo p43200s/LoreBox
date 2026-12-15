@@ -99,7 +99,10 @@ function showPanel(name) {
   if (name === "saves") fillSaves();
 }
 
+let engineState = "";   // 模型狀態（AI 人設要模型就緒）
+
 function renderEngine(e) {
+  engineState = e.state;
   const n = Nav.el("#nav-engine");
   n.className = "engine " + e.state;
   n.textContent = e.message || e.state;
@@ -218,7 +221,7 @@ function fillScens() {
 function fillPlayable() {
   const s = scenOf();
   const heroes = (s && !s.error && s.playable) || [];
-  if (!heroes.some((p) => p.id === pick.hero)) pick.hero = heroes.length ? heroes[0].id : "";
+  if (pick.hero !== CUSTOM && !heroes.some((p) => p.id === pick.hero)) pick.hero = heroes.length ? heroes[0].id : "";
   const list = heroes.map((p) => {
     const b = el("button", "hero" + (p.id === pick.hero ? " chosen" : ""));
     b.type = "button";
@@ -228,13 +231,14 @@ function fillPlayable() {
     b.onclick = () => { pick.hero = p.id; fillPlayable(); };
     return b;
   });
-  // 預留：之後開放臨時自訂主角
-  const custom = el("button", "hero custom", "＋自創主角");
-  custom.type = "button";
-  custom.disabled = true;
-  custom.title = "之後開放";
-  custom.append(el("div", "small", "之後開放"));
-  $("#new-heroes").replaceChildren(...list, custom);
+  // 自創主角：空白人物卡（名字、簡介、描述），數值用世界的初始值
+  const mine = el("button", "hero custom" + (pick.hero === CUSTOM ? " chosen" : ""));
+  mine.type = "button";
+  mine.dataset.id = CUSTOM;
+  mine.append(el("div", "title", "＋自創主角"), el("div", "small", "自己寫，或請 AI 寫"));
+  mine.disabled = !s || !!s.error;
+  mine.onclick = () => { pick.hero = CUSTOM; fillPlayable(); };
+  $("#new-heroes").replaceChildren(...list, mine);
   fillPreview();
   const legacy = (s && !s.error && s.legacy) || null;   // 接續的章節：可以帶入上一章的傳承
   $("#new-legacy-row").hidden = !legacy;
@@ -258,6 +262,10 @@ function fillPlayable() {
 // 主角預覽：簡介、給說書人的描述、起始地點、開場白（主角專屬的優先，否則劇本的）
 function fillPreview() {
   const s = scenOf();
+  const mine = pick.hero === CUSTOM && s && !s.error;
+  $("#new-custom").hidden = !mine;
+  $("#new-name-row").hidden = mine;
+  if (mine) { $("#new-preview").hidden = true; fillCustom().catch((e) => { $("#custom-note").textContent = e.message; }); return; }
   const p = s && !s.error && s.playable.find((x) => x.id === pick.hero);
   const box = $("#new-preview");
   box.hidden = !p;
@@ -277,6 +285,87 @@ function fillPreview() {
     const det = el("details");
     det.append(el("summary", "small", p.opening ? "專屬開場白" : "開場白"), el("div", "pre small", opening));
     box.append(det);
+  }
+}
+
+// === 自創主角（開新局第三步）：空白人物卡表單、AI 人設、匯入人物卡 ===
+
+const CUSTOM = "$custom";
+const custom = { scenario: "", fields: [], stats: null };   // 目前表單對應的劇本、描述欄位、匯入時帶來的數值
+
+async function fillCustom() {
+  const s = scenOf();
+  if (custom.scenario !== s.id) {
+    const r = await api(`/api/card_blank?scenario=${encodeURIComponent(s.id)}`);
+    custom.scenario = s.id;
+    custom.fields = r.fields;
+    custom.stats = null;
+    for (const id of ["custom-name", "custom-gender", "custom-age", "custom-brief", "custom-idea"]) $("#" + id).value = "";
+    $("#custom-desc").replaceChildren(...r.fields.map((f) => {
+      const l = el("label", "wide", f.name);
+      const box = el(f.multiline ? "textarea" : "input");
+      if (f.multiline) box.rows = 2;
+      box.dataset.desc = f.id;
+      l.append(box);
+      return l;
+    }));
+    $("#custom-note").textContent = "";
+  }
+  const cards = await api("/api/cards").catch(() => ({ cards: [] }));
+  $("#custom-cards").replaceChildren(...[["", cards.cards.length ? "選擇人物卡…" : "（data\\cards 裡沒有人物卡）"],
+    ...cards.cards.map((c) => [c.file, c.name + (c.world ? `（${c.world}）` : "")])]
+    .map(([v, t]) => { const o = el("option", null, t); o.value = v; return o; }));
+  $("#btn-custom-import").disabled = !cards.cards.length;
+  $("#btn-custom-ai").disabled = engineState !== "ready";
+  $("#btn-custom-ai").title = engineState === "ready" ? "依上面的方向（可以留空）請 AI 寫名字、簡介與描述；數值一律用世界的初始值"
+    : "模型就緒後才能用";
+}
+
+function customCard() {
+  const age = $("#custom-age").value.trim();
+  const card = { name: $("#custom-name").value.trim(), gender: $("#custom-gender").value.trim(),
+    brief: $("#custom-brief").value.trim(), desc: {} };
+  if (age !== "") card.age = Number(age);
+  for (const d of root.querySelectorAll("#custom-desc [data-desc]")) card.desc[d.dataset.desc] = d.value.trim();
+  return { ...(custom.stats || {}), ...card };
+}
+
+function fillCustomForm(card) {
+  $("#custom-name").value = card.name || "";
+  $("#custom-gender").value = card.gender || "";
+  $("#custom-age").value = card.age ?? "";
+  $("#custom-brief").value = card.brief || "";
+  for (const d of root.querySelectorAll("#custom-desc [data-desc]")) d.value = (card.desc || {})[d.dataset.desc] || "";
+}
+
+async function customAI() {
+  const b = $("#btn-custom-ai");
+  b.disabled = true;
+  $("#custom-note").textContent = "AI 正在想人設…";
+  try {
+    const r = await api("/api/generate", { kind: "persona", scenario: custom.scenario, idea: $("#custom-idea").value.trim(),
+      context: $("#custom-brief").value.trim() });
+    const keep = $("#custom-name").value.trim();
+    fillCustomForm({ ...r.fields, name: keep || r.fields.name, age: $("#custom-age").value === "" ? undefined : Number($("#custom-age").value) });
+    $("#custom-note").textContent = "已填入 AI 草稿，可以直接修改。" + (r.notes?.length ? "（" + r.notes.join("；") + "）" : "");
+  } catch (e) {
+    $("#custom-note").textContent = e.message;
+  } finally {
+    b.disabled = engineState !== "ready";
+  }
+}
+
+async function customImport() {
+  const file = $("#custom-cards").value;
+  if (!file) return;
+  try {
+    const r = await api("/api/card_import", { file, scenario: custom.scenario });
+    const { attrs, skills, status, ...text } = r.card;
+    custom.stats = Object.fromEntries(Object.entries({ attrs, skills, status }).filter(([, v]) => v));
+    fillCustomForm(text);
+    $("#custom-note").textContent = "已匯入人物卡。" + (r.notes.length ? r.notes.join("；") : "");
+  } catch (e) {
+    $("#custom-note").textContent = e.message;
   }
 }
 
@@ -303,8 +392,10 @@ async function startNew() {
   if (!confirmReplace("開始新局")) return;
   $("#btn-new").disabled = true;
   try {
-    await api("/api/new", { scenario: pick.scenario, protagonist: pick.hero,
-      player_name: $("#new-player-name").value.trim(),
+    const mine = pick.hero === CUSTOM;
+    await api("/api/new", { scenario: pick.scenario, protagonist: mine ? "" : pick.hero,
+      custom: mine ? customCard() : undefined,
+      player_name: mine ? "" : $("#new-player-name").value.trim(),
       legacy: $("#new-legacy-row").hidden ? "" : $("#new-legacy").value });
     LB.show("game", { reload: true });
   } catch (e) {
@@ -407,6 +498,8 @@ function bind() {
   $("#btn-new").onclick = startNew;
   for (const b of root.querySelectorAll("#new-steps button")) b.onclick = () => goStep(b.dataset.step);
   $("#btn-legacy-export").onclick = exportLegacy;
+  $("#btn-custom-ai").onclick = customAI;
+  $("#btn-custom-import").onclick = customImport;
   $("#btn-guide-skip").onclick = skipGuide;
   // 關掉環境設定後更新首頁的引導（可能剛裝好引擎、下載了模型）
   LB.on("settings-closed", () => { if (LB.current() === "menu" && !$('[data-name="home"]').hidden) fillHome().catch(() => {}); });

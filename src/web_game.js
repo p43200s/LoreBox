@@ -406,6 +406,76 @@ async function saveWorld() {
   }
 }
 
+// === 輸入模式、手動拋接 ===
+
+const MODE_KEY = "lorebox.inputMode";
+const MODE_HINT = { act: "輸入你的行動（Enter 送出，Shift+Enter 換行）", say: "輸入主角要說的話（Enter 送出）",
+  narrate: "直接寫一段故事走向，說書人照著寫下去（Enter 送出）" };
+let inputMode = ["act", "say", "narrate"].includes(localStorage.getItem(MODE_KEY)) ? localStorage.getItem(MODE_KEY) : "act";
+
+function setInputMode(m) {
+  inputMode = m;
+  localStorage.setItem(MODE_KEY, m);
+  for (const b of root.querySelectorAll("#input-mode button")) b.classList.toggle("on", b.dataset.mode === m);
+  updateButtons();
+}
+
+function modeHint() {
+  if (inputMode === "say" && view?.focus.length) return `對${view.focus.join("、")}說的話（Enter 送出）`;
+  return MODE_HINT[inputMode];
+}
+
+let relayId = "";   // 正在等待貼回的 Prompt
+
+function showRelay(ev) {
+  relayId = ev.id;
+  $("#relay-prompt").value = ev.prompt;
+  $("#relay-kind").textContent = ev.full ? "完整版（世界設定、前情與這一回合）" : "只有這一回合（接著上一則對話）";
+  $("#relay-kind").className = "badge " + (ev.full ? "accent" : "");
+  $("#relay-reply").value = "";
+  $("#relay-error").textContent = "";
+  $("#relay-copy").textContent = "複製";
+  if (!$("#dlg-relay").open) $("#dlg-relay").showModal();
+  $("#relay-copy").focus();
+}
+
+function closeRelay() {
+  relayId = "";
+  if ($("#dlg-relay").open) $("#dlg-relay").close();
+}
+
+async function copyRelay() {
+  const t = $("#relay-prompt");
+  try {
+    await navigator.clipboard.writeText(t.value);
+  } catch {   // 沒有剪貼簿權限時改用選取＋複製
+    t.select();
+    document.execCommand("copy");
+  }
+  $("#relay-copy").textContent = "已複製 ✓";
+  $("#relay-reply").focus();
+}
+
+async function sendRelay() {
+  const text = $("#relay-reply").value.trim();
+  if (!text) { $("#relay-error").textContent = "請貼上網頁版 AI 的回應"; return; }
+  try {
+    await api("/api/relay", { text });
+    closeRelay();
+  } catch (e) {
+    $("#relay-error").textContent = e.message;
+  }
+}
+
+async function resetRelay() {
+  try {
+    await api("/api/relay_reset", {});
+    $("#relay-error").textContent = relayId ? "" : "下一回合會送完整版。";
+  } catch (e) {
+    $("#relay-error").textContent = e.message;
+  }
+}
+
 // === 戰鬥 ===
 
 const combatUnit = (id) => view.combat && [...view.combat.allies, ...view.combat.enemies].find((u) => u.id === id);
@@ -974,7 +1044,9 @@ function renderSuggestions(opts, loading) {
   box.replaceChildren();
   if (loading) { box.append(el("span", "hint", "正在想下一步的建議…")); return; }
   for (const o of opts || []) {
-    const b = el("button", null, o.text);
+    const b = el("button", null);
+    if (o.tone) b.append(el("span", "tone tone-" + ({ 感情: "love", 劇情: "plot", 生計: "life" }[o.tone] || "plot"), o.tone));
+    b.append(o.text);
     b.type = "button";
     b.onclick = () => submit({ action: o.action, target: o.target, text: o.text });
     box.append(b);
@@ -1000,8 +1072,12 @@ function updateButtons() {
   for (const b of root.querySelectorAll("#pool button, #summons button, #quests button")) b.disabled = busy || ended;
   for (const b of root.querySelectorAll("#created button")) b.disabled = busy;
   $("#input").placeholder = ended ? "故事已經結束：可以撤回上一回合，或從主選單開新局"
-    : llm ? "輸入你的行動或台詞（Enter 送出，Shift+Enter 換行）"
-    : ready ? "離線模式：點人名、地點、物品選擇行動" : "等待模型載入…";
+    : llm ? modeHint()
+    : ready ? (view.engine.source === "none" ? "無 AI 模式：點人名、地點、物品，或下面的行動" : "離線模式：點人名、地點、物品選擇行動")
+    : "等待模型載入…";
+  // 無 AI（離線）：沒有自由輸入、重寫敘事與建議按鈕，下面的選項列出可以做的行動
+  $("#composer").classList.toggle("no-ai", !!view && view.engine.state === "offline");
+  for (const b of root.querySelectorAll("#input-mode button")) { b.disabled = busy || !llm; b.classList.toggle("on", b.dataset.mode === inputMode); }
 }
 
 function setBusy(b, msg = "") {
@@ -1030,6 +1106,7 @@ async function submit(body) {
   }
   if (!body.action && !text) return;
   body.text = text || undefined;
+  if (text && !body.action) body.mode = inputMode;   // 自己打字時才帶輸入模式（點選行動不需要）
   const shown = text || `（${body.label}）`;
   const div = turnNode({ turn: -1, input: shown, narration: "" }, view.turns[view.turns.length - 1]?.at);
   div.querySelector(".player")?.remove();
@@ -1087,6 +1164,10 @@ async function runStream(path, body, div) {
         case "created":
           renderNews(div._parts.news, ev.items);
           break;
+        case "relay":
+          showRelay(ev);
+          $("#status-msg").textContent = "等待貼回網頁版 AI 的回應…";
+          break;
         case "notice":
           notice(ev.message);
           break;
@@ -1107,6 +1188,7 @@ async function runStream(path, body, div) {
     notice(e.message);
   }
   narr.classList.remove("streaming");
+  closeRelay();
   setBusy(false);
   if (failed) {
     await refresh(true);  // 回合不成立：以伺服器狀態重畫
@@ -1452,6 +1534,7 @@ function renderCard() {
   $("#card-meta").textContent = [c.player ? "主角" : c.minor ? "配角" : "", c.gender, c.age != null ? `${c.age} 歲` : ""]
     .filter(Boolean).join("・");
   $("#card-edit").hidden = editing;
+  $("#card-export").hidden = editing || !c.player;
   $("#card-edit").disabled = busy;
   $("#card-cancel").hidden = $("#card-save").hidden = !editing;
   $("#card-error").hidden = true;
@@ -1482,6 +1565,15 @@ function renderCard() {
   }
   $("#card-body").replaceChildren(...secs);
   if (editing) $("#card-body").querySelector("textarea, input, select")?.focus();
+}
+
+async function exportCard() {
+  const name = prompt("人物卡的檔名（存在 data\\cards，可以在其他世界開新局時匯入）", card.name);
+  if (name === null) return;
+  try {
+    const r = await api("/api/card_export", { name: name.trim() || card.name });
+    notice(`已匯出人物卡：data\\cards\\${r.file}`);
+  } catch (e) { showCardError(e.message); }
 }
 
 function showCardError(msg) {
@@ -1685,6 +1777,13 @@ function bind() {
   for (const ev of ["wheel", "touchmove"]) story.addEventListener(ev, closeMenu, { passive: true });
   story.addEventListener("pointerdown", (e) => { if (e.target === story) closeMenu(); });
   $("#saveworld-ok").onclick = saveWorld;
+  for (const b of root.querySelectorAll("#input-mode button")) b.onclick = () => { setInputMode(b.dataset.mode); $("#input").focus(); };
+  $("#relay-copy").onclick = copyRelay;
+  $("#relay-send").onclick = sendRelay;
+  $("#relay-reset").onclick = resetRelay;
+  $("#relay-cancel").onclick = () => api("/api/stop", {}).catch(() => {});
+  $("#dlg-relay").addEventListener("cancel", (e) => e.preventDefault());   // Esc 不關（要取消請按「取消這一回合」）
+  $("#card-export").onclick = exportCard;
   $("#saveworld-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveWorld(); } });
   for (const b of root.querySelectorAll("[data-open]")) b.onclick = () => openDialog(b.dataset.open);
   for (const d of root.querySelectorAll("dialog")) {

@@ -21,6 +21,7 @@ FIELDS = [
     # 敘事來源（eng_narrative）：手動拋接的操作畫面在 0.11.0，這一版的選單先不列
     {"key": "narrative.source", "group": "敘事來源", "label": "敘事來源", "type": "choice", "tab": "narrative",
      "options": [["local", "本機模型（llama.cpp）"], ["api", "連線 API（OpenAI 相容：Gemini、OpenAI 等）"],
+                 ["manual", "手動拋接（每回合複製 Prompt 到網頁版 AI，再貼回回應）"],
                  ["none", "無 AI（點選行動遊玩，裁定結果排成文字）"]],
      "default": "local", "restart": True,
      "note": "連線 API 會把故事內容送到該服務，費用依服務計算；被服務的內容審查拒絕時，那一回合會取消"},

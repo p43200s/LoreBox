@@ -191,6 +191,31 @@ class RelayTests(unittest.TestCase):
         out, p = _relay_turn(relay, "再下一段", self.msgs("下一段", summary="新的前情"))
         self.assertTrue(p["full"])
 
+    def test_reset_while_waiting_resends_full(self):
+        """0.11.0：等待貼回時按「網頁版 AI 開了新對話」：立刻改送完整版（on_prompt 再通知一次）。"""
+        relay = nar.ManualRelay()
+        first = self.msgs()
+        _relay_turn(relay, "第一段故事", first)
+        nxt = first + [{"role": "assistant", "content": "第一段故事"}, {"role": "user", "content": "【玩家輸入】繼續"}]
+        seen = []
+        relay.on_prompt = seen.append
+        out = {}
+        t = threading.Thread(target=lambda: out.update(text=relay.stream(nxt, {}, lambda x: None)))
+        t.start()
+        for _ in range(100):
+            if relay.pending:
+                break
+            threading.Event().wait(0.01)
+        self.assertFalse(relay.pending["full"])
+        relay.reset()
+        self.assertEqual([p["full"] for p in seen], [False, True])
+        self.assertIn("說書人設定", seen[1]["prompt"])
+        relay.submit("第二段故事")
+        t.join(5)
+        self.assertEqual(out["text"], "第二段故事")
+        relay.reset()                                                   # 沒有在等待時：只記下次送完整版
+        self.assertEqual(len(seen), 2)
+
     def test_blocks_parsed_and_missing_noted(self):
         relay = nar.ManualRelay()
         relay.extra = {"摘要": "用 100 字內摘要"}

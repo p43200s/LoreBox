@@ -281,6 +281,7 @@ class ManualRelay:
         full = self.needs_full(messages)
         t0 = time.monotonic()
         with self._cv:
+            self._asked = (messages, extra)
             self.pending = {"id": uuid.uuid4().hex[:8], "prompt": relay_prompt(messages, full, extra), "full": full}
             self._reply = None
             pending = dict(self.pending)
@@ -317,5 +318,13 @@ class ManualRelay:
             self._cv.notify_all()
 
     def reset(self) -> None:
-        """下一回合送完整版（玩家在網頁版 AI 開了新對話）。"""
+        """下一回合送完整版（玩家在網頁版 AI 開了新對話）；正在等待貼回、送的又不是完整版時，立刻改成完整版重送。"""
         self.force_full = True
+        with self._cv:
+            if self.pending is None or self.pending["full"]:
+                return
+            messages, extra = self._asked
+            self.pending = {"id": uuid.uuid4().hex[:8], "prompt": relay_prompt(messages, True, extra), "full": True}
+            pending = dict(self.pending)
+        if self.on_prompt:
+            self.on_prompt(pending)

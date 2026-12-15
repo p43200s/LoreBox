@@ -135,7 +135,7 @@ class WebUITests(unittest.TestCase):
         """環境設定的「敘事來源」分頁：來源選單（這一版沒有手動拋接）、連線 API 欄位、金鑰狀態。"""
         p = self.open_settings("narrative")
         opts = p.js("[...document.querySelectorAll('#dlg-env #narr-form select[name=\"narrative.source\"] option')].map(o => o.value)")
-        self.assertEqual(opts, ["local", "api", "none"])
+        self.assertEqual(opts, ["local", "api", "manual", "none"])
         self.assertTrue(p.js("!!document.querySelector('#dlg-env #narr-form input[name=\"narrative.api.base_url\"]')"))
         self.assertIn("金鑰", p.js("document.querySelector('#dlg-env #api-key-state').textContent"))
         p.screenshot(SHOTS / "01b_narrative.png")
@@ -638,12 +638,35 @@ class WebUITests(unittest.TestCase):
         self.assertIn("起始地點", p.js("document.querySelector('#new-preview').textContent"))
         heroes = p.js("[...document.querySelectorAll('#new-heroes .hero:not(.custom)')].map(b => b.dataset.id)")
         self.assertGreater(len(heroes), 1)
-        self.assertTrue(p.js("document.querySelector('#new-heroes .hero.custom').disabled"))
         p.click(f'#new-heroes .hero[data-id="{heroes[1]}"]')
         p.wait(f"document.querySelector('#new-heroes .hero.chosen').dataset.id === '{heroes[1]}'", 5)
         p.screenshot(SHOTS / "11b_new_hero.png")
         p.click("#new-steps [data-step=scenario]")
         p.wait(f"{step} === 'scenario'", 5)
+        # 0.11.0：自創主角（空白人物卡表單，描述欄位依世界的 sheet.desc）→ 開新局，主角是自己寫的人
+        p.click(f'#new-scens .pick[data-id="{_paths.SID}"]')
+        p.wait(f"{step} === 'hero'", 10)
+        p.click("#new-heroes .hero.custom")
+        p.wait("!document.querySelector('#new-custom').hidden && document.querySelectorAll('#custom-desc [data-desc]').length > 0", 10)
+        self.assertTrue(p.js("document.querySelector('#new-name-row').hidden"))
+        p.set_value("#custom-name", "流浪劍客")
+        p.set_value("#custom-brief", "背著斷劍的旅人")
+        p.screenshot(SHOTS / "11c_custom_hero.png")
+        p.click("#btn-new")
+        p.wait("!document.querySelector('#scr-game').hidden", 10)
+        g = "document.querySelector('#scr-game')"
+        p.wait(f"{g}.querySelector('#player-name').textContent === '流浪劍客'", 20)
+        # 測試伺服器是離線模式＝無 AI 的版面：沒有輸入模式切換、重寫敘事與建議按鈕
+        self.assertTrue(p.js(f"{g}.querySelector('#composer').classList.contains('no-ai')"))
+        self.assertEqual(p.js(f"getComputedStyle({g}.querySelector('#input-mode')).display"), "none")
+        self.assertEqual(p.js(f"getComputedStyle({g}.querySelector('#btn-reroll')).display"), "none")
+        # 主角的詳細資訊有「匯出人物卡」
+        p.click("#scr-game #player-name")
+        p.wait(f"{g}.querySelector('#menu-pop .pop-item.extra')")
+        p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item.extra')].find(b => b.textContent.startsWith('詳細資訊')).click()")
+        p.wait(f"{g}.querySelector('#dlg-card').open && !{g}.querySelector('#card-export').hidden", 5)
+        p.js(f"{g}.querySelector('#dlg-card').close()")
+        self.srv.api("/api/new", {"scenario": _paths.SID})
         self.no_errors(p)
 
     def test_4d_new_game_worlds(self):
@@ -1112,6 +1135,58 @@ class WebUITests(unittest.TestCase):
         p.wait(f"{w}.querySelector('#home-trash').hidden", 10)
         self.go("menu")
         self.no_errors(p)
+
+    def test_8_manual_relay(self):
+        """0.11.0：敘事來源是手動拋接時，送出回合跳出拋接視窗（完整版標示、複製），貼回後成為這一回合的敘事；
+        有敘事來源時輸入模式可以切換，記在這台電腦。另開一個伺服器與瀏覽器（設定檔不同）。"""
+        tmp = _paths.temp_dir(None, "lbrelay_")
+        cfg = appinfo.default_config()
+        cfg["game"]["scenario"] = _paths.SID
+        cfg["narrative"]["source"] = "manual"
+        cfg["game"]["suggestions"] = "off"
+        appinfo.write_json(tmp / "config.json", cfg)
+        srv = AppServer("--port", "8793", "--config", str(tmp / "config.json"),
+                        env={"LOREBOX_BIN": str(self.bin)}, log=_paths.OUT / "web_ui_relay_server.log")
+        browser = None
+        try:
+            srv.api("/api/new", {"scenario": _paths.SID})
+            browser = Browser(find_browser(), _paths.TEMP / "lbui_relay_browser")
+            p = browser.page()
+            p.goto(srv.url, "document.readyState === 'complete' && !document.querySelector('#scr-menu').hidden")
+            p.js("LB.show('game')")
+            g = "document.querySelector('#scr-game')"
+            p.wait(f"{g}.querySelector('#player-name').textContent && !{g}.querySelector('#btn-send').disabled", 20)
+            self.assertFalse(p.js(f"{g}.querySelector('#composer').classList.contains('no-ai')"))
+            p.click('#scr-game #input-mode [data-mode="say"]')
+            p.wait(f"{g}.querySelector('#input-mode [data-mode=\"say\"]').classList.contains('on')", 5)
+            self.assertEqual(p.js("localStorage.getItem('lorebox.inputMode')"), "say")
+            p.set_value("#scr-game #input", "這裡有什麼消息嗎？")
+            p.click("#scr-game #btn-send")
+            p.wait(f"{g}.querySelector('#dlg-relay').open && {g}.querySelector('#relay-prompt').value", 15)
+            self.assertIn("完整版", p.js(f"{g}.querySelector('#relay-kind').textContent"))
+            self.assertIn("這裡有什麼消息嗎", p.js(f"{g}.querySelector('#relay-prompt').value"))
+            p.screenshot(SHOTS / "18_relay.png")
+            p.set_value("#scr-game #relay-reply", "酒館老闆壓低聲音說，北方的山道最近不太平靜。")
+            p.click("#scr-game #relay-send")
+            p.wait(f"!{g}.querySelector('#dlg-relay').open && {g}.querySelector('#story').textContent.includes('山道最近不太平靜')", 15)
+            p.wait(f"!{g}.querySelector('#btn-send').hidden", 15)
+            # 第二回合接得上：只送這一回合
+            p.set_value("#scr-game #input", "那我去看看")
+            p.click("#scr-game #btn-send")
+            p.wait(f"{g}.querySelector('#dlg-relay').open && {g}.querySelector('#relay-prompt').value", 15)
+            self.assertIn("只有這一回合", p.js(f"{g}.querySelector('#relay-kind').textContent"))
+            p.click("#scr-game #relay-reset")                                     # 開了新對話：立刻改送完整版
+            p.wait(f"{g}.querySelector('#relay-kind').textContent.includes('完整版')", 10)
+            p.click("#scr-game #relay-cancel")                                    # 取消＝整回合取消
+            p.wait(f"!{g}.querySelector('#dlg-relay').open && !{g}.querySelector('#btn-send').hidden", 15)
+            self.assertEqual(p.js(f"{g}.querySelector('#input').value"), "那我去看看")
+            p.js("localStorage.removeItem('lorebox.inputMode')")
+            self.no_errors(p)
+        finally:
+            if browser:
+                browser.close()
+            srv.stop()
+            shutil.rmtree(tmp, ignore_errors=True)
 
 if __name__ == "__main__":
     unittest.main()

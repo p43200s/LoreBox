@@ -67,7 +67,25 @@
             <div id="new-heroes" class="hero-list"></div>
             <div class="hero-side">
               <div id="new-preview" class="preview" hidden></div>
-              <label>主角的名字<input type="text" id="new-player-name" maxlength="20" placeholder="留空＝使用人物原本的名字"></label>
+              <div id="new-custom" class="custom-form" hidden>
+                <div class="row">
+                  <input id="custom-idea" maxlength="100" placeholder="人設的方向（選填，例如：被逐出師門的年輕鐵匠）">
+                  <button type="button" id="btn-custom-ai">AI 人設</button>
+                </div>
+                <div class="row">
+                  <select id="custom-cards"></select>
+                  <button type="button" id="btn-custom-import" title="帶入人物卡的名字與文字；來自數值設定相同的世界時也帶入數值">匯入人物卡</button>
+                </div>
+                <label>名字<input id="custom-name" maxlength="20"></label>
+                <div class="row">
+                  <label>性別<input id="custom-gender" maxlength="10"></label>
+                  <label>年齡<input id="custom-age" type="number" min="0" max="999"></label>
+                </div>
+                <label class="wide">一句話簡介<input id="custom-brief" maxlength="80"></label>
+                <div id="custom-desc"></div>
+                <p id="custom-note" class="small"></p>
+              </div>
+              <label id="new-name-row">主角的名字<input type="text" id="new-player-name" maxlength="20" placeholder="留空＝使用人物原本的名字"></label>
               <label id="new-legacy-row" hidden>上一章的傳承<select id="new-legacy"></select></label>
               <p id="new-legacy-tools" class="small" hidden><button type="button" id="btn-legacy-export" class="link">匯出這份傳承</button>（複製到 data\exports，可以分享給別人放進他的 data\legacy 接續遊玩）<span id="legacy-export-result"></span></p>
               <p id="new-warn" class="small" hidden>自動存檔只有一份：開新局後玩了第一回合，目前進度的自動存檔就會被新局取代。想保留請先在遊戲中存檔。</p>
@@ -146,6 +164,9 @@
         <div id="summons" hidden></div>
         <div id="pending" hidden><span id="pending-text"></span><button type="button" id="btn-pending-clear" class="mini" title="取消">✕</button></div>
         <div class="row">
+          <div id="input-mode" class="seg" title="輸入的是行動、主角說的話，還是直接寫故事走向">
+            <button type="button" data-mode="act">行動</button><button type="button" data-mode="say">對話</button><button type="button" data-mode="narrate">敘事</button>
+          </div>
           <textarea id="input" rows="2" placeholder="輸入你的行動或台詞（Enter 送出，Shift+Enter 換行）"></textarea>
           <div class="btns">
             <button type="button" id="btn-send" class="primary">送出</button>
@@ -230,6 +251,18 @@
     <div class="dlg-btns"><button type="button" value="close">取消</button><button type="button" id="summon-ok" class="primary">安排</button></div>
   </dialog>
 
+  <!-- 手動拋接：每回合複製 Prompt 到網頁版 AI，再貼回回應 -->
+  <dialog id="dlg-relay" class="big">
+    <h3>手動拋接 <span id="relay-kind" class="badge"></span></h3>
+    <p class="small">① 按「複製」，貼到網頁版 AI（Gemini、ChatGPT 等）的對話框送出；② 把 AI 的回應整段貼到下面，按「送出」。</p>
+    <div class="row"><button type="button" id="relay-copy" class="primary">複製</button>
+      <button type="button" id="relay-reset" title="網頁版 AI 那邊開了新的對話，接不上之前的內容：改送包含世界設定與前情的完整版">網頁版 AI 開了新對話 → 送完整版</button></div>
+    <textarea id="relay-prompt" rows="8" readonly></textarea>
+    <label>AI 的回應<textarea id="relay-reply" rows="8" placeholder="把網頁版 AI 的回應整段貼在這裡"></textarea></label>
+    <p id="relay-error" class="error small"></p>
+    <div class="dlg-btns"><button type="button" id="relay-cancel">取消這一回合</button><button type="button" id="relay-send" class="primary">送出</button></div>
+  </dialog>
+
   <!-- 另存為新世界：原世界不動，這一局保留下來的生成物寫進新世界 -->
   <dialog id="dlg-saveworld">
     <h3>另存為新世界</h3>
@@ -256,6 +289,7 @@
         <div id="card-meta" class="small"></div>
       </div>
       <span class="spacer"></span>
+      <button type="button" id="card-export" hidden title="把主角存成人物卡（data\cards），可以在其他世界開新局時匯入">匯出人物卡</button>
       <button type="button" id="card-edit">修改</button>
       <button type="button" id="card-cancel" hidden>取消</button>
       <button type="button" id="card-save" class="primary" hidden>儲存</button>

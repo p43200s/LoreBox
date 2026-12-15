@@ -775,3 +775,22 @@ fieldset.folded { padding-bottom: 2px !important; }
 #scr-game .section-item .sec-errors { margin: 0 0 2px 1.2em; padding: 0; }
 #scr-game #threads { font-size: 12px; }
 #scr-game .turn.flash { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+#scr-menu .custom-form { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+#scr-menu .custom-form .row { display: flex; gap: 6px; align-items: flex-end; }
+#scr-menu .custom-form .row > input, #scr-menu .custom-form .row > select { flex: 1; }
+#scr-menu .custom-form label { display: flex; flex-direction: column; font-size: 13px; }
+#scr-menu .custom-form textarea { resize: vertical; }
+:root { --tone-love: #c2477a; --tone-plot: #3b6fb6; --tone-life: #3c8a4a; }
+html[data-theme="dark"] { --tone-love: #e07aa3; --tone-plot: #7ba6e6; --tone-life: #7cc48a; }
+#scr-game #suggestions .tone { font-size: 11px; color: var(--on-accent); border-radius: 6px; padding: 0 5px; margin-right: 5px; vertical-align: 1px; }
+#scr-game #suggestions .tone-love { background: var(--tone-love); }
+#scr-game #suggestions .tone-plot { background: var(--tone-plot); }
+#scr-game #suggestions .tone-life { background: var(--tone-life); }
+#scr-game #input-mode { display: flex; flex-direction: column; gap: 2px; flex: none; }
+#scr-game #input-mode button { padding: 0 6px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+#scr-game #input-mode button.on { border-color: var(--accent); color: var(--accent); font-weight: bold; }
+#scr-game #composer.no-ai #input-mode, #scr-game #composer.no-ai #btn-reroll, #scr-game #composer.no-ai #btn-suggest { display: none; }
+#scr-game #composer.no-ai #input { height: 2.2em; }
+#dlg-relay textarea { width: 100%; font-family: var(--mono); font-size: 12px; }
+#dlg-relay label { display: block; margin-top: 6px; }
+#dlg-relay .row { display: flex; gap: 6px; margin-bottom: 6px; }
