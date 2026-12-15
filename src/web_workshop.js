@@ -973,8 +973,95 @@ const Editors = (() => {
           { key: "time", label: "耗時（時段）", type: "int", width: "70px" },
           { key: "ticks", label: "耗時（刻）", type: "int", width: "70px" },
         ] },
+
+      { type: "section", label: "交易", tab: "rules", folded: !ctx.world.trade,
+        note: "人物身上的物品與商店在「角色」分頁的詳細資料（物品與商店）。有貨幣才能買賣；贈送、索取、偷竊不需要貨幣。" },
+      { key: "trade.currency", label: "貨幣", type: "select", options: () => ctx.items, empty: "（沒有貨幣：不能買賣）",
+        note: "一個物品，例如金幣（先到「物品」分頁新增）" },
+      { key: "trade.sell_ratio", label: "收購價比例", type: "value", expr: false, placeholder: "0.5",
+        note: "開店的人物收購東西時，價格是售價（沒賣這個物品時用物品的價值）的幾成，0～1" },
+      { key: "trade.steal_penalty", label: "偷竊失手時對主角的關係變化", type: "table",
+        note: "沒寫時每個數值關係值降低全距的 20%（沒有上下限時降 10）",
+        keyed: { label: "關係值", type: "select", options: sheetDefs(ctx, "relation").map(([id, sd]) => [id, sd.name || id]), scalar: true, width: "45%" },
+        columns: [{ key: "$value", label: "變化量（負數＝降低）", type: "value", expr: false }] },
+
+      ...generateFields(ctx),
     ];
   }
+
+  // AI 新增事物（world.json 的 generate）：AI 只給文字與清單選項，數值一律來自這裡的範本
+  function generateFields(ctx) {
+    const stat = (prefix) => {
+      const out = [];
+      for (const [group, label] of [["attrs", "能力值"], ["skills", "技能"], ["status", "狀態"]]) {
+        for (const [id, sd] of sheetDefs(ctx, group)) {
+          out.push(sd.type === "tag"
+            ? { key: `${prefix}.${group}.${id}`, label: `${label}：${sd.name || id}`, type: "select", options: (sd.options || []).map((o) => [o.name, o.name]), empty: "預設" }
+            : { key: `${prefix}.${group}.${id}`, label: `${label}：${sd.name || id}`, type: "int", placeholder: sd.init ?? "" });
+        }
+      }
+      return out;
+    };
+    return [
+      { type: "section", label: "AI 新增的人物", tab: "generate",
+        note: "說書人寫到新登場的人物時，程式依這裡的設定建檔（只存在那一局的存檔，可以「另存為新世界」）。上限是還沒經過節檢查的數量；沒有互動過的會在節檢查時由程式決定要不要留下。" },
+      { key: "generate.character.enabled", label: "允許 AI 新增人物", type: "bool", default: true },
+      { key: "generate.character.cap", label: "上限", type: "int", placeholder: 8 },
+      { key: "generate.character.template.factions", label: "預設陣營", type: "multi", ordered: true, options: factionOpts(ctx) },
+      ...stat("generate.character.template"),
+      { type: "section", label: "AI 新增的物品", tab: "generate",
+        note: "AI 從物品原型裡挑一個，再寫名稱與描述；價值與使用效果一律來自原型。沒寫原型時用內建的三種（雜物、消耗品、寶物）。" },
+      { key: "generate.item.enabled", label: "允許 AI 新增物品", type: "bool", default: true },
+      { key: "generate.item.cap", label: "上限", type: "int", placeholder: 8 },
+      { key: "generate.item.archetypes", label: "物品原型", type: "table",
+        columns: [{ key: "name", label: "名稱", width: "16%" }, { key: "desc", label: "說明（給 AI 挑選用）" },
+          { key: "value", label: "價值", type: "int", width: "70px" },
+          { key: "hidden", label: "不告訴說書人", type: "bool", width: "64px" },
+          { key: "$use", label: "使用效果", type: "sub", width: "14%",
+            summary: (r) => (r.use ? summaryOf([has(r.use.effects) && "效果", r.use.fact && "事實", r.use.consume === false && "不消耗"]) : "（不能使用）"),
+            schema: () => useFields() }] },
+      { type: "section", label: "AI 新增的地點", tab: "generate", note: "新地點和主角所在的地點相連。" },
+      { key: "generate.location.enabled", label: "允許 AI 新增地點", type: "bool", default: true },
+      { key: "generate.location.cap", label: "上限", type: "int", placeholder: 4 },
+      { key: "generate.location.template.indoor", label: "室內／室外", type: "tri", yes: "室內", no: "室外" },
+      { key: "generate.location.template.time", label: "前往耗時（時段）", type: "int" },
+      { key: "generate.location.template.ticks", label: "前往耗時（刻）", type: "int" },
+      { type: "section", label: "AI 新增的任務", tab: "generate",
+        note: "說書人寫到有人託付事情時建成委託（玩家在任務面板接下）。階段只用到達、交談、交付三種，獎勵從下面挑。" },
+      { key: "generate.quest.enabled", label: "允許 AI 新增任務", type: "bool", default: false },
+      { key: "generate.quest.cap", label: "上限", type: "int", placeholder: 3 },
+      { key: "generate.quest.rewards", label: "獎勵", type: "table",
+        columns: [{ key: "name", label: "名稱（給 AI 挑選用）", width: "30%" },
+          { key: "$effects", label: "效果", type: "sub", summary: (r) => (has(r.effects) ? Object.keys(r.effects).join("、") : "（未設定）"),
+            schema: () => [effectsTable("effects", "效果")] }] },
+      { key: "generate.quest.deadline.time", label: "期限（時段）", type: "int", note: "沒寫時沒有期限" },
+      { key: "generate.quest.deadline.ticks", label: "期限（刻）", type: "int" },
+    ];
+  }
+
+  const useFields = () => [
+    effectsTable("use.effects", "使用效果"),
+    { key: "use.fact", label: "事實（給說書人）", type: "textarea", rows: 2, tpl: true },
+    { key: "use.consume", label: "用掉一個", type: "bool", default: true },
+  ];
+
+  // 人物身上的物品、商店、收到東西時的反應
+  const tradeFields = (ctx) => [
+    { key: "inventory", label: "身上的物品", type: "counts", options: () => ctx.items,
+      note: "運算式 npc.inv.<物品>；可以被索取、偷竊，死亡時留在原地供搜刮" },
+    { key: "shop", label: "商店", type: "table", note: "有商店的人物才會收購東西（收購價見世界設定的「交易」）",
+      columns: [{ key: "item", label: "物品", type: "select", options: () => ctx.items, width: "35%" },
+        { key: "price", label: "售價", type: "value", title: "沒寫時用物品的價值；可以寫運算式（npc 是店主），例如 35 - npc.信任 // 10" },
+        { key: "stock", label: "庫存", type: "int", width: "70px", title: "沒寫＝賣不完" }] },
+    { key: "on_give", label: "收到東西時", type: "table", note: "依序檢查，第一個符合的生效（with_item 是收到的物品）",
+      columns: [{ key: "items", label: "只限這些物品", type: "sub", width: "22%",
+        summary: (r) => (r.items || []).join("、") || "任何物品",
+        schema: () => [{ key: "items", label: "物品", type: "multi", options: ctx.items }] },
+        { key: "when", label: "條件", width: "22%" },
+        { key: "$fx", label: "效果", type: "sub", width: "16%", summary: (r) => (has(r.effects) ? Object.keys(r.effects).join("、") : "（無）"),
+          schema: () => [effectsTable("effects", "效果")] },
+        { key: "fact", label: "事實（給說書人）", tpl: true }] },
+  ];
 
   const summonField = { key: "summon", label: "安排出場", type: "summon",
     note: "玩家能不能從未登場角色把這個人叫來（不占回合）。有條件時 npc 是這個人物" };
@@ -1006,6 +1093,8 @@ const Editors = (() => {
     }
     out.push({ type: "section", label: "戰鬥", folded: !ctx.world.combat, note: "主角的招式在戰鬥模式中變成行動；同行者與敵人自動出招。" },
       ...combatFields(ctx));
+    out.push({ type: "section", label: "物品與商店", folded: !(ctx.items || []).length,
+      note: "身上的物品可以被索取、偷竊，死亡時留在原地；有商店才會買賣（需要世界設定「規則」的貨幣）。" }, ...tradeFields(ctx));
     out.push({ type: "section", label: "行程", note: "「平時」是平常所在的地點，也可以依時段另外指定。當主角或同行時行程不生效。" },
       { key: "schedule", label: "所在地點", type: "table",
         keyed: { label: "時段", type: "select", options: [["default", "平時"], ...slots(ctx).map((s) => [s, s])],
@@ -1050,6 +1139,9 @@ const Editors = (() => {
       ...stat("attrs", "能力值").map((c) => ({ ...c, show: "attrs" })), ...stat("skills", "技能").map((c) => ({ ...c, show: "skills" })),
       ...stat("status", "狀態").map((c) => ({ ...c, show: "status" })),
       ...(ctx.world.combat ? [{ key: "$combat", label: "戰鬥", type: "sub", summary: (r) => combatText(ctx, r), schema: () => combatFields(ctx), show: "combat" }] : []),
+      { key: "$trade", label: "物品與商店", type: "sub", show: "basic", schema: () => tradeFields(ctx),
+        summary: (r) => summaryOf([has(r.inventory) && `物品 ${Object.keys(r.inventory).length}`,
+          Array.isArray(r.shop) && r.shop.length && `商店 ${r.shop.length}`, Array.isArray(r.on_give) && r.on_give.length && "收禮反應"]) },
       { key: "desc", label: "描述", type: "sub", schema: () => desc, show: "basic",
         summary: (r) => { const n = desc.filter((f) => r.desc?.[f.key.split(".")[1]]).length; return n ? `${n}／${desc.length} 項` : "（未填）"; } },
       { key: "schedule", label: "行程", type: "sub", show: "basic", note: "「平時」是平常所在的地點，也可以依時段另外指定。當主角或同行時行程不生效。",
@@ -1226,6 +1318,9 @@ const Editors = (() => {
           { key: "id", label: "ID（選填）", width: "13%", placeholder: "從名稱產生", title: "空白時從名稱產生" },
           { key: "desc", label: "描述", type: "textarea" },
           { key: "hidden", label: "不告訴說書人", type: "bool", width: "64px" },
+          { key: "value", label: "價值", type: "int", width: "64px", title: "商店沒寫售價時用它，收購價也從它算" },
+          { key: "$use", label: "使用", type: "sub", width: "12%", schema: () => useFields(),
+            summary: (r) => (r.use ? summaryOf([has(r.use.effects) && "效果", r.use.fact && "事實", r.use.consume === false && "不消耗"]) : "（不能使用）") },
           ...(extra.length ? [{ key: "fields", label: "自訂欄位", type: "sub", width: "14%", schema: () => extra,
             summary: (r) => { const n = extra.filter((f) => Forms.getPath(r, f.key)).length; return n ? `${n}／${extra.length} 項` : "（未填）"; } }] : []),
         ] };
@@ -1238,6 +1333,8 @@ const Editors = (() => {
       { key: "id", label: "ID（選填）", placeholder: "空白時從名稱產生", note: "運算式用 inv.<ID> 讀取持有數量；同 ID 的劇本物品會取代世界物品" },
       { key: "desc", label: "描述", type: "textarea", rows: 2 },
       { key: "hidden", label: "不告訴說書人", type: "bool" },
+      { key: "value", label: "價值", type: "int", note: "商店沒寫售價時用它，收購價也從它算" },
+      ...useFields(),
       ...customFields(ctx, "item", "自訂欄位"),
     ],
   };
@@ -1309,6 +1406,8 @@ const Editors = (() => {
           { key: "flee_at", label: "逃走門檻", type: "value", width: "72px", title: "生命小於等於這個值時逃走（可以寫運算式，self 是這個敵人）" },
           { key: "factions", label: "陣營", type: "sub", width: "100px", summary: (r) => (r.factions || []).map((x) => factName[x] || x).join("、") || "（無）",
             schema: () => [{ key: "factions", label: "陣營", type: "multi", ordered: true, options: facts }] },
+          { key: "loot", label: "掉落物", type: "sub", width: "110px", schema: () => [lootField(ctx)],
+            summary: (r) => (Array.isArray(r.loot) && r.loot.length ? r.loot.map((x) => x.item).join("、") : "（無）") },
           ...stat("status", "狀態"), ...stat("attrs", "能力值"), ...stat("skills", "技能"),
         ] };
     },
@@ -1322,8 +1421,14 @@ const Editors = (() => {
       movesField(ctx),
       { key: "flee_at", label: "逃走門檻", type: "value" },
       { key: "factions", label: "陣營", type: "multi", ordered: true, options: factionOpts(ctx) },
+      lootField(ctx),
     ],
   };
+  // 雜兵倒下時留在原地的東西（主角用「搜刮」拿走）
+  const lootField = (ctx) => ({ key: "loot", label: "掉落物", type: "table", note: "倒下時依機率留在原地，主角用「搜刮」拿走",
+    columns: [{ key: "item", label: "物品", type: "select", options: () => ctx.items, width: "40%" },
+      { key: "count", label: "數量", type: "value", title: "可以寫運算式，例如 roll('1d6')；沒寫是 1" },
+      { key: "chance", label: "機率（0～1）", type: "value", expr: false, width: "90px", title: "沒寫是 1（一定掉）" }] });
 
   const actions = {
     title: "行動", folder: "actions.json",
@@ -1411,6 +1516,7 @@ const Editors = (() => {
       fx("effects", "效果"),
       { key: "fact", label: "事實", type: "textarea", rows: 3 },
       { key: "chronicle", label: "記入大事記", type: "bool", default: true, note: "跨日這類例行事件應取消" },
+      { key: "interrupt", label: "打斷長時間的行動", type: "bool", default: true, note: "等待、休息這類跨好幾個時段的行動遇到這個事件（有事實時）就停下來" },
       { key: "hint", label: "劇情建議提示", type: "textarea", rows: 2, note: "玩家看不到；劇情建議用來引導玩家朝這個事件前進" },
     ],
   };
@@ -1486,6 +1592,59 @@ const Editors = (() => {
     ],
   };
 
+
+  // 任務：階段寫「類型＋對象」，由程式判定
+  const STAGE_TYPES = [["reach", "到達地點"], ["talk", "和人交談"], ["deliver", "交付物品"], ["defeat", "擊敗敵人"],
+    ["relation", "關係達到"], ["time", "到某個時段"], ["custom", "自訂條件"]];
+  const stageFields = (ctx, row) => {
+    const t = row.type || "custom";
+    const npc = { key: "npc", label: "人物", type: "select", options: ctx.characters };
+    const f = {
+      reach: [{ key: "location", label: "地點", type: "select", options: ctx.locations }],
+      talk: [npc],
+      deliver: [{ key: "item", label: "物品", type: "select", options: () => ctx.items }, npc, { key: "count", label: "數量", type: "int", placeholder: 1 }],
+      defeat: [{ key: "enemy", label: "敵人（ID）", note: "敵人範本的 ID；或改填下面的人物" }, { key: "count", label: "數量", type: "int", placeholder: 1 },
+        { ...npc, label: "或：具名人物" }],
+      relation: [npc, { key: "stat", label: "關係值", type: "select", options: sheetDefs(ctx, "relation").map(([id, sd]) => [id, sd.name || id]) },
+        { key: "tier", label: "分級", note: "達到這個分級；或改填下面的數值" }, { key: "value", label: "或：數值達到", type: "value", expr: false }],
+      time: [{ key: "slot", label: "時段", type: "select", options: slots(ctx).map((s) => [s, s]) }],
+      custom: [{ key: "when", label: "條件", mono: true }],
+    }[t] || [];
+    return [...f, fx("effects", "完成這個階段時的效果"), { key: "fact", label: "完成時的事實", type: "textarea", rows: 2, tpl: true }];
+  };
+  const quests = {
+    title: "任務", folder: "quests.json",
+    filters: [["可接（委託）", (q) => !!q.offer], ["隱藏", (q) => !!q.hidden], ["開局就進行", (q) => q.start === undefined || q.start === true]],
+    label: (q) => `${q.name || "（未命名）"}${q.offer ? "（委託）" : ""}`,
+    blank: () => ({ name: "新任務", stages: [{ type: "custom", when: "false", text: "" }] }),
+    item: (ctx) => [
+      { type: "section", label: "任務", note: "進度由程式依階段判定，說書人只拿到結果。運算式用 quests.<ID>.status（pending／active／done／failed）與 .stage；效果 quests.<ID> 寫 start、next、done、fail。" },
+      { key: "name", label: "名稱", optional: false },
+      { key: "id", label: "ID（選填）", placeholder: "空白時從名稱產生" },
+      { key: "desc", label: "說明（玩家看得到）", type: "textarea", rows: 2 },
+      { key: "giver", label: "委託人", type: "select", options: ctx.characters, empty: "（無）" },
+      { key: "start", label: "什麼時候接下", type: "value", placeholder: "沒寫＝開局就進行中",
+        note: "true＝開局就進行中；運算式＝條件成立時接下；false＝只能用效果 quests.<ID>: start 接下（或勾下面的「可接」讓玩家自己接）" },
+      { key: "offer", label: "可接（玩家在任務面板接下）", type: "bool" },
+      { key: "hidden", label: "接下之前玩家看不到", type: "bool" },
+      { key: "stages", label: "階段", type: "table", optional: false,
+        columns: [{ key: "type", label: "類型", type: "select", options: STAGE_TYPES, width: "18%", init: "custom" },
+          { key: "$target", label: "對象與條件", type: "sub", width: "26%",
+            summary: (r) => summaryOf([r.location, r.npc, r.item, r.enemy, r.slot, r.when, r.stat && `${r.stat}${r.tier ? "≥" + r.tier : r.value !== undefined ? "≥" + r.value : ""}`]),
+            schema: (r) => stageFields(ctx, r) },
+          { key: "text", label: "目標說明（沒寫時程式產生）" }] },
+      { type: "section", label: "期限與失敗" },
+      { key: "deadline.time", label: "期限（時段，從接下起算）", type: "int" },
+      { key: "deadline.ticks", label: "期限（刻）", type: "int" },
+      { key: "fail_when", label: "失敗條件", mono: true, placeholder: "例如 not npcs.巴林.alive" },
+      { type: "section", label: "結果" },
+      fx("effects", "完成時的效果（獎勵）"),
+      { key: "fact", label: "完成時的事實", type: "textarea", rows: 2, tpl: true },
+      fx("fail_effects", "失敗時的效果"),
+      { key: "fail_fact", label: "失敗時的事實", type: "textarea", rows: 2, tpl: true },
+    ],
+  };
+
   let names = {};
   const nameOf = (id) => names[id] || id;
   const setNames = (ctx) => {
@@ -1494,7 +1653,7 @@ const Editors = (() => {
     names.$player = "主角";
   };
 
-  return { CHAR_PRESETS, world, character, charsheet, location, scenario, lists: { items, moves, enemies, actions, events, keywords, relations, endings }, setNames };
+  return { CHAR_PRESETS, world, character, charsheet, location, scenario, lists: { items, moves, enemies, actions, events, keywords, quests, relations, endings }, setNames };
 })();
 
 
@@ -1764,6 +1923,7 @@ const TABS = [
   { id: "rules", label: "規則", single: { path: "world.json", kind: "world", part: "rules" } },
   { id: "calendar", label: "季節", single: { path: "world.json", kind: "world", part: "calendar" } },
   { id: "factions", label: "陣營", single: { path: "world.json", kind: "world", part: "factions" } },
+  { id: "generate", label: "AI 新增", single: { path: "world.json", kind: "world", part: "generate" } },
   { id: "characters", label: "角色", single: { path: "#characters", kind: "charsheet" } },
   { id: "locations", label: "地點" },
   { id: "items", label: "物品", single: { path: "items.json", kind: "list", list: "items" } },
@@ -1772,11 +1932,12 @@ const TABS = [
   { id: "actions", label: "行動", single: { path: "actions.json", kind: "list", list: "actions" } },
   { id: "events", label: "事件", single: { path: "events.json", kind: "list", list: "events" } },
   { id: "keywords", label: "關鍵字", single: { path: "keywords.json", kind: "list", list: "keywords" } },
+  { id: "quests", label: "任務", single: { path: "quests.json", kind: "list", list: "quests" } },
   { id: "scenarios", label: "劇本" },
 ];
 // world.json 的哪些段落（表單的 section）在哪個分頁；驗證錯誤也依欄位路徑標到分頁上
 const WORLD_PART_OF = (fp) => /^calendar\b/.test(fp) ? "calendar" : /^factions\b/.test(fp) ? "factions"
-  : /^(dice|sheet|fields|modes|combat)\b/.test(fp) ? "rules" : "world";
+  : /^generate\b/.test(fp) ? "generate" : /^(dice|sheet|fields|modes|combat|trade)\b/.test(fp) ? "rules" : "world";
 
 // 檔案（與驗證錯誤的欄位路徑）屬於哪個分頁
 function tabOf(file, fp = "") {
@@ -1862,7 +2023,7 @@ function renderTree() {
 
 // === 劇本分頁：左邊是劇本清單，編輯區上方是子分頁 ===
 const SCN_SUBS = [["basic", "基本與開場白"], ["cast", "出場與主角"], ["start", "開局"], ["endings", "結局"],
-  ["relations", "人際關係"], ["local", "劇本專屬行動"], ["events", "劇本專屬事件"], ["continue", "章節接續"]];
+  ["relations", "人際關係"], ["local", "劇本專屬行動"], ["events", "劇本專屬事件"], ["quests", "劇本任務"], ["continue", "章節接續"]];
 
 // 子分頁對應的檔案（劇本專屬預設打開劇本行動，其他專屬檔案在第二排選）
 function scnDoc(s, sub) {
@@ -1870,6 +2031,7 @@ function scnDoc(s, sub) {
   const spec = { endings: { path: s.path, kind: "list", list: "endings" },
     relations: { path: f.relations, kind: "list", list: "relations" },
     events: { path: f.events, kind: "list", list: "events" },
+    quests: { path: f.quests, kind: "list", list: "quests", title: "劇本任務" },
     local: { path: f.actions, kind: "list", list: "actions", title: "劇本行動" } }[sub]
     || { path: s.path, kind: "scenario", part: sub };
   return { title: Object.fromEntries(SCN_SUBS)[sub], ...spec, scenario: s.id, tab: "scenarios", sub };
@@ -1926,7 +2088,8 @@ function scnSubOf(e, sid) {
     return { endings: "endings", cast: "cast", playable: "cast", start: "start", continues: "continue", inherit: "continue" }[top] || "basic";
   }
   if (!e.file?.startsWith(`scn_${sid}__`)) return null;
-  return { [`scn_${sid}__relations.json`]: "relations", [`scn_${sid}__events.json`]: "events" }[e.file] || "local";
+  return { [`scn_${sid}__relations.json`]: "relations", [`scn_${sid}__events.json`]: "events",
+    [`scn_${sid}__quests.json`]: "quests" }[e.file] || "local";
 }
 
 function renderSubtabs(d) {
@@ -2132,7 +2295,8 @@ async function openDoc(doc) {
   doc.sel = 0;
   doc.entity = entityId(doc.path) !== null;
   if (doc.entity && typeof data === "object" && data) data.id = entityId(doc.path);
-  const items = doc.kind === "scenario" || (doc.kind === "list" && doc.list === "actions") ? await loadItems(doc) : [];
+  const items = ["scenario", "world", "charsheet", "character"].includes(doc.kind)
+    || (doc.kind === "list" && ["actions", "enemies", "quests", "items"].includes(doc.list)) ? await loadItems(doc) : [];
   const moves = ["charsheet", "character"].includes(doc.kind) || (doc.kind === "list" && doc.list === "enemies") ? await loadItems(doc, "moves") : [];
   if (seq !== openSeq) return;
   S.items = items;
@@ -2381,7 +2545,8 @@ function markFields() {
   if (!d) return;
   const errs = docErrors(d);
   const issues = $("#doc-issues");
-  issues.replaceChildren(...errs.map((e) => el("li", null, e.msg)));
+  issues.replaceChildren(...errs.map((e) => el("li", null, e.msg + (e.effect === "skip" ? "（遊玩時停用這一項，其餘照常）"
+    : e.effect === "fatal" ? "（修好之前劇本不能開始）" : ""))));
   issues.hidden = !errs.length;
   const body = $("#doc-body");
   for (const x of body.querySelectorAll(".invalid")) {
@@ -3043,6 +3208,8 @@ function showValidation(v) {
     const li = el("li");
     if (e.file) li.append(el("b", null, e.file + "　"));
     li.append(e.msg);
+    if (e.effect) li.append(el("span", "badge " + (e.effect === "skip" ? "warn" : "bad"),
+      e.effect === "skip" ? "遊玩時停用這一項" : "劇本不能開始"));
     if (multi && e.scenarios.length && e.scenarios.length < v.scenarios.length)
       li.append(el("span", "small", `（劇本：${e.scenarios.map((s) => names[s] || s).join("、")}）`));
     return li;

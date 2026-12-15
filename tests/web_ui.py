@@ -707,7 +707,7 @@ class WebUITests(unittest.TestCase):
         # 驗證結果（{ok, errors:[{file, path, field_path, msg}]}）：範例世界通過，分頁沒有紅點
         p.wait("document.querySelector('#scr-workshop #val-summary').textContent.startsWith('驗證通過')", 10)
         tabs = p.js("[...document.querySelectorAll('#scr-workshop #tabs .tab')].map(b => b.dataset.tab)")
-        self.assertEqual(len(tabs), 13)
+        self.assertEqual(len(tabs), 15)
         self.assertEqual(p.js("document.querySelectorAll('#scr-workshop #tabs .tab.invalid').length"), 0)
         # 逐一打開每個分頁；有清單的分頁（角色、地點、劇本）再逐一打開左邊的每一項。表單都要畫得出來、沒有錯誤
         opened = 0
@@ -722,7 +722,7 @@ class WebUITests(unittest.TestCase):
                         p.wait(f"document.querySelector('#scr-workshop button.node[data-key=\"{k}\"]').classList.contains('active')", 10)
                     # 清單：打開第一筆的表單（分頁剛切換時，上一個分頁的清單可能還在畫面上，元素隨時會被換掉）
                     p.js("document.querySelector('#scr-workshop .litem')?.click()")
-                    if tab in ("world", "rules", "calendar", "factions", "actions"):
+                    if tab in ("world", "rules", "calendar", "factions", "actions", "generate", "quests"):
                         p.screenshot(SHOTS / f"06_workshop_{tab}.png")
                     opened += 1
                     self.no_errors(p)

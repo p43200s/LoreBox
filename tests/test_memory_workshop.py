@@ -135,6 +135,20 @@ class WorkshopTests(unittest.TestCase):
         with self.assertRaises(workshop.WorkshopError):
             workshop.set_order(self.data, W, "locations", [])
 
+    def test_validate_play_effect(self):
+        """0.11.0：驗證錯誤標出遊玩時的影響：單一項目的錯誤＝停用那一項，世界設定的錯誤＝劇本不能開始。"""
+        acts = workshop.read(self.data, W, "actions.json")["data"]
+        acts[0]["when"] = "這不是運算式 +"
+        workshop.write(self.data, W, "actions.json", acts)
+        v = workshop.validate(self.data, W)
+        e = next(x for x in v["errors"] if x["file"] == "actions.json")
+        self.assertEqual(e["effect"], "skip")
+        w = workshop.read(self.data, W, "world.json")["data"]
+        w["calendar"]["time_slots"] = w["calendar"]["time_slots"] + w["calendar"]["time_slots"][:1]
+        workshop.write(self.data, W, "world.json", w)
+        v = workshop.validate(self.data, W)
+        self.assertEqual(next(x for x in v["errors"] if x["file"] == "world.json")["effect"], "fatal")
+
     def test_read_write_roundtrip(self):
         r = workshop.read(self.data, W, "chr_莉莉絲.json")
         self.assertTrue(r["exists"])

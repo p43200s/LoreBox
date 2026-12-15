@@ -172,7 +172,7 @@ def tree(data_dir: Path) -> list[dict]:
         scens = []
         for sid, sfile in scenario_files(wd):
             scens.append({"id": sid, "name": _name_of(sfile), "path": sfile.name,
-                          "files": {k: file_name(k, sid) for k in ("relations", "events", "actions", "items", "moves", "enemies", "keywords")},
+                          "files": {k: file_name(k, sid) for k in ("relations", "events", "actions", "items", "moves", "enemies", "keywords", "quests")},
                           "characters": _entities(wd, "character", sid), "locations": _entities(wd, "location", sid)})
         out.append({"id": wd.name, "name": _name_of(wfile), "scenarios": scens,
                     "characters": _entities(wd, "character", None), "locations": _entities(wd, "location", None)})
@@ -289,6 +289,15 @@ def references(data_dir: Path, world: str, rel: str) -> list[str]:
 
 # === 驗證 ===
 
+def _play_effect(data_dir: Path, sid: str) -> tuple[bool, set]:
+    """用遊玩模式（strict=False）載入：(能不能開局, 被停用或略過的錯誤訊息)。"""
+    try:
+        scen = load_scenario(data_dir, sid, strict=False)
+    except (ValueError, FileNotFoundError):
+        return False, set()
+    return True, {re.sub(r"^(已停用|已略過|提醒)：", "", m) for m in scen.disabled}
+
+
 def _load_errors(data_dir: Path, sid: str, all_characters: bool = False, warnings: list | None = None) -> list[str]:
     """載入劇本，回傳錯誤訊息；給了 warnings 時，載入成功就把提醒（scenario_warnings）加進去。"""
     try:
@@ -305,7 +314,8 @@ def _load_errors(data_dir: Path, sid: str, all_characters: bool = False, warning
 
 # 錯誤訊息開頭的實體 →（檔案種類, 實體所在的清單鍵；None＝清單檔本身）。載入器的訊息都以「<實體>「名稱」 的 <欄位>：」開頭。
 _ENTITY_FILES = {"行動": ("actions", None), "事件": ("events", None), "物品": ("items", None),
-                 "關鍵字": ("keywords", None), "秘密": ("keywords", None), "結局": ("scenario", "endings")}
+                 "關鍵字": ("keywords", None), "秘密": ("keywords", None), "結局": ("scenario", "endings"),
+                 "任務": ("quests", None)}
 _WORLD_LISTS = {"陣營": "factions", "模式": "modes"}
 _ENTRY = re.compile(r"^(.+?)「([^」]*)」(.*)$")
 _NTH = re.compile(r"^(.+?) 第 (\d+) (?:項|筆)(.*)$")
@@ -432,10 +442,14 @@ def validate(data_dir: Path, world: str) -> dict:
         add(str(e), None)
     scens = [{"id": sid, "name": _name_of(sfile)} for sid, sfile in scenario_files(root)]
     warnings: dict[str, dict] = {}
+    play: dict[str, tuple[bool, set]] = {}   # 劇本 → (遊玩時能不能開局, 遊玩時停用或略過的錯誤)
     for sc in scens:
         found: list[str] = []
-        for msg in _load_errors(data_dir, f"{world}.{sc['id']}", warnings=found):
+        msgs = _load_errors(data_dir, f"{world}.{sc['id']}", warnings=found)
+        for msg in msgs:
             add(msg, sc["id"])
+        if msgs:
+            play[sc["id"]] = _play_effect(data_dir, f"{world}.{sc['id']}")
         for msg in found:
             warnings.setdefault(msg, {"msg": msg, "scenarios": []})["scenarios"].append(sc["id"])
     if scens:
@@ -447,6 +461,10 @@ def validate(data_dir: Path, world: str) -> dict:
     else:
         add("這個世界還沒有劇本，無法完整驗證；按「劇本」旁的「＋」新增一個", None)
     out = list(errors.values())
+    for e in out:   # 遊玩時這個錯誤會怎樣：停用那一項（其餘照常）或劇本不能開始
+        sids = [sid for sid in e["scenarios"] if sid in play]
+        if sids:
+            e["effect"] = "skip" if all(play[sid][0] and e["msg"] in play[sid][1] for sid in sids) else "fatal"
     return {"world": world, "ok": not out, "scenarios": scens, "errors": out, "warnings": list(warnings.values())}
 
 
