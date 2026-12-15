@@ -768,3 +768,10 @@ fieldset.folded { padding-bottom: 2px !important; }
 #dlg-trade .trade-sec h4 { margin: 8px 0 4px; }
 #dlg-trade .trade-list { display: flex; flex-wrap: wrap; gap: 6px; }
 #dlg-trade .trade-opt { text-align: left; }
+#scr-game .section-item { border-bottom: 1px solid var(--soft); padding: 2px 0; font-size: 13px; }
+#scr-game .section-item summary { cursor: pointer; }
+#scr-game .section-item .pre { margin: 2px 0; }
+#scr-game .section-item .sec-review { color: var(--accent); }
+#scr-game .section-item .sec-errors { margin: 0 0 2px 1.2em; padding: 0; }
+#scr-game #threads { font-size: 12px; }
+#scr-game .turn.flash { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }

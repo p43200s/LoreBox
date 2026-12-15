@@ -20,6 +20,7 @@
   </button>
   <button class="item" data-panel="new">開始新局</button>
   <button class="item" id="btn-savegame" title="進入遊戲後才能存檔（工坊的修改會自動存檔）">儲存紀錄</button>
+  <button class="item" id="btn-saveworld" title="把目前的世界連同這一局 AI 新增的人物、物品、地點、任務另存成新世界（遊戲中才能用）">另存為新世界</button>
   <button class="item" data-panel="saves">讀取紀錄</button>
   <button class="item" id="btn-workshop">自訂工坊</button>
   <button class="item" id="btn-env">環境設定</button>
@@ -129,6 +130,10 @@
           <div id="memory-summary" class="pre"></div>
           <h4>大事記</h4>
           <ul id="chronicle"></ul>
+          <h4 data-info="每次整理長期記憶，就把那一段回合寫成一節。點節的標題看那一節的摘要；「跳到正文」捲到那一節的第一回合。節檢查會決定說書人新增、卻沒有互動過的事物要不要留下。">節 <small id="sections-info"></small></h4>
+          <div id="sections"></div>
+          <h4 data-info="說書人埋下、還沒有收尾的伏筆（每次整理記憶時更新）。">未解伏筆</h4>
+          <ul id="threads"></ul>
         </section>
       </div>
     </aside>
@@ -223,6 +228,16 @@
     <label>出場方式（選填）<input id="summon-reason" maxlength="100" placeholder="例如：巧遇、找上門、緊急救援、暗中偷襲"></label>
     <div id="summon-quick" class="row small"><button type="button">巧遇</button><button type="button">找上門</button><button type="button">緊急救援</button><button type="button">暗中偷襲</button></div>
     <div class="dlg-btns"><button type="button" value="close">取消</button><button type="button" id="summon-ok" class="primary">安排</button></div>
+  </dialog>
+
+  <!-- 另存為新世界：原世界不動，這一局保留下來的生成物寫進新世界 -->
+  <dialog id="dlg-saveworld">
+    <h3>另存為新世界</h3>
+    <p class="small">把目前的世界複製一份，連同這一局 AI 新增的事物一起寫進新世界（原世界不會改動）。之後可以在工坊修改，或用新世界開新局。</p>
+    <div id="saveworld-list" class="small"></div>
+    <label>新世界的名稱<input id="saveworld-name" maxlength="40"></label>
+    <p id="saveworld-result" class="small"></p>
+    <div class="dlg-btns"><button type="button" value="close">關閉</button><button type="button" id="saveworld-ok" class="primary">另存</button></div>
   </dialog>
 
   <!-- 交易：在場人物的商店與身上的東西。選了就當作這一回合的行動送出 -->

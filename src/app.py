@@ -314,6 +314,19 @@ def turn_view(rec: dict) -> dict:
     }
 
 
+def section_view(scen, sec: dict) -> dict:
+    """節列表的一項：標題、回合範圍、這一節的摘要、節檢查（套用了沒有、怎麼處理生成物、發現的錯誤）。"""
+    rv = sec.get("review") or {}
+    names = {**{c: d.get("name", c) for c, d in scen.characters.items()},
+             **{lid: d.get("name", lid) for lid, d in scen.locations.items()},
+             **{it["id"]: it["name"] for it in scen.items}, **{q["id"]: q["name"] for q in scen.quests}}
+    done = [{"name": x["name"], "action": x["action"], "into": names.get(x.get("into"), x.get("into", ""))}
+            for x in rv.get("created") or []]
+    return {"from": sec["from"], "to": sec["to"], "title": sec["title"], "text": sec.get("text", ""),
+            "reviewed": bool(rv), "applied": bool(rv.get("applied")), "created": done,
+            "errors": list(rv.get("errors") or [])}
+
+
 class Busy(Exception):
     """正在處理其他操作（回應 409）。"""
 
@@ -879,7 +892,7 @@ class App:
         drops = [{"id": i, "name": cat[i]["name"], "count": n}
                  for i, n in trade.drops_here(s).items() if i in cat and n > 0]
         return {
-            "scenario": {"id": scen.id, "name": scen.name},
+            "scenario": {"id": scen.id, "name": scen.name, "world_name": scen.world_name},
             "time": time_text(scen, s), "clock": clock(scen, s),
             "location": {"id": s["location"], "name": loc["name"], "desc": location_desc(scen, s),
                          "area": loc.get("area", ""), "indoor": loc.get("indoor")},
@@ -913,7 +926,8 @@ class App:
             "turns_from": max(0, len(g.turns) - STORY_PAGE), "turns_total": len(g.turns),
             "can_redo": len(g.redo_stack),   # 撤回後可以重做的回合數
             "memory": {"window": ms["window"], "summary": ms["summary"], "summary_count": ms["summary_count"],
-                       "busy": ms["busy"], "chronicle": ms["chronicle"], "log": ms["log"], "error": ms["error"]},
+                       "busy": ms["busy"], "chronicle": ms["chronicle"], "log": ms["log"], "error": ms["error"],
+                       "sections": [section_view(scen, x) for x in ms["sections"]], "threads": ms["threads"]},
             "suggestions": g.suggestions,
             "settings": self.settings_view(),
             "engine": self.engine,

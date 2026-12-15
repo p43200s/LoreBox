@@ -524,7 +524,9 @@ class Game:
     def export(self, fmt: str = "md", with_input: bool = True, with_rolls: bool = False,
                folder: Path | None = None) -> Path:
         """把故事寫成 txt／md，放在 data/exports（沙盒原則：不用瀏覽器下載）。"""
-        text = game_export.render(self.scen, self.state, self.turns, fmt, with_input, with_rolls)
+        with self._mem_lock:
+            sections = list(self.sections)
+        text = game_export.render(self.scen, self.state, self.turns, fmt, with_input, with_rolls, sections)
         folder = folder or appinfo.EXPORTS
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{game_export.safe_name(self.scen.name)}_{time.strftime('%Y%m%d-%H%M%S')}.{fmt}"

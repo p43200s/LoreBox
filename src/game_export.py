@@ -41,7 +41,8 @@ def _rolls(turn: dict) -> list[str]:
 
 
 def render(scen: Scenario, state: dict, turns: list[dict], fmt: str = "md",
-           with_input: bool = True, with_rolls: bool = False) -> str:
+           with_input: bool = True, with_rolls: bool = False, sections: list[dict] | None = None) -> str:
+    """sections：節列表（game_memory）。有的話在每一節的第一回合前加上節標題當小標題。"""
     if fmt not in FORMATS:
         raise ValueError(f"匯出格式只能是 {'、'.join(FORMATS)}")
     md = fmt == "md"
@@ -52,7 +53,10 @@ def render(scen: Scenario, state: dict, turns: list[dict], fmt: str = "md",
             f"{'- ' if md else ''}匯出時間：{time.strftime('%Y-%m-%d %H:%M')}",
             ""]
     out = head
-    for t in turns:
+    starts = {s["from"]: s["title"] for s in sections or []}
+    for i, t in enumerate(turns):
+        if i in starts:
+            out += [f"## {starts[i]}" if md else f"【{starts[i]}】", ""]
         at = t.get("at") or {}
         mark = "｜".join(x for x in (at.get("time"), at.get("loc")) if x)
         out.append(f"---\n\n### {mark}" if md and mark else ("---" if md else f"── {mark} ──" if mark else "──"))

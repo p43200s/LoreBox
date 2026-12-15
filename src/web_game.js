@@ -332,6 +332,80 @@ function openTrade(cid) {
   $("#dlg-trade").showModal();
 }
 
+// === 節列表、另存為新世界 ===
+
+const ACTION_TEXT = { keep: "留下", drop: "刪除", merge: "併入" };
+
+function renderSections(m) {
+  const list = m.sections || [];
+  $("#sections-info").textContent = list.length ? `${list.length} 節` : "";
+  $("#sections").replaceChildren(...(list.length ? list.slice().reverse().map((s) => {
+    const d = el("details", "section-item");
+    const sum = el("summary", null, s.title);
+    sum.append(el("small", null, `　第 ${s.from}～${s.to - 1} 回合`));
+    d.append(sum);
+    if (s.text) d.append(el("div", "pre small", s.text));
+    if (s.created.length) {
+      d.append(el("div", "small sec-review", "節檢查：" + s.created.map((c) =>
+        `${ACTION_TEXT[c.action] || c.action}「${c.name}」` + (c.action === "merge" && c.into ? `→${c.into}` : "")).join("、")));
+    } else if (s.reviewed && !s.applied) d.append(el("div", "small sec-review", "節檢查：下一回合開始時套用"));
+    if (s.errors.length) {
+      const ul = el("ul", "small sec-errors");
+      for (const e of s.errors) ul.append(el("li", null, e));
+      d.append(el("div", "small", "和系統狀態對不上的地方（已在摘要裡更正）："), ul);
+    }
+    const b = el("button", "mini", "跳到正文");
+    b.type = "button";
+    b.onclick = () => jumpToTurn(s.from);
+    d.append(b);
+    return d;
+  }) : [el("div", "small", "（尚無，回合數還沒超過原文視窗）")]));
+  $("#threads").replaceChildren(...(m.threads?.length ? m.threads : ["（尚無）"]).map((t) => el("li", null, t)));
+}
+
+// 捲到某一回合；還沒載入時先往前載入
+async function jumpToTurn(n) {
+  const story = $("#story");
+  for (;;) {
+    const node = story.querySelector(`.turn[data-turn="${n}"]`);
+    if (node) {
+      node.scrollIntoView({ block: "start" });
+      node.classList.add("flash");
+      setTimeout(() => node.classList.remove("flash"), 1500);
+      return;
+    }
+    const older = story.querySelector(".older-turns");
+    if (!older || older.disabled) return;
+    if (!(await loadOlder(older, Number(older.dataset.before)))) return;
+  }
+}
+
+function openSaveWorld() {
+  if (!view) return;
+  const list = view.created || [];
+  $("#saveworld-list").replaceChildren(list.length
+    ? el("div", null, "會帶入的新事物：" + list.map((c) => `${c.kind_label}「${c.name}」`).join("、"))
+    : el("div", null, "這一局還沒有 AI 新增的事物，新世界會和原世界一樣。"));
+  $("#saveworld-name").value = `${view.scenario.world_name}冒險紀錄`;
+  $("#saveworld-result").textContent = "";
+  $("#saveworld-ok").disabled = false;
+  $("#dlg-saveworld").showModal();
+  $("#saveworld-name").select();
+}
+
+async function saveWorld() {
+  const name = $("#saveworld-name").value.trim();
+  if (!name) { $("#saveworld-result").textContent = "請輸入新世界的名稱"; return; }
+  $("#saveworld-ok").disabled = true;
+  try {
+    const r = await api("/api/save_as_world", { name });
+    $("#saveworld-result").textContent = `已另存成新世界「${r.world}」，可以在工坊或開始新局時找到。`;
+  } catch (e) {
+    $("#saveworld-result").textContent = e.message;
+    $("#saveworld-ok").disabled = false;
+  }
+}
+
 // === 戰鬥 ===
 
 const combatUnit = (id) => view.combat && [...view.combat.allies, ...view.combat.enemies].find((u) => u.id === id);
@@ -566,6 +640,7 @@ function turnNode(t, prev) {
 
 function fillTurn(div, t, link) {
   div._turn = t;
+  div.dataset.turn = t.turn;
   renderSep(div._parts.sep, t.at, div._prevAt);
   renderVerdict(div._parts.verdict, t);
   renderNarration(div._parts.narr, t.narration || "", link);
@@ -595,26 +670,31 @@ function renderStory() {
 function olderButton(before) {
   const b = el("button", "older-turns", `顯示更早的回合（還有 ${before} 回合）`);
   b.type = "button";
-  b.onclick = async () => {
-    b.disabled = true;
-    try {
-      const r = await api(`/api/turns?before=${before}`);
-      const story = $("#story");
-      const keep = story.scrollHeight - story.scrollTop;
-      const first = story.querySelector(".turn");
-      const nodes = r.turns.map((t, i) => turnNode(t, i ? r.turns[i - 1].at : null));
-      if (first && r.turns.length) {   // 原本最上面那回合的分隔線改成和前一回合比較
-        first._prevAt = r.turns[r.turns.length - 1].at;
-        renderSep(first._parts.sep, first._turn.at, first._prevAt);
-      }
-      b.replaceWith(...(r.from > 0 ? [olderButton(r.from)] : []), ...nodes);
-      story.scrollTop = story.scrollHeight - keep;
-    } catch (e) {
-      b.disabled = false;
-      notice(e.message);
-    }
-  };
+  b.dataset.before = before;
+  b.onclick = () => loadOlder(b, before);
   return b;
+}
+
+async function loadOlder(b, before) {
+  b.disabled = true;
+  try {
+    const r = await api(`/api/turns?before=${before}`);
+    const story = $("#story");
+    const keep = story.scrollHeight - story.scrollTop;
+    const first = story.querySelector(".turn");
+    const nodes = r.turns.map((t, i) => turnNode(t, i ? r.turns[i - 1].at : null));
+    if (first && r.turns.length) {   // 原本最上面那回合的分隔線改成和前一回合比較
+      first._prevAt = r.turns[r.turns.length - 1].at;
+      renderSep(first._parts.sep, first._turn.at, first._prevAt);
+    }
+    b.replaceWith(...(r.from > 0 ? [olderButton(r.from)] : []), ...nodes);
+    story.scrollTop = story.scrollHeight - keep;
+    return true;
+  } catch (e) {
+    b.disabled = false;
+    notice(e.message);
+    return false;
+  }
 }
 
 function scrollBottom(force) {
@@ -643,6 +723,13 @@ function showEnding() {
       row.append(btn);
     }
     b.append(row);
+  }
+  if (view.created?.length) {   // 結局後也可以把這一局新增的事物留成新世界
+    const sw = el("button", null, "另存為新世界…");
+    sw.type = "button";
+    sw.title = "把目前的世界連同這一局 AI 新增的事物另存成新世界";
+    sw.onclick = openSaveWorld;
+    b.append(el("div", "ending-next", sw));
   }
   if (!old || b !== $("#story").lastElementChild) $("#story").append(b);
   scrollBottom(true);
@@ -828,6 +915,7 @@ function renderSide() {
     notice(`長期記憶整理失敗（下回合自動重試）：${m.error}`);
   lastMemoryError = m.error;
   $("#memory-summary").textContent = m.summary || "（尚無，回合數還沒超過原文視窗）";
+  renderSections(m);
   $("#chronicle").replaceChildren(...(m.chronicle.length ? m.chronicle : [{ when: "", text: "（尚無）" }])
     .map((c) => el("li", null, `${c.when ? c.when + "　" : ""}${c.text}`)));
 
@@ -1596,6 +1684,8 @@ function bind() {
   const story = $("#story");
   for (const ev of ["wheel", "touchmove"]) story.addEventListener(ev, closeMenu, { passive: true });
   story.addEventListener("pointerdown", (e) => { if (e.target === story) closeMenu(); });
+  $("#saveworld-ok").onclick = saveWorld;
+  $("#saveworld-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveWorld(); } });
   for (const b of root.querySelectorAll("[data-open]")) b.onclick = () => openDialog(b.dataset.open);
   for (const d of root.querySelectorAll("dialog")) {
     for (const b of d.querySelectorAll('button[value="close"]')) b.onclick = () => d.close();
@@ -1642,5 +1732,5 @@ function canLeave(silent) {
   return true;
 }
 
-return { show: onShow, canLeave, openSaves: () => { if (view) openDialog("dlg-saves"); } };
+return { show: onShow, canLeave, openSaves: () => { if (view) openDialog("dlg-saves"); }, openSaveWorld };
 })();

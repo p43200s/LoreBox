@@ -35,6 +35,7 @@ const Nav = (() => {
     const inGame = screen === "game";
     q("#btn-continue .label").textContent = inGame ? "返回遊戲" : "繼續遊戲";
     q("#btn-savegame").disabled = !inGame;
+    q("#btn-saveworld").disabled = !inGame;
     if (inGame) { q("#btn-continue").hidden = false; q("#continue-info").textContent = ""; q("#load-problem").hidden = true; }
     else Menu.refreshCurrent().catch(() => {});
     if (screen === "game") active(null);
@@ -66,6 +67,7 @@ const Nav = (() => {
     };
     for (const b of nav.querySelectorAll("[data-panel]")) b.onclick = () => panel(b.dataset.panel);
     q("#btn-savegame").onclick = () => { close(); if (LB.current() === "game") Game.openSaves(); };
+    q("#btn-saveworld").onclick = () => { close(); if (LB.current() === "game") Game.openSaveWorld(); };
     q("#btn-workshop").onclick = () => { close(); LB.show("workshop", { home: true }); };
     q("#btn-env").onclick = () => { close(); Settings.open(LB.current() === "game" ? "game" : undefined); };
     q("#btn-quit").onclick = () => { close(); Menu.quit(); };

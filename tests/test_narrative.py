@@ -413,6 +413,15 @@ class SectionTests(unittest.TestCase):
         self.assertEqual(rv["errors"], ["寫了拿到劍"])
         self.assertEqual(g.memory_status()["threads"], ["詩人留下的謎語"])
         self.assertFalse(create.entries(g.state))
+        # 0.11.0：節列表給畫面的樣子（處理結果帶名稱）；匯出以節為小標題
+        import app as webapp
+        sv = webapp.section_view(g.scen, g.sections[1])
+        self.assertEqual((sv["applied"], sv["created"][0]["name"], sv["errors"]), (True, "流浪詩人卡洛", ["寫了拿到劍"]))
+        import game_export
+        md = game_export.render(g.scen, g.state, g.turns, "md", sections=g.sections)
+        self.assertIn("## " + g.sections[0]["title"], md)
+        self.assertLess(md.index(g.sections[0]["title"]), md.index(g.sections[1]["title"]))
+        self.assertIn("【" + g.sections[1]["title"] + "】", game_export.render(g.scen, g.state, g.turns, "txt", sections=g.sections))
 
     def test_foreshadow_and_length(self):
         from game_prompts import trim_to_sentence
