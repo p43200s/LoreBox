@@ -549,18 +549,8 @@ def _rename(path: Path, name: str) -> None:
     write_json(path, obj)
 
 
-BLANK_WORLD = {
-    "name": "",
-    "description": "",
-    "setting": "（在這裡描述世界觀：時代、地點、風土人情。每回合都會給說書人。）",
-    "narration": {"style": "（說書人的口氣與文風）"},
-    # 只放必填的時段；能力值、狀態、關係、描述欄位與行動都由創作者自己加（不預設魅力、好感這類欄位）
-    "calendar": {"time_slots": [["清晨", "黎明"], ["上午", "早晨"], ["午後", "午後"], ["黃昏", "黃昏"], ["夜晚", "夜晚"]]},
-}
-
-
 def create_world(data_dir: Path, name: str, wid: str = "", copy_from: str | None = None) -> str:
-    """新建世界：複製現有世界，或用最小範本（一個地點、一位人物、一個劇本，沒有自訂欄位與行動）。回傳世界 ID。"""
+    """新建世界：複製現有世界，或用範本「空白世界」（一個地點、一位人物、一個劇本，沒有自訂欄位與行動）。回傳世界 ID。"""
     wid = _id_for(name, wid, "世界")
     dst = worlds_dir(data_dir) / wid
     if dst.exists():
@@ -569,12 +559,8 @@ def create_world(data_dir: Path, name: str, wid: str = "", copy_from: str | None
         shutil.copytree(world_dir(data_dir, copy_from), dst)
         _rename(dst / "world.json", name.strip())
         return wid
-    write_json(dst / "world.json", {**BLANK_WORLD, "name": name.strip()})
-    write_json(dst / "loc_住處.json", {"name": "住處", "indoor": True, "desc": "（地點描述）"})
-    write_json(dst / "chr_主角.json", {"name": "主角", "gender": "", "age": 20})
-    write_json(dst / "actions.json", [])   # 前往、檢視、等待等是內建行動，不必寫
-    create_scenario(data_dir, wid, "第一章")
-    return wid
+    import ws_templates   # 空白世界也是範本（src\tpl_空白世界.py）；延後匯入避免循環
+    return ws_templates.create_world(data_dir, ws_templates.BLANK, name, wid, auto_rename=False)
 
 
 def create_scenario(data_dir: Path, world: str, name: str, sid: str = "", copy_from: str | None = None) -> str:

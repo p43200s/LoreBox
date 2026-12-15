@@ -168,7 +168,7 @@ def build(full: bool, world: str) -> str:
 
     if full:
         src = [f for f in sorted(appinfo.SRC.iterdir()) if f.is_file() and f.suffix in CODE_SUFFIX
-               and not f.name.startswith("doc_")]
+               and not f.name.startswith(("doc_", "tpl_"))]   # 範本是世界資料的副本，不重複附
         parts.append("# 💻 原始碼（`src\\`）\n\n" + "\n\n".join(
             f"### `src\\{f.name}`\n{fence(read_text(f), CODE_SUFFIX[f.suffix])}" for f in src))
     return "\n\n---\n\n".join(parts) + "\n"

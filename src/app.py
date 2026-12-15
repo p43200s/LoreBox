@@ -64,6 +64,7 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
 
 工坊 API（路徑就是世界資料夾裡的檔名，只能是 game_scenario.classify_file 認得的檔名）：
   GET  /api/workshop/worlds                       世界清單（含人物、地點、劇本）
+  GET  /api/workshop/templates                    世界範本 src\tpl_*.py [{id, name, description, characters, locations, scenarios}]
   GET  /api/workshop/file?world=&path=            讀檔 {path, exists, data}
   GET  /api/workshop/files?world=&paths=a,b       一次讀多個檔案 [{path, exists, data}]
   GET  /api/workshop/validate?world=              用遊戲載入器驗證每個劇本 {ok, scenarios, errors: [{file, path, field_path, msg, scenarios}]}
@@ -77,7 +78,7 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/workshop/refs_preview {world, path, mode, target?}  刪除前看會改哪些地方 → {changes, manual, text}
   POST /api/workshop/rename_id {world, kind, id, new, apply}  改 ID（kind：character／location／item）→ {changes, moves, text}
   POST /api/workshop/order {world, kind, ids}     人物（characters）或劇本（scenarios）的排序，寫進 world.json 的 order
-  POST /api/workshop/new_world {name, id, copy_from}          新建世界（空白範本或複製），id 省略時從名稱產生
+  POST /api/workshop/new_world {name, id, copy_from, template}  新建世界（空白範本、複製或從範本；從範本時同名自動改名），id 省略時從名稱產生
   POST /api/workshop/new_scenario {world, name, id, copy_from} 新建劇本，id 省略時從名稱產生
   POST /api/workshop/delete_scenario {world, id}  刪除劇本與它的專屬檔案 → {continued_by: [接在它後面的劇本名稱]}
 工坊首頁（世界管理）：
@@ -131,6 +132,7 @@ import game_items as items  # noqa: E402
 import game_relations as relations  # noqa: E402
 import ws_workshop as workshop  # noqa: E402
 import ws_refs  # noqa: E402
+import ws_templates  # noqa: E402
 from game_scenario import is_tag, list_scenarios, load_scenario  # noqa: E402
 from game_state import (absent_npcs, build_ctx, card, clock, current_weather, present_npcs, season_info,  # noqa: E402
                         slot_name, time_text)
@@ -1187,7 +1189,10 @@ class Handler(BaseHTTPRequestHandler):
         if name == "check_expr":
             return self.send_json({"error": workshop.check_expr(q.get("src", ""), q.get("template") == "1")})
         if name == "home":
-            return self.send_json({"worlds": workshop.world_list(DATA), "trash": workshop.trash_list(DATA)})
+            return self.send_json({"worlds": workshop.world_list(DATA), "trash": workshop.trash_list(DATA),
+                                   "templates": ws_templates.list_templates()})
+        if name == "templates":
+            return self.send_json(ws_templates.list_templates())
         if name == "worlds":
             return self.send_json(workshop.tree(DATA))
         if name == "file":
@@ -1289,6 +1294,9 @@ class Handler(BaseHTTPRequestHandler):
         elif name == "order":
             rel = "world.json"
             workshop.set_order(DATA, world, str(body.get("kind") or ""), body.get("ids"))
+        elif name == "new_world" and body.get("template"):   # 從範本新增：同名自動改名
+            world = ws_templates.create_world(DATA, str(body["template"]), str(body.get("name") or ""),
+                                              str(body.get("id") or ""))
         elif name == "new_world":
             world = workshop.create_world(DATA, str(body.get("name") or ""), str(body.get("id") or ""),
                                           body.get("copy_from") or None)

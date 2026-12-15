@@ -307,6 +307,7 @@
       <h1>自訂工坊</h1>
       <span class="spacer"></span>
       <button type="button" id="btn-new-world" class="primary">＋ 新增世界</button>
+      <button type="button" id="btn-from-template" title="用內建的範本世界開始（同名時自動改名，不會覆蓋現有世界）">從範本新增…</button>
       <button type="button" id="btn-import-world">匯入世界…</button>
     </header>
     <p class="small">世界放「這個世界有什麼、規則是什麼」，劇本放「這次發生什麼故事」。進入編輯後第一次修改前，會自動備份一份到 data\backups（每個世界留最近 10 份）。</p>
@@ -366,6 +367,7 @@
       <label>名稱<input id="new-name" type="text" autocomplete="off"></label>
       <label>ID（選填，留空時從名稱產生；決定資料夾或檔名，之後不能改）<input id="new-id" type="text" autocomplete="off" placeholder="留空時從名稱產生"></label>
       <label>起點<select id="new-from"></select></label>
+      <p id="new-desc" class="small" hidden></p>
       <div id="new-error" class="error" hidden></div>
       <div class="btns"><button type="button" id="new-cancel">取消</button><button id="new-ok" value="ok" class="primary">建立</button></div>
     </form>

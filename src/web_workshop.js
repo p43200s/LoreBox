@@ -3245,18 +3245,35 @@ function askNew(kind, copyFrom = "") {
   const dlg = $("#dlg-new");
   const isWorld = kind === "world";
   S.newKind = kind;
-  $("#new-title").textContent = isWorld ? (copyFrom ? "複製世界" : "新建世界") : `在「${w.name}」新建劇本`;
+  $("#new-title").textContent = isWorld ? (copyFrom.startsWith("tpl:") ? "從範本新增世界" : copyFrom ? "複製世界" : "新建世界")
+    : `在「${w.name}」新建劇本`;
   $("#new-id").value = "";
   $("#new-name").value = "";
   const src = isWorld ? S.worlds : w.scenarios;
+  // 世界的起點：空白、範本（值是 tpl:<範本 ID>，空白世界本身也是範本所以不重複列）、複製現有世界
+  const tpls = isWorld ? (S.templates || []).filter((t) => t.id !== "空白世界") : [];
   $("#new-from").replaceChildren(...[["", isWorld ? "空白世界（最小範本）" : "空白劇本（最小範本）"],
+    ...tpls.map((t) => ["tpl:" + t.id, `範本「${t.name}」（${t.characters} 位人物、${t.locations} 個地點、${t.scenarios} 個劇本）`]),
     ...src.map((x) => [x.id, `複製「${x.name}」`])].map(([v, t]) => {
     const o = el("option", null, t);
     o.value = v;
     o.selected = v === copyFrom;
     return o;
   }));
-  if (copyFrom) $("#new-name").value = `${src.find((x) => x.id === copyFrom)?.name || copyFrom}的副本`;
+  let auto = "";   // 自動填入的名稱：使用者沒改過時，換起點會跟著換
+  const fill = () => {
+    const v = $("#new-from").value;
+    const t = v.startsWith("tpl:") ? tpls.find((x) => "tpl:" + x.id === v) : null;
+    $("#new-desc").textContent = t ? t.description + "（名稱已被使用時會自動改名）" : "";
+    $("#new-desc").hidden = !t;
+    const name = t ? t.name : v ? `${src.find((x) => x.id === v)?.name || v}的副本` : "";
+    if ($("#new-name").value === auto) {
+      $("#new-name").value = auto = name;
+      $("#new-name").dispatchEvent(new Event("input"));
+    }
+  };
+  $("#new-from").onchange = fill;
+  fill();
   $("#new-error").hidden = true;
   return new Promise((resolve) => {
     dlg.onclose = () => resolve(dlg.returnValue === "ok"
@@ -3272,7 +3289,8 @@ async function newWorld(copyFrom = "") {
   const v = await askNew("world", copyFrom);
   if (!v) return;
   try {
-    const r = await api("/api/workshop/new_world", v);
+    const tpl = v.copy_from?.startsWith("tpl:") ? v.copy_from.slice(4) : "";
+    const r = await api("/api/workshop/new_world", tpl ? { ...v, copy_from: null, template: tpl } : v);
     await editWorld(r.world);
   } catch (e) {
     alert(e.message);
@@ -3310,6 +3328,7 @@ async function showHome() {
 
 async function fillHome() {
   const h = await api("/api/workshop/home");
+  S.templates = h.templates || [];
   S.worlds = await api("/api/workshop/worlds");   // 複製世界的對話框要用
   $("#home-worlds").replaceChildren(...(h.worlds.length ? h.worlds.map(worldRow)
     : [el("p", "small", "（還沒有世界：按「＋ 新增世界」從空白範本開始，或匯入別人分享的世界）")]));
@@ -3719,6 +3738,10 @@ function bind() {
   $("#btn-rename").onclick = renameId;
   $("#btn-validate").onclick = validate;
   $("#btn-new-world").onclick = () => newWorld();
+  $("#btn-from-template").onclick = () => {
+    const t = (S.templates || []).find((x) => x.id !== "空白世界");
+    newWorld(t ? "tpl:" + t.id : "");
+  };
   $("#new-name").oninput = () => { $("#new-id").placeholder = makeId($("#new-name").value) || "留空時從名稱產生"; };
   // 「取消」不是送出鈕：在輸入框按 Enter（包括注音選字的 Enter）時，瀏覽器按的是表單的第一個送出鈕，
   // 原本第一個是「取消」，打中文名稱按 Enter 對話框就默默關掉了

@@ -61,7 +61,7 @@ class AppInfoTests(unittest.TestCase):
         self.assertEqual(appinfo.WEB, appinfo.SRC)
         self.assertEqual((appinfo.CACHE.name, appinfo.LOGS.name), ("_cache", "_logs"))
         self.assertEqual([p.name for p in appinfo.SRC.iterdir() if p.is_dir() and p.name != "__pycache__"], [])
-        prefixes = ("sys_", "eng_", "game_", "ws_", "web_", "default_", "tool_", "doc_")
+        prefixes = ("sys_", "eng_", "game_", "ws_", "web_", "default_", "tool_", "doc_", "tpl_")
         for p in appinfo.SRC.iterdir():
             if p.is_file():
                 with self.subTest(file=p.name):

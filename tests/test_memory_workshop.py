@@ -215,6 +215,36 @@ class WorkshopTests(unittest.TestCase):
         self.assertEqual((card["name"], card["brief"]), ("莉莉絲", "另一個莉莉絲"))
         self.assertTrue(workshop.validate(self.data, W)["ok"])
 
+    def test_templates(self):
+        """0.11.0：範本清單（空白世界排最後）、從範本新增（同名自動改名，不覆蓋）、範本和赤焰龍谷同步、不認得的檔名拒絕。"""
+        import tempfile
+        from pathlib import Path
+        import ws_templates as tpl
+        ids = [t["id"] for t in tpl.list_templates()]
+        self.assertIn(W, ids)
+        self.assertEqual(ids[-1], tpl.BLANK)
+        red = next(t for t in tpl.list_templates() if t["id"] == W)
+        self.assertEqual((red["scenarios"], red["characters"] >= 8), (2, True))
+        a = tpl.create_world(self.data, W)                      # 赤焰龍谷已經存在：自動改名
+        b = tpl.create_world(self.data, W)
+        self.assertEqual((a, b), (f"{W}2", f"{W}3"))   # ID 從改名後的名稱產生
+        names = {w["id"]: w["name"] for w in workshop.world_list(self.data)}
+        self.assertEqual((names[a], names[b]), (f"{W}（2）", f"{W}（3）"))
+        self.assertTrue(workshop.validate(self.data, a)["ok"])
+        with self.assertRaises(workshop.WorkshopError):
+            tpl.create_world(self.data, W, auto_rename=False)
+        # 範本是 data\worlds\赤焰龍谷 的副本：世界改了要重新產生（tool_make_template.py 赤焰龍谷）
+        text = tpl.make_template(_paths.DATA / "worlds" / W)
+        self.assertEqual(tpl.load(W)["files"], __import__("ast").literal_eval(text)["files"],
+                         "tpl_赤焰龍谷.py 和世界不同：執行 bin\python\python.exe -I -B src\tool_make_template.py 赤焰龍谷")
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "tpl_壞.py").write_text("{'files': {'world.json': {}, '../x.json': {}}}", encoding="utf-8")
+            (Path(d) / "tpl_程式.py").write_text("__import__('os').system('echo')", encoding="utf-8")
+            for bad in ("壞", "程式"):
+                with self.assertRaises(workshop.WorkshopError):
+                    tpl.load(bad, Path(d))
+            self.assertEqual(tpl.list_templates(Path(d)), [])
+
     def test_read_write_roundtrip(self):
         r = workshop.read(self.data, W, "chr_莉莉絲.json")
         self.assertTrue(r["exists"])

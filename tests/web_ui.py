@@ -1185,6 +1185,19 @@ class WebUITests(unittest.TestCase):
         self.assertTrue(p.js("document.querySelector('#mainnav #btn-workshop').classList.contains('active')"))
         self.assertTrue(p.js("document.querySelector('#mainnav #btn-savegame').disabled"))
         self.assertEqual(p.js("document.querySelector('#mainnav #btn-continue .label').textContent"), "繼續遊戲")
+        # 從範本新增：預先選好第一個範本、名稱用範本名稱；赤焰龍谷已經存在，自動改名成「赤焰龍谷（2）」之類
+        p.click("#scr-workshop #btn-from-template")
+        p.wait(f"{w}.querySelector('#dlg-new').open && {w}.querySelector('#new-from').value.startsWith('tpl:')", 5)
+        self.assertFalse(p.js(f"{w}.querySelector('#new-desc').hidden"))
+        tname = p.js(f"{w}.querySelector('#new-name').value")
+        self.assertTrue(tname)
+        p.click("#scr-workshop #new-ok")
+        p.wait(f"{w}.querySelector('#world-title').textContent.startsWith('{tname}（')", 15)
+        made = p.js(f"{w}.querySelector('#world-title').textContent")
+        from game_scenario import make_id
+        self.addCleanup(shutil.rmtree, _paths.DATA / "worlds" / make_id(made), True)
+        self.assertTrue((_paths.DATA / "worlds" / make_id(made) / "world.json").is_file())
+        p = self.ws_home()
         self.home_btn(p, _paths.WORLD, "button:nth-child(3)")   # 複製
         p.wait(f"{w}.querySelector('#dlg-new').open")
         self.assertEqual(p.js(f"{w}.querySelector('#new-from').value"), _paths.WORLD)
