@@ -214,6 +214,39 @@ def guard_go(scen: Scenario, state: dict, action: str, target: str, text: str,
         f"輸入沒有提到目的地「{loc.get('name', lid)}」，不當作移動，改為 {other}"
 
 
+def route_step(scen: Scenario, state: dict, text: str, options: dict) -> tuple[str, str, str] | None:
+    """玩家要去不相鄰的地點（「前往黑鐵鍛造坊」但這裡只通往廣場）：往那裡走第一站。
+    回傳 (前往的行動 id, exit:<下一站>, 目的地 id)；沒提到地點、不是要移動、到不了或有歧義時回傳 None。
+    只在意圖不是移動時使用（0.11.0 長局實測：小模型改判「其他」後，說書人仍寫主角已經抵達）。"""
+    if not geo.has_map(scen) or not (_GO_START.match(text) or "前往" in text):
+        return None
+    go = next((a["id"] for a in scen.actions if a.get("builtin") == "go" and a["id"] in options), None)
+    if not go:
+        return None
+    here = state["location"]
+    full = lambda loc, lid: [n for n in (loc.get("name", ""), lid, *(loc.get("aliases") or [])) if n and n in text]   # noqa: E731
+    named = [lid for lid, loc in scen.locations.items() if lid != here and full(loc, lid)]
+    if not named:   # 沒有寫出完整名稱時才用部分名稱（「回酒館」）
+        named = [lid for lid, loc in scen.locations.items()
+                 if lid != here and any(_mentions(text, n) for n in (loc.get("name", ""), *(loc.get("aliases") or [])))]
+    if len(named) != 1:
+        return None
+    goal = named[0]
+    table, prev, queue = geo.edges(scen), {here: None}, [here]
+    while queue and goal not in prev:   # 最少站數的路線（只走地圖上的出口；開不開由下一站的選項決定）
+        cur = queue.pop(0)
+        for nxt in table.get(cur, {}):
+            if nxt not in prev:
+                prev[nxt] = cur
+                queue.append(nxt)
+    if goal not in prev:
+        return None
+    step = goal
+    while prev[step] != here:
+        step = prev[step]
+    return (go, f"exit:{step}", goal) if f"exit:{step}" in options.get(go, []) else None
+
+
 # === ② 說書人敘事 ===
 
 def card_text(scen: Scenario, c: dict, name: str = "", age: int | None = None) -> str:
@@ -390,7 +423,7 @@ def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool =
 5. 時間與地點以「目前情境」為準。主角只有在裁定中出現「來到了某地」時才會移動，否則整回合都留在目前地點，不可自行走去別處。「前情摘要」與「大事記」是已經發生的事，敘事不可與之矛盾；「相關設定」是背景資料，自然融入即可，不要整段照抄。
 6. 接著上一段的結尾寫下去：不重新進場、不回顧之前的經過，也不要複述玩家輸入，而是把它改寫成故事。
 7. 主角的言行以玩家輸入為準：不替主角做玩家沒寫的後續動作或重要決定，也不要讓主角說太多話。主角不知道還沒得知的秘密，最多只能推測。
-8. 每回合約 {length} 字，以人物台詞（用「」）與動作神態為主；結尾停在玩家可以介入的時刻，並寫出對方的初步反應。
+8. 每回合約 {length} 字，以人物台詞（用「」）與動作神態為主；結尾停在玩家可以介入的時刻，並寫出對方的初步反應；不要直接問玩家接下來要做什麼（例如「你打算如何行動？」）。
 9. 只輸出故事正文，不要標題、不要列點、不要任何說明或後記。{extra}
 
 {rating}"""

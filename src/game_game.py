@@ -26,7 +26,7 @@ import sys_appinfo as appinfo
 import sys_saves as saves
 from game_prompts import (build_intent_request, build_narrator_messages, build_turn_message, foreshadow_text, guard_go,
                           layered, locations_layered, nearby_text, normalize_intent, normalize_item, other_action_id, plain_narration,
-                          present_cards_text, trim_to_sentence)
+                          present_cards_text, route_step, trim_to_sentence)
 from game_rules import InvalidAction, resolve
 from game_scenario import Scenario, effect_target, is_tag, load_scenario, narration_settings
 from game_state import build_ctx, new_state, time_text, update_ages
@@ -63,6 +63,10 @@ class Game:
         self.last_suggest_info: dict = {}
         self._mem_lock = threading.Lock()
         self._early_chunk = False   # 說書人 prompt 超出預算、略去了舊原文：下次背景摘要不等視窗滿就先壓縮
+        # 估計 token 數的校正係數：實際 token 數÷估計值（每回合依模型回報的 prompt tokens 更新，不存檔）。
+        # 0.11.0 實測 Gemma 4 E2B 約 0.86，不校正時 4G 的 8192 context 還剩一成多就開始裁內容
+        self.tok_ratio = 1.0
+        self._tok_measured = 0
         self._mem_thread: threading.Thread | None = None
         # 撤回的回合（最近撤回的在最後）與撤回前的摘要，給「重做」用；任何其他改變都會清空。不寫進存檔
         self.redo_stack: list[dict] = []
@@ -112,9 +116,14 @@ class Game:
             action = self._real_action(action)
             if not note:
                 action, target, note = guard_go(self.scen, self.state, action, target, text, options, other)
+            goal = None
+            if action == other and (step := route_step(self.scen, self.state, text, options)):   # 目的地不相鄰：先走一站
+                action, target, goal = step
+                note = "；".join(x for x in (note, f"目的地「{self.scen.locations[goal]['name']}」不相鄰，先往"
+                                                    f"「{self.scen.locations[target[5:]]['name']}」走") if x)
             item = normalize_item(self.scen, self.state, action, raw.get("item"))   # 組合互動的物品（其他行動是 None）
             return {"action": action, "target": target, "item": item, "source": "llm", "raw": raw, "note": note,
-                    "seconds": round(self.llm.last_stats.get("seconds", 0), 2)}
+                    "seconds": round(self.llm.last_stats.get("seconds", 0), 2), **({"goal": goal} if goal else {})}
         except LLMError as e:
             return {"action": other, "target": "self", "source": "fallback", "note": str(e)}
 
@@ -145,6 +154,10 @@ class Game:
             result = resolve(self.scen, self.state, intent["action"], intent["target"], random.Random(seed),
                              player_input=text, arrivals=arrivals, item=intent.get("item"))
             intent["item"] = result["item"]   # 只有一件可用時由規則自動選定；寫進紀錄，重播一致
+            goal = intent.get("goal")
+            if goal and goal in self.scen.locations and self.state["location"] != goal:   # 說書人才不會寫成已經抵達
+                result["facts"].append(f"{self.state['player']['name']}要去{self.scen.locations[goal]['name']}，"
+                                       f"這一趟先到了{self.scen.locations[self.state['location']]['name']}，還沒到目的地")
             record = {"turn": self.state["turn"], "input": text, "at": at, "intent": intent, "seed": seed,
                       "result": result, "narration": ""}
             if before_narrate:
@@ -176,13 +189,8 @@ class Game:
             on_token(text)
             return text
         t0 = time.monotonic()
-        sampling = self.cfg["sampling"]["narrate"]
         ending = bool(record["result"].get("ending"))
-        if ending:   # 結局回合寫得比較長
-            sampling = {**sampling, "max_tokens": max(sampling.get("max_tokens", 1024), 2048)}
-        else:        # 字數控制：依字數上限設軟上限（中文大約一字一 token，留五成餘裕）
-            cap = int(narration_settings(self.scen)["length"]["max"] * 1.5) + 80
-            sampling = {**sampling, "max_tokens": min(int(sampling.get("max_tokens", 1024)), cap)}
+        sampling = {**self.cfg["sampling"]["narrate"], "max_tokens": self._reply_tokens(ending)}
         rng = None
         kind = getattr(self.llm, "kind", "local")
         if kind == "manual":   # 手動拋接沒有背景摘要：需要壓縮成新的一節時，請網頁版 AI 附上節摘要
@@ -201,6 +209,11 @@ class Game:
                 record["trimmed_tail"] = len(text) - len(cut)
                 text = cut
         record["chars"] = len(text)
+        real = (st.get("prompt_n") or 0) + (st.get("cache_n") or 0)
+        if real and record.get("prompt_estimate"):   # 校正估計：取平均，限制在 0.7～1.5 倍
+            r = min(1.5, max(0.7, real / record["prompt_estimate"]))
+            self.tok_ratio = r if self._tok_measured == 0 else (self.tok_ratio * 2 + r) / 3
+            self._tok_measured += 1
         record["narrate_stats"] = {
             "seconds": round(time.monotonic() - t0, 2),
             "prompt_tokens": st.get("prompt_n"), "cached_tokens": st.get("cache_n"),
@@ -211,13 +224,17 @@ class Game:
             raise LLMError("模型沒有產生任何文字")
         return text
 
-    def prompt_budget(self) -> int:
-        """說書人 prompt 可用的估計 token 數：context 大小扣掉回應長度與安全餘量。"""
+    def _reply_tokens(self, ending: bool) -> int:
+        """說書人回應的 max_tokens：結局回合寫得比較長；平常依字數上限設軟上限（中文大約一字一 token，留五成餘裕）。"""
+        base = int(self.cfg.get("sampling", {}).get("narrate", {}).get("max_tokens", 1024))
+        if ending:
+            return max(base, 2048)
+        return min(base, int(narration_settings(self.scen)["length"]["max"] * 1.5) + 80)
+
+    def prompt_budget(self, ending: bool = False) -> int:
+        """說書人 prompt 可用的 token 數：context 大小扣掉這回合回應的上限與安全餘量。"""
         ctx = int(self.cfg.get("server", {}).get("ctx_size", 16384))
-        reply = int(self.cfg.get("sampling", {}).get("narrate", {}).get("max_tokens", 1024))
-        if self.state.get("ending"):
-            reply = max(reply, 2048)
-        return ctx - reply - 512
+        return ctx - self._reply_tokens(ending or bool(self.state.get("ending"))) - 512
 
     def _fit_budget(self, record: dict, scan: str, lore: list[dict]) -> list[dict]:
         """組出說書人訊息；估計長度超過預算時，依序縮減：關鍵字 → 大事記 → 不在場人物 → 最舊的原文回合。
@@ -232,7 +249,7 @@ class Game:
         n_chron = mc["chronicle_entries"]
         absent_only = None
         window = self.turns[mem.window_start(self.sections):]
-        budget, trimmed = self.prompt_budget(), []
+        budget, trimmed = self.prompt_budget(bool(record["result"].get("ending"))), []
 
         foreshadow = foreshadow_text(scen, st, sug.pick_hints(scen, st), mem.threads_of(self.sections))
 
@@ -245,7 +262,7 @@ class Game:
 
         while True:
             msgs = build()
-            if mem.estimate_tokens(msgs) <= budget:
+            if mem.estimate_tokens(msgs) * self.tok_ratio <= budget:
                 break
             cut = [e for e in lore if e.get("id") not in forced]
             if cut:

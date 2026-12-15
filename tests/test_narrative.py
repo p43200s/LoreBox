@@ -544,6 +544,29 @@ class SmallGpuTests(unittest.TestCase):
         self.assertIn(here["desc"][:20], seen["msgs"][-1]["content"])
         self.assertNotIn(here["desc"][:20], seen["msgs"][0]["content"])          # 系統 prompt 只有名稱
 
+    def test_token_estimate_calibrates(self):
+        """0.11.0：模型回報的 prompt tokens 校正估計值（實測 Gemma 約 0.86 倍），預算扣的是這回合真正的回應上限。"""
+        g = self.game
+
+        class LLM(FakeJsonLLM):
+            def stream(self, msgs, sampling, on_token, stop=None):
+                self.last_stats = {"prompt_n": 100, "cache_n": int(self.est * 0.8) - 100}   # 實際＝估計的 0.8 倍
+                return "故事。"
+        g.llm = LLM()
+        orig = g._fit_budget
+
+        def fit(record, scan, lore):
+            msgs = orig(record, scan, lore)
+            g.llm.est = record["prompt_estimate"]
+            return msgs
+        g._fit_budget = fit
+        g.play("", lambda t: None, forced=self.forced())
+        self.assertAlmostEqual(g.tok_ratio, 0.8, places=2)
+        g.play("", lambda t: None, forced=self.forced())
+        self.assertAlmostEqual(g.tok_ratio, 0.8, places=2)
+        self.assertEqual(g.prompt_budget(), int(g.cfg["server"]["ctx_size"]) - g._reply_tokens(False) - 512)
+        self.assertLess(g._reply_tokens(False), g._reply_tokens(True))                 # 結局回合留比較多
+
     def test_over_budget_compresses_early(self):
         g = self.game
         g.cfg["game"]["memory"].update(recent_turns=6, summary_chunk=2)

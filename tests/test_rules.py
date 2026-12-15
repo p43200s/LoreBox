@@ -369,6 +369,18 @@ class GameFlowTests(unittest.TestCase):
         self.assertEqual(n({"action": "檢視", "target": "?"}), ("檢視", "self"))
         self.assertEqual(n({"action": "飛", "target": "self"}), ("其他", "self"))
 
+    def test_route_step(self):
+        """0.11.0：要去不相鄰的地點時先走第一站（神殿只通廣場：去鍛造坊、回酒館都先到廣場）；沒提到地點、有歧義時不動。"""
+        from game_prompts import route_step
+        self.state["location"] = "神殿"
+        options = {"前往": ["exit:村莊廣場"], "其他": ["self"]}
+        self.assertEqual(route_step(self.scen, self.state, "前往黑鐵鍛造坊", options), ("前往", "exit:村莊廣場", "黑鐵鍛造坊"))
+        self.assertEqual(route_step(self.scen, self.state, "回酒館休息", options), ("前往", "exit:村莊廣場", "橡木酒館"))
+        self.assertIsNone(route_step(self.scen, self.state, "跟祭司聊聊黑鐵鍛造坊的事", options))   # 不是要移動
+        self.assertIsNone(route_step(self.scen, self.state, "去找村長", options))                  # 沒提到地點
+        self.assertIsNone(route_step(self.scen, self.state, "去酒館或鍛造坊", options))            # 兩個地點
+        self.assertIsNone(route_step(self.scen, self.state, "前往黑鐵鍛造坊", {"其他": ["self"]}))  # 現在不能移動
+
     def test_guard_go_needs_destination(self):
         """0.5.1：模型判成「前往」時，輸入要提到目的地，否則改判「其他」（對話中的「前往屠龍」不是移動）。"""
         options = {"前往": ["exit:黑鐵鍛造坊"], "其他": ["self", "npc:莉莉絲"]}
