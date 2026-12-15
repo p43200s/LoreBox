@@ -86,6 +86,7 @@ class MemoryTests(unittest.TestCase):
 class WorkshopTests(unittest.TestCase):
     def setUp(self):
         self.data = _paths.copy_data(self)
+        self.wdir = workshop.world_dir(self.data, W)
 
     def test_path_rules(self):
         cases = {
@@ -163,6 +164,56 @@ class WorkshopTests(unittest.TestCase):
         self.assertTrue(workshop.validate(self.data, W)["ok"])
         with self.assertRaises(workshop.WorkshopError):
             workshop.create_locations(self.data, W, [{"name": "橡木酒館"}])
+
+    def test_rename_id(self):
+        """0.11.0：改 ID 只換完整名稱（值、鍵、運算式的屬性與字串常數、效果欄位），檔案跟著改名，敘述文字不動。"""
+        import ws_refs
+        prev = ws_refs.rename(self.data, W, "character", "巴林", "老巴林")
+        hows = {(h["file"], h["how"]) for h in prev["changes"]}
+        self.assertIn(("actions.json", "expr"), hows)                  # npc.id == '巴林'
+        self.assertIn(("scn_集結啟程__quests.json", "expr"), hows)     # not npcs.巴林.alive
+        self.assertEqual(prev["moves"], [["chr_巴林.json", "chr_老巴林.json"]])
+        self.assertTrue(prev["text"])
+        self.assertTrue((self.wdir / "chr_巴林.json").exists())         # 預覽不改檔案
+        ws_refs.rename(self.data, W, "character", "巴林", "老巴林", apply=True)
+        ws_refs.rename(self.data, W, "item", "金幣", "金幣袋", apply=True)   # 效果欄位的鍵 "inv.金幣" 也會改
+        self.assertFalse((self.wdir / "chr_巴林.json").exists())
+        quests = (self.wdir / "scn_集結啟程__quests.json").read_text(encoding="utf-8")
+        self.assertIn("npcs.老巴林.alive", quests)
+        self.assertEqual([h for h in ws_refs.find(self.data, W, "金幣") if h["how"] != "text"], [])
+        self.assertIn("巴林揮動戰鎚", (self.wdir / "actions.json").read_text(encoding="utf-8"))   # 敘述文字不改
+        self.assertTrue(workshop.validate(self.data, W)["ok"])
+        for bad in ("莉莉絲", "老巴林", "1號", "a.b"):
+            with self.assertRaises(workshop.WorkshopError):
+                ws_refs.rename(self.data, W, "character", "老巴林" if bad != "老巴林" else "莉莉絲", bad)
+
+    def test_delete_with_refs(self):
+        """0.11.0：刪除時改指向其他地點（並清掉指回自己與重複的出口），或一併移除引用（運算式列為需手動處理）。"""
+        import ws_refs
+        ws_refs.remove(self.data, W, "location", "神殿", "retarget", "村莊廣場", apply=True)
+        workshop.delete(self.data, W, "loc_神殿.json")
+        self.assertTrue(workshop.validate(self.data, W)["ok"])
+        res = ws_refs.remove(self.data, W, "character", "巴林", "strip")
+        self.assertEqual({h["file"] for h in res["manual"]}, {"actions.json", "scn_集結啟程__quests.json"})
+        ws_refs.remove(self.data, W, "character", "巴林", "strip", apply=True)
+        workshop.delete(self.data, W, "chr_巴林.json")
+        left = [h for h in ws_refs.find(self.data, W, "巴林") if h["how"] in ("key", "value")]
+        self.assertEqual(left, [])
+        with self.assertRaises(workshop.WorkshopError):
+            ws_refs.remove(self.data, W, "character", "莉莉絲", "retarget", "沒有這個人")
+
+    def test_create_from_card(self):
+        """0.11.0：人物卡另存成世界的人物檔；同世界帶數值，ID 撞名加 _2。"""
+        import game_cards
+        scen = load_scenario(self.data, _paths.SID)
+        data = {"version": 1, "world": W, "sheet": game_cards.sheet_signature(scen),
+                "card": {"name": "莉莉絲", "brief": "另一個莉莉絲", "desc": {"不存在的欄位": "x"}}}
+        rel, notes = workshop.create_from_card(self.data, W, data)
+        self.assertEqual(rel, "chr_莉莉絲_2.json")
+        self.assertTrue(any("莉莉絲_2" in n for n in notes) and any("不存在的欄位" in n for n in notes))
+        card = workshop.read(self.data, W, rel)["data"]
+        self.assertEqual((card["name"], card["brief"]), ("莉莉絲", "另一個莉莉絲"))
+        self.assertTrue(workshop.validate(self.data, W)["ok"])
 
     def test_read_write_roundtrip(self):
         r = workshop.read(self.data, W, "chr_莉莉絲.json")

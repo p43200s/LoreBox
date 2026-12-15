@@ -94,10 +94,11 @@ class WebUITests(unittest.TestCase):
 
     def ws_home(self):
         """工坊首頁（世界清單）；正在編輯某個世界時從「☰」的「自訂工坊」回去。"""
+        # 直接到首頁（和「☰」的「自訂工坊」相同）：上一個測試的世界在清理時刪掉了，若照原本的編輯畫面進入，
+        # 開啟失敗後才會退回首頁、重新把主選單固定在左邊，和點「☰」互相競爭
         p = self.go("workshop")
-        p.wait("!document.querySelector('#scr-workshop #home').hidden || !document.querySelector('#scr-workshop #frame').hidden", 10)
-        if p.js("document.querySelector('#scr-workshop #home').hidden"):
-            self.nav(p, "workshop", "#btn-workshop")
+        p.js("LB.show('workshop', {home: true})")
+        p.wait("!document.querySelector('#scr-workshop #home').hidden", 10)
         p.wait("document.querySelectorAll('#scr-workshop #home-worlds .wcard').length > 0", 10)
         return p
 
@@ -524,12 +525,12 @@ class WebUITests(unittest.TestCase):
         p.wait(f"{g}.querySelector('#dlg-saveworld').open", 5)
         self.assertEqual(p.js(f"{g}.querySelector('#saveworld-name').value"), f"{_paths.WORLD}冒險紀錄")
         self.assertIn("流浪詩人卡洛", p.js(f"{g}.querySelector('#saveworld-list').textContent"))
+        self.addCleanup(shutil.rmtree, _paths.DATA / "worlds" / "測試另存世界", True)   # 中途失敗也會刪掉
         p.set_value("#scr-game #saveworld-name", "測試另存世界")
         p.click("#scr-game #saveworld-ok")
         p.wait(f"{g}.querySelector('#saveworld-result').textContent.includes('已另存')", 10)
         p.screenshot(SHOTS / "17_save_world.png")
         p.js(f"{g}.querySelector('#dlg-saveworld').close()")
-        shutil.rmtree(_paths.DATA / "worlds" / "測試另存世界")
         self.assertIn("節", p.js(f"{g}.querySelector('[data-panel=\"memory\"]').textContent"))
         p.js(f"[...{g}.querySelectorAll('#created button')].find(b => b.textContent === '移除').click()")
         p.wait(f"{g}.querySelector('[data-panel=\"created\"]').hidden", 10)
@@ -789,6 +790,48 @@ class WebUITests(unittest.TestCase):
         p.click("#scr-workshop #cond-close")
         self.no_errors(p)
 
+    def test_6c_workshop_refs(self):
+        """0.11.0：改 ID（預覽會改的地方，檔案跟著改名）、刪除時改指向其他地點。在複製出來的測試世界裡做。"""
+        wid = "UI測試世界引用"
+        wdir = _paths.DATA / "worlds" / wid
+        shutil.rmtree(wdir, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, wdir, True)
+        w = "document.querySelector('#scr-workshop')"
+        p = self.ws_home()
+        p.click("#scr-workshop #btn-new-world")
+        p.wait(f"{w}.querySelector('#dlg-new').open")
+        p.set_value("#scr-workshop #new-name", wid)
+        p.set_value("#scr-workshop #new-from", "赤焰龍谷", "change")
+        p.click("#scr-workshop #new-ok")
+        p.wait(f"{w}.querySelector('#world-title').textContent === '{wid}' && {w}.querySelector('#doc-path').textContent.endsWith('world.json')", 15)
+        p.click('#scr-workshop #tabs [data-tab="locations"]')
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('workshop_layout.json') && {w}.querySelector('#tree [data-path=\"loc_神殿.json\"]')", 10)
+        p.click('#scr-workshop #tree [data-path="loc_神殿.json"]')
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('loc_神殿.json') && !{w}.querySelector('#btn-rename').hidden", 10)
+        p.click("#scr-workshop #btn-rename")
+        p.wait(f"{w}.querySelector('#dlg-refs').open", 5)
+        p.set_value("#scr-workshop #refs-new", "大神殿")
+        p.wait(f"{w}.querySelectorAll('#refs-list li').length >= 2 && !{w}.querySelector('#refs-ok').disabled", 10)
+        self.assertIn("loc_大神殿.json", p.js(f"{w}.querySelector('#refs-list').textContent"))
+        p.screenshot(SHOTS / "20_rename_id.png")
+        p.click("#scr-workshop #refs-ok")
+        p.wait(f"!{w}.querySelector('#dlg-refs').open && {w}.querySelector('#doc-path').textContent.endsWith('loc_大神殿.json')", 10)
+        self.assertFalse((wdir / "loc_神殿.json").exists())
+        self.assertIn("大神殿", appinfo.read_text(wdir / "loc_村莊廣場.json"))
+        p.click("#scr-workshop #btn-delete")
+        p.wait(f"{w}.querySelector('#dlg-refs').open", 5)
+        p.set_value("#scr-workshop #refs-mode", "retarget", "change")
+        p.set_value("#scr-workshop #refs-target", "北門哨站", "change")
+        p.wait(f"{w}.querySelector('#refs-summary').textContent.includes('北門哨站')", 10)
+        p.click("#scr-workshop #refs-ok")
+        p.wait(f"!{w}.querySelector('#dlg-refs').open", 10)
+        self.assertFalse((wdir / "loc_大神殿.json").exists())
+        village = json.loads(appinfo.read_text(wdir / "loc_村莊廣場.json"))
+        self.assertEqual([e["to"] for e in village["exits"]], ["北門哨站"])   # 指向北門哨站的出口原本就有：只留一個
+        self.nav(p, "workshop", "#btn-workshop")   # 「☰」→「自訂工坊」回到首頁
+        p.wait(f"!{w}.querySelector('#home').hidden", 10)
+        self.no_errors(p)
+
     def test_6_workshop_autosave(self):
         """工坊：自動存檔、撤銷／重做、還原到開啟時、陣營立場表、驗證錯誤標紅欄位、劇本的新元件。
         在複製出來的測試世界裡修改，結束時刪掉。"""
@@ -943,7 +986,7 @@ class WebUITests(unittest.TestCase):
         p.wait(f"{w}.querySelector('#val-summary').textContent.startsWith('驗證通過')", 10)
         open_chars()
         p.wait(f"!{w}.querySelector('#doc-body .invalid')", 10)
-        # 新增角色：出現在表格裡（捲到那一列），刪除鈕會先確認
+        # 新增角色：出現在表格裡（捲到那一列），刪除鈕會先開處理引用的對話框
         p.js("window.prompt = () => '新來的'")
         p.click('#scr-workshop .sheet-bar button[data-add="chr_"]')
         p.wait(f"{w}.querySelectorAll('tr[data-fp^=\"chars.\"]').length === 9", 10)
@@ -951,6 +994,8 @@ class WebUITests(unittest.TestCase):
         p.js("window.confirm = () => true")
         n = p.js(f"[...{w}.querySelectorAll('td[data-fp$=\".id\"] input')].findIndex(x => x.value === '新來的')")
         p.click(f'#scr-workshop tr[data-fp="chars.{n}"] td button.del')
+        p.wait(f"{w}.querySelector('#dlg-refs').open && {w}.querySelector('#refs-summary').textContent", 10)   # 刪除前選擇怎麼處理引用
+        p.click("#scr-workshop #refs-ok")
         p.wait(f"{w}.querySelectorAll('tr[data-fp^=\"chars.\"]').length === 8", 10)
         self.assertFalse((wdir / "chr_新來的.json").exists())
         # 角色表左邊只有 ↑↓（刪除在「✕」欄）；調整順序寫進 world.json 的 order.characters

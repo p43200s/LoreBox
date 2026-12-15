@@ -349,6 +349,7 @@
           <button type="button" id="btn-undo" title="撤銷（Ctrl+Z）">↶ 撤銷</button>
           <button type="button" id="btn-redo" title="重做（Ctrl+Y）">↷ 重做</button>
           <button type="button" id="btn-revert" title="回到這次開啟工坊後第一次打開這個檔案時的內容（之後仍可撤銷）">還原到開啟時</button>
+          <button type="button" id="btn-rename" title="改這個人物或地點的 ID：所有用到它的地方一起改（敘述文字不會改）">改 ID</button>
           <button type="button" id="btn-delete" class="del">刪除</button>
         </header>
         <nav id="subtabs" hidden></nav>
@@ -400,6 +401,31 @@
       <p class="small">運算式：<code id="cond-preview"></code></p>
     </div>
     <div class="btns"><button type="button" id="cond-close">取消</button><button type="button" id="cond-ok" class="primary">套用</button></div>
+  </dialog>
+
+  <dialog id="dlg-card">
+    <h3>從人物卡匯入</h3>
+    <p class="small">名稱與文字欄位一定會帶入；人物卡來自數值設定相同的世界時才帶入能力值、技能與狀態。</p>
+    <select id="card-pick"></select>
+    <p id="card-result" class="error"></p>
+    <div class="btns"><button type="button" id="card-close">取消</button><button type="button" id="card-ok" class="primary">匯入</button></div>
+  </dialog>
+
+  <dialog id="dlg-refs" class="long">
+    <h3 id="refs-title"></h3>
+    <div id="refs-del" class="row">
+      <select id="refs-mode">
+        <option value="strip">一併移除引用</option>
+        <option value="retarget">改指向其他對象</option>
+        <option value="keep">只刪除，引用之後自己改</option>
+      </select>
+      <select id="refs-target" hidden></select>
+    </div>
+    <div id="refs-rename" class="row"><label for="refs-new">新的 ID</label><input id="refs-new" autocomplete="off"></div>
+    <p id="refs-summary" class="small"></p>
+    <ul id="refs-list" class="refs-list"></ul>
+    <p id="refs-error" class="error" hidden></p>
+    <div class="btns"><button type="button" id="refs-cancel">取消</button><button type="button" id="refs-ok" class="primary">確定</button></div>
   </dialog>
 
   <dialog id="dlg-long" class="long">

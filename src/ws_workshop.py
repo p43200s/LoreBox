@@ -228,6 +228,28 @@ def create(data_dir: Path, world: str, kind: str, name: str, scenario: str | Non
     return rel
 
 
+def create_from_card(data_dir: Path, world: str, card_file: dict) -> tuple[str, list[str]]:
+    """人物卡檔案（data/cards）另存成這個世界的人物檔：回傳 (新檔名, 說明)。
+    用世界的第一個劇本轉換（文字欄位一定帶；數值設定相同的世界才帶數值）；ID 撞名時加上 _2、_3…。"""
+    import game_cards
+    root = world_dir(data_dir, world)
+    sids = [sid for sid, _ in scenario_files(root)]
+    if not sids:
+        raise WorkshopError("這個世界還沒有劇本：先新增一個劇本才能匯入人物卡")
+    scen = load_scenario(data_dir, f"{world}.{sids[0]}", strict=False)
+    card, notes = game_cards.import_card(scen, card_file)
+    base = _id_for(card.get("name", ""), "", "人物")
+    eid, n = base, 1
+    while (root / file_name("character", None, eid)).exists() or any(root.glob(f"scn_*__chr_{eid}.json")):
+        n += 1
+        eid = f"{base}_{n}"
+    if eid != base:
+        notes.append(f"已經有 ID「{base}」的人物，這個人物的 ID 用「{eid}」")
+    rel = file_name("character", None, eid)
+    write(data_dir, world, rel, {"id": eid, **card}, create=True)
+    return rel, notes
+
+
 def create_locations(data_dir: Path, world: str, locs: list) -> list[str]:
     """AI 從一句概念生成的一組地點（[{name, desc, indoor, exits: [名稱]}]）一次建檔，回傳新檔名。
     出口只連到這一組裡的地點或世界已經有的地點（用名稱比對），而且在這一組之間補成雙向；

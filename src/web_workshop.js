@@ -1125,7 +1125,7 @@ const Editors = (() => {
     const preset = ctx.charPreset || "all";
     const show = (k) => preset === "all" || CHAR_PRESETS[preset].includes(k);
     const cols = [
-      { key: "$del", type: "button", label: "", text: "✕", cls: "del", title: "刪除這個人物（刪除前會列出提到他的檔案）", onClick: onDelete },
+      { key: "$del", type: "button", label: "", text: "✕", cls: "del", title: "刪除這個人物（刪除前選擇怎麼處理用到他的地方）", onClick: onDelete },
       { key: "$detail", label: "", type: "sub", tabs: true, summary: () => "詳細", schema: detail, title: "所有欄位，依區塊分頁",
         onClose: ctx.rerender },   // 關閉後重畫表格（詳細資料裡改的欄位也在表格上）
       { key: "name", label: "名稱", width: "110px", optional: false },
@@ -2641,6 +2641,7 @@ function render() {
   $("#doc-path").textContent = d.kind === "charsheet" ? `${S.world}/chr_*.json（${d.work.chars.length} 個人物）`
     : `${S.world}/${d.path}` + (d.list === "endings" ? "（endings）" : "");
   $("#btn-delete").hidden = !d.entity;
+  $("#btn-rename").hidden = !d.entity;
   // 角色表是很多個檔案、連接圖只有位置：都不提供 JSON 模式
   $("#btn-json").hidden = d.kind === "charsheet" || d.kind === "map";
   if ($("#btn-json").hidden) S.mode = "form";
@@ -2756,23 +2757,16 @@ async function saveSheet(d, data, opts) {
   return last;
 }
 
-// 刪除角色表裡的一個人物（刪除前列出提到他的檔案）；刪掉後重新讀角色表，撤銷紀錄從頭開始
+// 刪除角色表裡的一個人物（刪除前選擇怎麼處理引用）；刪掉後重新讀角色表，撤銷紀錄從頭開始
 async function deleteCharacter(row) {
   const d = S.doc;
   await saver.flush();
-  const path = sheetPath(row);
-  const refs = await api(`/api/workshop/refs?world=${enc(S.world)}&path=${enc(path)}`);
-  const warn = refs.length ? `\n\n以下檔案提到「${row.id}」，刪除後可能需要一併修改：\n` + refs.join("\n") : "";
-  if (!confirm(`刪除「${row.name || row.id}」（${path}）？這個動作無法復原。${warn}`)) return;
-  try {
-    const r = await api("/api/workshop/delete", { world: S.world, path });
-    S.hist.delete(histKey(d));
-    await loadWorlds();
-    await openDoc({ ...d, work: null });
-    showValidation(r.validation);
-  } catch (e) {
-    alert(e.message);
-  }
+  const r = await Refs.remove(sheetPath(row), row.name || row.id);
+  if (!r) return;
+  S.hist.delete(histKey(d));
+  await loadWorlds();
+  await openDoc({ ...d, work: null });
+  showValidation(r.validation);
 }
 
 // 撤銷（-1）／重做（+1）：先把還沒存的修改記成一步
@@ -2894,7 +2888,12 @@ function renderSheet(d, body) {
   add.type = "button";
   add.dataset.add = "chr_";
   add.onclick = () => createEntity("character", {});
-  bar.append(add, el("span", "small", "一列是一個人物，左邊的 ↑↓ 調整順序（開新局與遊戲中照這個順序）；能力值、技能、狀態空白時用「規則」裡的預設值（淡色字）。"
+  const fromCard = el("button", "", "從人物卡匯入…");
+  fromCard.type = "button";
+  fromCard.id = "btn-from-card";
+  fromCard.title = "把 data\\cards 裡的人物卡（遊戲中「匯出人物卡」存的）另存成這個世界的人物";
+  fromCard.onclick = importCard;
+  bar.append(add, fromCard, el("span", "small", "一列是一個人物，左邊的 ↑↓ 調整順序（開新局與遊戲中照這個順序）；能力值、技能、狀態空白時用「規則」裡的預設值（淡色字）。"
     + "陣營、描述、行程點按鈕在小視窗編輯，「詳細」打開這個人物的所有欄位。劇本專屬人物在「劇本」分頁。"));
   const pick = el("select");
   pick.id = "char-preset";
@@ -3484,21 +3483,190 @@ async function remove() {
   const d = S.doc;
   if (!d?.entity) return;
   await saver.flush();
-  const id = entityId(d.path);
-  const refs = await api(`/api/workshop/refs?world=${enc(S.world)}&path=${enc(d.path)}`);
-  const warn = refs.length ? `\n\n以下檔案提到「${id}」，刪除後可能需要一併修改：\n` + refs.join("\n") : "";
-  if (!confirm(`刪除「${d.title}」（${d.path}）？這個動作無法復原。${warn}`)) return;
-  try {
-    const r = await api("/api/workshop/delete", { world: S.world, path: d.path });
-    S.hist.delete(histKey(d));
-    S.doc = null;
-    await loadWorlds();
-    render();
-    showValidation(r.validation);
-  } catch (e) {
-    alert(e.message);
-  }
+  const r = await Refs.remove(d.path, d.title);
+  if (!r) return;
+  S.hist.delete(histKey(d));
+  S.doc = null;
+  await loadWorlds();
+  render();
+  showValidation(r.validation);
 }
+
+// 從人物卡匯入：選一張 data\cards 的人物卡 → 另存成 chr_<ID>.json，重讀角色表
+async function importCard() {
+  await saver.flush();
+  const { cards } = await api("/api/cards");
+  if (!cards.length) return alert("data\\cards 裡沒有人物卡：在遊戲中打開主角的人物卡，按「匯出人物卡」存一張");
+  const sel = $("#card-pick");
+  sel.replaceChildren(...cards.map((c) => { const o = el("option", "", `${c.name}${c.brief ? "：" + c.brief : ""}（${c.world || "?"}）`); o.value = c.file; return o; }));
+  $("#card-result").textContent = "";
+  $("#card-close").onclick = () => $("#dlg-card").close();
+  $("#card-ok").onclick = async () => {
+    try {
+      const r = await api("/api/workshop/create_from_card", { world: S.world, file: sel.value });
+      $("#dlg-card").close();
+      await loadWorlds();
+      showValidation(r.validation);
+      if (S.doc?.kind === "charsheet") {
+        S.hist.delete(histKey(S.doc));
+        await openDoc({ ...S.doc, work: null });
+      }
+      if (r.notes?.length) alert(`已新增人物（${r.path}）。\n` + r.notes.join("\n"));
+    } catch (e) {
+      $("#card-result").textContent = e.message;
+    }
+  };
+  $("#dlg-card").showModal();
+}
+
+// 改目前人物或地點的 ID；改好後打開改名後的檔案
+async function renameId() {
+  const d = S.doc;
+  if (!d?.entity) return;
+  await saver.flush();
+  const r = await Refs.rename(d.path, d.title);
+  if (!r) return;
+  S.hist.delete(histKey(d));
+  await loadWorlds();
+  const moved = r.moves.find((m) => m[0] === d.path);
+  await openDoc({ ...d, path: moved ? moved[1] : d.path, work: null });
+  showValidation(r.validation);
+}
+
+// 刪除與改 ID 共用的對話框：先向後端預覽會改哪些地方（{changes, manual, text, moves}），按確定才真的改
+const Refs = (() => {
+  const HOW = { key: "鍵", value: "值", expr: "運算式" };
+  const kindOf = (path) => (/(?:^|__)chr_/.test(path) ? "character" : "location");
+  const label = (kind) => (kind === "character" ? "人物" : "地點");
+  let done = null;
+  let seq = 0;   // 預覽的序號：較早送出、較晚回來的結果不顯示
+
+  function list(res, extra) {
+    const ul = $("#refs-list");
+    ul.replaceChildren();
+    for (const m of res.moves || []) ul.append(el("li", "", `檔案改名：${m[0]} → ${m[1]}`));
+    for (const h of res.changes || []) {
+      const li = el("li", "", `${h.file} › ${h.where}`);
+      li.append(el("span", "how", HOW[h.how] || h.how));
+      ul.append(li);
+    }
+    for (const h of res.manual || []) {
+      const li = el("li", "manual", `${h.file} › ${h.where}：`);
+      li.append(el("code", "", h.text || ""), el("span", "how", "需手動修改"));
+      ul.append(li);
+    }
+    const n = (res.changes || []).length, t = (res.text || []).length;
+    $("#refs-summary").textContent = (extra || "") + (n ? `會修改 ${n} 個地方。` : "沒有其他地方用到它。")
+      + ((res.manual || []).length ? `另有 ${res.manual.length} 個運算式需要手動修改。` : "")
+      + (t ? `敘述文字裡提到 ${t} 次，不會自動修改。` : "");
+  }
+
+  function error(msg) {
+    $("#refs-error").textContent = msg || "";
+    $("#refs-error").hidden = !msg;
+    $("#refs-ok").disabled = !!msg;
+  }
+
+  function open(title, mode) {
+    $("#refs-title").textContent = title;
+    $("#refs-del").hidden = mode !== "delete";
+    $("#refs-rename").hidden = mode !== "rename";
+    $("#refs-list").replaceChildren();
+    $("#refs-summary").textContent = "";
+    error("");
+    $("#refs-cancel").onclick = () => { $("#dlg-refs").close(); done?.(null); };
+    $("#dlg-refs").onclose = () => done?.(null);
+    $("#dlg-refs").showModal();
+    return new Promise((res) => { done = (v) => { done = null; res(v); }; });
+  }
+
+  // 刪除：回傳 delete 的結果（含 validation），取消時 null
+  async function remove(path, name) {
+    const kind = kindOf(path), id = entityId(path);
+    const others = (kind === "character" ? curWorld().characters : curWorld().locations).filter((e) => e.id !== id);
+    const sel = $("#refs-target");
+    sel.replaceChildren(...others.map((e) => { const o = el("option", "", e.name && e.name !== e.id ? `${e.name}（${e.id}）` : e.id); o.value = e.id; return o; }));
+    $("#refs-mode").value = "strip";
+    $("#refs-mode").querySelector('[value="retarget"]').disabled = !others.length;
+    const preview = async () => {
+      const mode = $("#refs-mode").value;
+      sel.hidden = mode !== "retarget";
+      error("");
+      const my = ++seq;
+      try {
+        const res = await api("/api/workshop/refs_preview", { world: S.world, path, mode: mode === "keep" ? "strip" : mode, target: sel.value });
+        if (my !== seq) return;   // 之後又改了選項：只顯示最後一次的預覽
+        if (mode === "keep") list({ text: res.text, changes: [], manual: [...res.changes, ...res.manual] }, "引用不會修改，之後驗證會列出問題。");
+        else list(res, mode === "retarget" ? `原本指向「${id}」的地方會改成「${sel.value}」。` : "");
+      } catch (e) {
+        if (my === seq) error(e.message);
+      }
+    };
+    $("#refs-mode").onchange = preview;
+    sel.onchange = preview;
+    $("#refs-ok").textContent = "刪除";
+    const p = open(`刪除${label(kind)}「${name}」（${path}）`, "delete");
+    preview();
+    $("#refs-ok").onclick = async () => {
+      const mode = $("#refs-mode").value;
+      try {
+        const r = await api("/api/workshop/delete", { world: S.world, path, ...(mode === "keep" ? {} : { refs: mode, target: sel.value }) });
+        const f = done;
+        done = null;
+        $("#dlg-refs").close();
+        f?.(r);
+      } catch (e) {
+        error(e.message);
+      }
+    };
+    return p;
+  }
+
+  // 改 ID：回傳 rename_id 的結果（含 moves、validation），取消時 null
+  async function rename(path, name) {
+    const kind = kindOf(path), id = entityId(path);
+    const inp = $("#refs-new");
+    inp.value = id;
+    let timer = 0;
+    const preview = async () => {
+      const nid = inp.value.trim();
+      const my = ++seq;
+      $("#refs-list").replaceChildren();
+      $("#refs-summary").textContent = "";
+      if (!nid || nid === id) return error(nid ? "" : "請輸入新的 ID"), ($("#refs-ok").disabled = true);
+      if (!isId(nid)) return error("ID 只能用中英文、數字與底線，不能以數字開頭");
+      error("");
+      $("#refs-ok").disabled = true;   // 預覽回來前不能按
+      try {
+        const res = await api("/api/workshop/rename_id", { world: S.world, kind, id, new: nid, apply: false });
+        if (my !== seq) return;
+        list(res);
+        $("#refs-ok").disabled = false;
+      } catch (e) {
+        if (my === seq) error(e.message);
+      }
+    };
+    inp.oninput = () => { clearTimeout(timer); timer = setTimeout(preview, 300); };
+    $("#refs-ok").textContent = "改 ID";
+    const p = open(`改${label(kind)}「${name}」的 ID`, "rename");
+    $("#refs-ok").disabled = true;
+    inp.select();
+    $("#refs-ok").onclick = async () => {
+      try {
+        const r = await api("/api/workshop/rename_id", { world: S.world, kind, id, new: inp.value.trim(), apply: true });
+        const f = done;
+        done = null;
+        $("#dlg-refs").close();
+        f?.(r);
+      } catch (e) {
+        error(e.message);
+      }
+    };
+    return p;
+  }
+
+  return { remove, rename };
+})();
 
 // === 驗證 ===
 
@@ -3548,6 +3716,7 @@ function bind() {
   $("#btn-redo").onclick = () => step(1);
   $("#btn-revert").onclick = revertToOpen;
   $("#btn-delete").onclick = remove;
+  $("#btn-rename").onclick = renameId;
   $("#btn-validate").onclick = validate;
   $("#btn-new-world").onclick = () => newWorld();
   $("#new-name").oninput = () => { $("#new-id").placeholder = makeId($("#new-name").value) || "留空時從名稱產生"; };

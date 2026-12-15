@@ -211,7 +211,7 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 :is(#scr-menu, #dlg-env, .env-sub) .path-row input[type=text] { flex: 1; margin-top: 0 !important; }
 :is(#scr-menu, #dlg-env, .env-sub) .path-row button { white-space: nowrap; }
 :is(#scr-menu, #dlg-env, .env-sub) button.del { color: var(--bad); }
-:is(#scr-menu, #dlg-env, .env-sub) button.danger { background: var(--danger-bg); border-color: var(--danger-bg); color: var(--on-danger); }
+:is(#scr-menu, #dlg-env, .env-sub) button.danger { background: var(--bad); border-color: var(--bad); color: var(--on-danger); }
 :is(#scr-menu, #dlg-env, .env-sub) .install-area { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 12px; text-align: center; }
 :is(#scr-menu, #dlg-env, .env-sub) .install-area #llama-release { margin-top: 8px; line-height: 1.7; }
 :is(#scr-menu, #dlg-env, .env-sub) .install-area #llama-release:empty { display: none; }
@@ -808,3 +808,14 @@ html[data-theme="dark"] { --tone-love: #e07aa3; --tone-plot: #7ba6e6; --tone-lif
 #scr-workshop .cond-row > input:not([type=number]) { flex: 1 1 auto; }
 #scr-workshop .cond-row > span { white-space: nowrap; font-size: 13px; }
 #scr-workshop #dlg-cond .row > select { width: auto; }
+
+/* 0.11.0：刪除時處理引用、改 ID */
+#scr-workshop #dlg-refs .row { display: flex; gap: 6px; margin-bottom: 6px; align-items: center; }
+#scr-workshop #dlg-refs .row > select, #scr-workshop #dlg-refs .row > label { width: auto; flex: none; }
+#scr-workshop #dlg-refs .row > input { flex: 1; }
+.refs-list { max-height: 45vh; overflow: auto; margin: 4px 0; padding-left: 1.2em; font-size: 0.9em; }
+.refs-list li { margin: 2px 0; }
+.refs-list .how { display: inline-block; font-size: 0.8em; padding: 0 5px; margin-left: 4px; border-radius: 8px;
+  border: 1px solid var(--line, #888); color: var(--muted, #888); }
+.refs-list li.manual .how { color: var(--bad); border-color: var(--bad); }
+.refs-list code { font-size: 0.9em; }

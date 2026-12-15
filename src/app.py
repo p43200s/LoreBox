@@ -72,7 +72,10 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   GET  /api/workshop/check_expr?src=&template=1   即時檢查運算式（template＝含 {運算式} 的文字）{error}
   POST /api/workshop/file {world, path, data}     寫檔，回傳驗證結果
   POST /api/workshop/create {world, kind, name, scenario, id}  新增人物（character）／地點（location），id 省略時從名稱產生
-  POST /api/workshop/delete {world, path}         刪除人物／地點
+  POST /api/workshop/delete {world, path, refs?, target?}  刪除人物／地點；refs：strip（一併移除引用）／retarget（改指向 target）
+  POST /api/workshop/create_from_card {world, file}  data/cards 的人物卡另存成這個世界的人物檔 → {path, notes}
+  POST /api/workshop/refs_preview {world, path, mode, target?}  刪除前看會改哪些地方 → {changes, manual, text}
+  POST /api/workshop/rename_id {world, kind, id, new, apply}  改 ID（kind：character／location／item）→ {changes, moves, text}
   POST /api/workshop/order {world, kind, ids}     人物（characters）或劇本（scenarios）的排序，寫進 world.json 的 order
   POST /api/workshop/new_world {name, id, copy_from}          新建世界（空白範本或複製），id 省略時從名稱產生
   POST /api/workshop/new_scenario {world, name, id, copy_from} 新建劇本，id 省略時從名稱產生
@@ -127,6 +130,7 @@ import sys_saves as saves  # noqa: E402
 import game_items as items  # noqa: E402
 import game_relations as relations  # noqa: E402
 import ws_workshop as workshop  # noqa: E402
+import ws_refs  # noqa: E402
 from game_scenario import is_tag, list_scenarios, load_scenario  # noqa: E402
 from game_state import (absent_npcs, build_ctx, card, clock, current_weather, present_npcs, season_info,  # noqa: E402
                         slot_name, time_text)
@@ -1238,7 +1242,13 @@ class Handler(BaseHTTPRequestHandler):
         if home is not None:
             return self.send_json(home)
         world, rel = body.get("world", ""), body.get("path", "")
-        if name in ("file", "create", "create_locations", "delete", "order", "new_scenario", "delete_scenario")                 and world not in self.app.ws_backed:
+        if name == "refs_preview":
+            kind, eid = ws_refs.kind_of(rel)
+            return self.send_json(ws_refs.remove(DATA, world, kind, eid, str(body.get("mode") or ""),
+                                                 str(body.get("target") or "")))
+        apply = name != "rename_id" or bool(body.get("apply"))
+        if name in ("file", "create", "create_locations", "delete", "order", "new_scenario", "delete_scenario",
+                    "rename_id", "create_from_card") and apply and world not in self.app.ws_backed:
             workshop.backup_world(DATA, world)   # 進入編輯後第一次修改前先備份（世界不存在時丟出錯誤）
             self.app.ws_backed.add(world)
         if name == "file":
@@ -1252,7 +1262,30 @@ class Handler(BaseHTTPRequestHandler):
             log(f"工坊：AI 地點 {world}/{rel}")
             return self.send_json({"ok": True, "world": world, "paths": made, "validation": workshop.validate(DATA, world)})
         elif name == "delete":
+            if body.get("refs") in ("strip", "retarget"):
+                kind, eid = ws_refs.kind_of(rel)
+                ws_refs.remove(DATA, world, kind, eid, body["refs"], str(body.get("target") or ""), apply=True)
             workshop.delete(DATA, world, rel)
+        elif name == "create_from_card":
+            p = CARDS / str(body.get("file") or "")
+            if not p.is_file() or p.resolve().parent != CARDS.resolve():
+                raise workshop.WorkshopError("找不到這張人物卡")
+            try:
+                data = game_cards.read_card_file(p)
+            except (OSError, ValueError) as e:
+                raise workshop.WorkshopError(f"人物卡讀不進來：{e}") from None
+            rel, notes = workshop.create_from_card(DATA, world, data)
+            log(f"工坊：人物卡 {p.name} → {world}/{rel}")
+            return self.send_json({"ok": True, "world": world, "path": rel, "notes": notes,
+                                   "validation": workshop.validate(DATA, world)})
+        elif name == "rename_id":
+            kind, old, new = str(body.get("kind") or ""), str(body.get("id") or ""), str(body.get("new") or "").strip()
+            res = ws_refs.rename(DATA, world, kind, old, new, apply=apply)
+            if not apply:
+                return self.send_json({"ok": True, **res})
+            log(f"工坊：改 ID {world}/{old} → {new}")
+            return self.send_json({"ok": True, **res, "validation": workshop.validate(DATA, world),
+                                   "path": res["moves"][0][1] if res["moves"] else ""})
         elif name == "order":
             rel = "world.json"
             workshop.set_order(DATA, world, str(body.get("kind") or ""), body.get("ids"))
