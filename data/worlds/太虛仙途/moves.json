@@ -1,0 +1,9 @@
+[
+    {"name": "青雲劍氣", "desc": "以青雲劍訣催動劍氣，一道青虹破空斬出", "hit": {"bonus": "self.skills.青雲劍訣 // 20", "dc": 8}, "damage": "roll('1d6') + 4 + self.skills.青雲劍訣 // 15"},
+    {"name": "霜華落雁", "desc": "青雲秘傳劍式，寒光如落雪般層層罩下", "hit": {"bonus": "self.skills.青雲劍訣 // 20", "dc": 9}, "damage": "roll('2d6') + 6", "priority": 1},
+    {"name": "掌心雷", "desc": "掐訣引動天地雷意，一道紫電自掌心射出", "hit": {"bonus": "self.神識 // 25", "dc": 8}, "damage": "roll('1d8') + 3"},
+    {"name": "回春術", "desc": "以木屬靈力溫養同伴經脈、止血生肌", "target": "ally", "heal": "roll('1d6') + 12", "when": "foe.status.氣血 < 35", "priority": 5},
+    {"name": "血煞魔爪", "desc": "裹挾血色魔氣的利爪，傷口會滲出黑血", "hit": {"bonus": "self.根骨 // 25", "dc": 8}, "damage": "roll('1d8') + 4"},
+    {"name": "妖狼撲咬", "desc": "赤瞳妖狼猛撲而上，獠牙直取咽喉", "hit": {"dc": 8}, "damage": "roll('1d6') + 2"},
+    {"name": "毒瘴吐息", "desc": "墨鱗毒蟒噴出一團腥臭的墨綠毒霧", "hit": {"dc": 9}, "damage": "roll('2d4') + 3", "priority": 1}
+]

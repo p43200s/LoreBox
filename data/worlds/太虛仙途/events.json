@@ -1,0 +1,142 @@
+[
+  {
+    "name": "每日靈潮重置",
+    "check_on": "day",
+    "when": "true",
+    "once": false,
+    "chronicle": false,
+    "effects": {
+      "flags.今日論道": "=0"
+    }
+  },
+  {
+    "name": "古玉護主靈光",
+    "when": "player.status.氣血 <= 15 and not flags.古玉已覺醒",
+    "once": true,
+    "effects": {
+      "flags.古玉已覺醒": true,
+      "player.status.氣血": 35,
+      "player.status.靈力": 35,
+      "player.氣運": 5
+    },
+    "fact": "生死一線之際，{player.name}胸口的古玉殘片驟然綻放溫潤金光，一股龐大精純的生機湧入四肢百骸！"
+  },
+  {
+    "name": "劍坪夜雪指點",
+    "check_on": "enter",
+    "at": [
+      "演武劍坪"
+    ],
+    "when": "npcs.凌霜華.道誼 >= 30 and player.skills.青雲劍訣 >= 25",
+    "once": true,
+    "effects": {
+      "player.skills.青雲劍訣": 12,
+      "npcs.凌霜華.道誼": 10
+    },
+    "fact": "凌霜華見你練劍頗有章法，破例拔出秋水劍為你演示了一招青雲秘傳「霜華落雁」。"
+  },
+  {
+    "name": "玄機真人點撥",
+    "check_on": "enter",
+    "at": [
+      "藏經閣"
+    ],
+    "when": "npcs.玄機真人.道誼 >= 35 and player.悟性 >= 35",
+    "once": true,
+    "effects": {
+      "player.skills.太虛心法": 10,
+      "player.神識": 8
+    },
+    "fact": "打盹的玄機真人忽然睜開眼，隨手彈出一道指風點在你眉心，傳授了一段晦澀難懂的太虛煉神口訣。"
+  },
+  {
+    "name": "白澤贈予靈果",
+    "check_on": "enter",
+    "at": [
+      "紫竹林海"
+    ],
+    "when": "npcs.白澤.道誼 >= 30",
+    "once": true,
+    "effects": {
+      "player.根骨": 6,
+      "player.氣運": 6,
+      "player.status.靈力": 30
+    },
+    "fact": "白澤從紫竹梢頭一躍而下，笑嘻嘻地塞給你一顆散發異香的朱紅靈果，說這是他剛從深山摘來的寶貝。"
+  },
+  {
+    "name": "深淵魔陣異動",
+    "check_on": "enter",
+    "at": [
+      "落星深淵"
+    ],
+    "when": "flags.已築基 and not flags.粉碎魔教陰謀",
+    "once": true,
+    "effects": {
+      "flags.發現血祭大陣": true
+    },
+    "fact": "踏入落星深淵底部，只見九根血色石柱正在瘋狂抽取地脈靈氣，無數魔教教徒正圍繞祭壇誦念魔咒！"
+  },
+  {
+    "name": "古林妖狼出沒",
+    "kind": "random",
+    "check_on": "enter",
+    "at": [
+      "幽冥古林"
+    ],
+    "when": "mode == ''",
+    "chance": 35,
+    "once": false,
+    "cooldown": 1,
+    "effects": {
+      "spawn": {
+        "赤瞳妖狼": 2
+      }
+    },
+    "fact": "林間草叢一陣窸窣，兩對血紅的眼睛在瘴氣中亮起——赤瞳妖狼低吼著圍了上來！"
+  },
+  {
+    "name": "沼澤毒蟒伏擊",
+    "kind": "random",
+    "check_on": "enter",
+    "at": [
+      "幽冥古林"
+    ],
+    "when": "mode == '' and time.slot_name in ['子時', '丑時', '亥時']",
+    "chance": 30,
+    "once": false,
+    "cooldown": 2,
+    "effects": {
+      "spawn": {
+        "墨鱗毒蟒": 1
+      },
+      "ambush": true
+    },
+    "fact": "腳下泥沼猛然翻湧，一條墨鱗毒蟒破泥而出，腥風撲面而來！"
+  },
+  {
+    "name": "大陣守衛",
+    "check_on": "enter",
+    "at": [
+      "落星深淵"
+    ],
+    "when": "flags.發現血祭大陣 and not flags.粉碎魔教陰謀 and mode == ''",
+    "once": false,
+    "cooldown": 1,
+    "effects": {
+      "spawn": {
+        "血煞魔修": 2
+      }
+    },
+    "fact": "兩名血煞魔修從石柱後閃出，獰笑著祭出血色法器：「青雲的小崽子，來得正好！」"
+  },
+  {
+    "name": "子夜心魔",
+    "check_on": "slot",
+    "when": "'子時' in time.crossed and player.status.道心狀態 == '心魔滋生'",
+    "once": false,
+    "cooldown": 3,
+    "chronicle": false,
+    "fact": "子夜陰氣最盛之時，{player.name}耳邊響起似有若無的低語，心魔幻象在眼前一閃而逝，修煉被迫中斷。"
+  }
+]

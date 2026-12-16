@@ -1,0 +1,78 @@
+[
+  {
+    "name": "第一次期中考",
+    "desc": "班導宣布櫻吹月底舉行入學後第一次期中考。文科與理科都要讀出成績，才不會被叫去補考。",
+    "stages": [
+      {
+        "type": "custom",
+        "when": "player.文科 >= 28 and player.理科 >= 26",
+        "text": "把文科讀到 28、理科讀到 26"
+      }
+    ],
+    "deadline": {
+      "time": 30
+    },
+    "effects": {
+      "inv.零用錢": 800,
+      "player.魅力": 2
+    },
+    "fact": "期中考成績公布，{player.name}的名字出現在榜單前段，爸媽一高興多給了八百元零用錢",
+    "fail_effects": {
+      "player.status.疲勞": 20
+    },
+    "fail_fact": "期中考沒考好，{player.name}被叫去補考，整個週末都泡在教室裡"
+  },
+  {
+    "name": "陽菜的練跑搭檔",
+    "desc": "朝比奈陽菜說一個人練跑很無聊，想找人放學後陪她在操場跑幾圈。",
+    "giver": "朝比奈陽菜",
+    "start": false,
+    "offer": true,
+    "stages": [
+      {
+        "type": "reach",
+        "location": "操場與社團大樓",
+        "when": "time.slot_name == '放學後'",
+        "text": "放學後到操場找陽菜"
+      },
+      {
+        "type": "talk",
+        "npc": "朝比奈陽菜",
+        "text": "陪陽菜練跑"
+      }
+    ],
+    "deadline": {
+      "time": 15
+    },
+    "effects": {
+      "player.運動": 3,
+      "npcs.朝比奈陽菜.好感": 6
+    },
+    "fact": "夕陽下兩人並肩跑完最後一圈，陽菜大笑著拍你的背：「明天也要來喔！」",
+    "fail_fact": "陽菜在操場等了好幾天都沒等到人，嘟著嘴說「算了啦」"
+  },
+  {
+    "name": "學園祭的海報",
+    "desc": "學生會長九條朔夜在找人幫忙畫學園祭的宣傳海報，條件是要有一定的美術底子。",
+    "giver": "九條朔夜",
+    "start": "time.month >= 5",
+    "hidden": true,
+    "stages": [
+      {
+        "type": "custom",
+        "when": "player.藝術 >= 40",
+        "text": "把藝術練到 40"
+      },
+      {
+        "type": "talk",
+        "npc": "九條朔夜",
+        "text": "把海報草稿交給九條朔夜"
+      }
+    ],
+    "effects": {
+      "npcs.九條朔夜.好感": 10,
+      "npcs.九條朔夜.心動度": 6
+    },
+    "fact": "九條朔夜看著海報草稿沉默了好一會兒，耳根微紅地說：「……比我想像的還要好。」"
+  }
+]

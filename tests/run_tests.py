@@ -19,7 +19,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 用 -I 執行時也找得到 _paths
 import _paths  # noqa: E402
 
-UNIT = ["test_format", "test_rules", "test_engine", "test_combat", "test_trade_quests", "test_create", "test_narrative", "test_custom", "test_sheet", "test_memory_workshop", "test_config", "test_models", "test_server"]
+UNIT = ["test_format", "test_rules", "test_engine", "test_combat", "test_trade_quests", "test_create", "test_narrative", "test_custom", "test_sheet", "test_examples", "test_memory_workshop", "test_config", "test_models", "test_server"]
 
 
 def run_unittests(names: list[str], failfast: bool = False) -> bool:
@@ -34,7 +34,7 @@ def check_world() -> bool:
     if not problems:
         print("範例世界檢查：通過")
         return True
-    print("範例世界「赤焰龍谷」和測試的假設不符（其他測試先不跑）：")
+    print("範例世界和測試的假設不符（其他測試先不跑）：")
     for x in problems:
         print("  - " + x)
     print("世界是刻意改的 → 更新 tests\\test_world.py 的假設與箭頭後面列出的測試；不小心改壞的 → 改回世界。")

@@ -1,0 +1,43 @@
+[
+    {
+        "name": "外門考核",
+        "desc": "執事長老宣布外門考核：先在演武劍坪練出一手像樣的青雲劍訣，再到藏經閣向守閣長老玄機真人報到。",
+        "giver": "玄機真人",
+        "stages": [
+            {"type": "reach", "location": "演武劍坪", "text": "到演武劍坪練劍"},
+            {"type": "custom", "when": "player.skills.青雲劍訣 >= 15", "text": "把青雲劍訣練到「初窺門徑」"},
+            {"type": "talk", "npc": "玄機真人", "text": "到藏經閣向玄機真人報到"}
+        ],
+        "effects": {"inv.下品靈石": 40, "inv.回氣丹": 2},
+        "fact": "玄機真人捋著鬍鬚點了點頭，命人送來四十塊下品靈石與兩枚回氣丹作為考核的賞賜"
+    },
+    {
+        "name": "韓立風的委託",
+        "desc": "韓立風要去幽冥古林深處探路，想找人先清掉沿路的赤瞳妖狼，事成分你兩株紫猴花。",
+        "giver": "韓立風",
+        "start": false,
+        "offer": true,
+        "stages": [
+            {"type": "defeat", "enemy": "赤瞳妖狼", "count": 2, "text": "在幽冥古林擊退兩頭赤瞳妖狼"},
+            {"type": "talk", "npc": "韓立風", "text": "回天機坊市向韓立風覆命"}
+        ],
+        "deadline": {"time": 36},
+        "fail_when": "not npcs.韓立風.alive",
+        "effects": {"inv.紫猴花": 2, "npcs.韓立風.道誼": 8},
+        "fact": "韓立風把兩株紫猴花塞進{player.name}手裡：「夠意思！下回有好買賣再找你。」",
+        "fail_fact": "韓立風等不到消息，獨自進了古林，從此對{player.name}的承諾半信半疑"
+    },
+    {
+        "name": "粉碎血祭大陣",
+        "desc": "落星深淵底部的血祭大陣正在抽取東荒靈脈，必須擊退看守的魔修、毀掉陣眼。",
+        "giver": "玄機真人",
+        "start": "flags.發現血祭大陣",
+        "hidden": true,
+        "stages": [
+            {"type": "defeat", "enemy": "血煞魔修", "count": 2, "text": "擊退看守大陣的血煞魔修"},
+            {"type": "custom", "when": "location == '落星深淵' and player.status.靈力 >= 20", "text": "以靈力衝擊陣眼（靈力至少 20）"}
+        ],
+        "effects": {"flags.粉碎魔教陰謀": true, "player.氣運": 5},
+        "fact": "{player.name}一劍刺入陣眼，九根血色石柱接連崩碎，被抽走的靈脈之氣如潮水般倒灌回東荒大地"
+    }
+]

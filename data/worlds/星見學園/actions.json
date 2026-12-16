@@ -1,0 +1,343 @@
+[
+  {
+    "name": "用功讀書",
+    "hint": "在房間或圖書室溫習功課，提升文科與理科能力",
+    "target": "self",
+    "where": [
+      "主角房間",
+      "圖書室"
+    ],
+    "ticks": 1,
+    "requires": "player.status.疲勞 < 90",
+    "cost": {
+      "player.status.疲勞": 12
+    },
+    "check": {
+      "dice": "2d6",
+      "bonus": "player.文科 // 25",
+      "dc": 7
+    },
+    "crit": {
+      "effects": {
+        "player.文科": 5,
+        "player.理科": 4
+      },
+      "fact": "{player.name}靈光乍現，徹底融會貫通了艱深的課業難題！"
+    },
+    "success": {
+      "effects": {
+        "player.文科": 3,
+        "player.理科": 2
+      },
+      "fact": "{player.name}專心致志地翻閱參考書，學業知識紮實地進步了。"
+    },
+    "failure": {
+      "effects": {
+        "player.文科": 1
+      },
+      "fact": "{player.name}讀著讀著忍不住打了個呵欠，進度比預想中慢了一些。"
+    }
+  },
+  {
+    "name": "藝術鑑賞與練習",
+    "hint": "繪畫、閱讀文學或彈奏樂器，提升藝術修養",
+    "target": "self",
+    "where": [
+      "主角房間",
+      "圖書室",
+      "傳說之樹山丘"
+    ],
+    "ticks": 1,
+    "requires": "player.status.疲勞 < 90",
+    "cost": {
+      "player.status.疲勞": 10
+    },
+    "check": {
+      "dice": "2d6",
+      "bonus": "player.藝術 // 25",
+      "dc": 7
+    },
+    "success": {
+      "effects": {
+        "player.藝術": 4,
+        "player.魅力": 1
+      },
+      "fact": "{player.name}沉浸在創作與美學的世界裡，氣質變得更加柔和出眾。"
+    },
+    "failure": {
+      "effects": {
+        "player.藝術": 1
+      },
+      "fact": "{player.name}對著畫紙思索了許久，雖然靈感不多但仍有所體會。"
+    }
+  },
+  {
+    "name": "揮汗運動",
+    "hint": "在操場或公園慢跑鍛鍊體能，提升運動能力",
+    "target": "self",
+    "where": [
+      "操場與社團大樓",
+      "海濱公園"
+    ],
+    "ticks": 1,
+    "requires": "player.status.疲勞 < 85",
+    "cost": {
+      "player.status.疲勞": 16
+    },
+    "check": {
+      "dice": "2d6",
+      "bonus": "player.運動 // 25",
+      "dc": 7
+    },
+    "success": {
+      "effects": {
+        "player.運動": 4,
+        "player.魅力": 1
+      },
+      "fact": "{player.name}在陽光下盡情奔跑流汗，體魄與精神都變得更加陽光健朗。"
+    },
+    "failure": {
+      "effects": {
+        "player.運動": 2
+      },
+      "fact": "{player.name}跑得氣喘吁吁，雖然有點吃力但還是堅持完成了訓練。"
+    }
+  },
+  {
+    "name": "打理儀容與流行研究",
+    "hint": "在房間或商店街研究穿搭與保養，提升魅力",
+    "target": "self",
+    "where": [
+      "主角房間",
+      "星見商店街"
+    ],
+    "ticks": 1,
+    "requires": "player.status.疲勞 < 90",
+    "cost": {
+      "player.status.疲勞": 8
+    },
+    "check": {
+      "dice": "2d6",
+      "bonus": "player.魅力 // 25",
+      "dc": 7
+    },
+    "success": {
+      "effects": {
+        "player.魅力": 4
+      },
+      "fact": "{player.name}仔細整理了髮型與穿搭細節，整個人散發出令人眼前一亮的清爽魅力。"
+    },
+    "failure": {
+      "effects": {
+        "player.魅力": 1
+      },
+      "fact": "{player.name}在鏡子前試了好幾套搭配，稍微抓到了一點時尚的訣竅。"
+    }
+  },
+  {
+    "name": "好好睡一覺",
+    "hint": "在自己房間休息睡眠，大幅消除疲勞",
+    "target": "self",
+    "where": [
+      "主角房間"
+    ],
+    "time": 1,
+    "effects": {
+      "player.status.疲勞": -45
+    },
+    "fact": "{player.name}躺在柔軟的床上美美地睡了一覺，積累的疲勞一掃而空！"
+  },
+  {
+    "name": "研讀手作食譜",
+    "hint": "閱讀從圖書室借來的食譜，學會料理技能",
+    "target": "item",
+    "items": [
+      "手作食譜"
+    ],
+    "ticks": 1,
+    "skill": {
+      "id": "料理",
+      "grow": 3
+    },
+    "effects": {
+      "player.skills.料理": 15,
+      "inv.手作食譜": -1
+    },
+    "fact": "{player.name}仔細記下了食譜裡的火候與調味秘訣，現在已經能親手製作愛心便當了！"
+  },
+  {
+    "name": "製作愛心便當",
+    "hint": "在房間廚房下廚製作便當",
+    "target": "self",
+    "where": [
+      "主角房間"
+    ],
+    "ticks": 1,
+    "skill": {
+      "id": "料理",
+      "min": 15,
+      "grow": 1
+    },
+    "requires": "player.status.疲勞 < 85",
+    "cost": {
+      "player.status.疲勞": 12,
+      "inv.零用錢": -100
+    },
+    "effects": {
+      "inv.愛心手作便當": 1
+    },
+    "fact": "{player.name}繫上圍裙認真下廚，完成了一份色香味俱全的愛心手作便當。"
+  },
+  {
+    "name": "甜言蜜語與談心",
+    "hint": "與在場的角色聊近況、誇獎對方或傾聽心事，提升好感與心動度",
+    "target": "npc",
+    "ticks": 1,
+    "skill": {
+      "id": "話術",
+      "grow": 1
+    },
+    "cost": {
+      "flags.今日聊天": 1
+    },
+    "check": {
+      "dice": "2d6",
+      "bonus": "player.魅力 // 25",
+      "dc": "8 - npc.好感 // 30"
+    },
+    "crit": {
+      "effects": {
+        "npc.好感": "10 if flags.今日聊天 <= 2 else 2",
+        "npc.心動度": "8 if flags.今日聊天 <= 2 else 1",
+        "player.status.身心狀態": "戀愛幹勁"
+      },
+      "fact": "{player.name}真誠而幽默的話語正中{npc.name}的心懷，{npc.name}臉頰微紅，眼神裡閃爍著藏不住的喜悅！"
+    },
+    "success": {
+      "effects": {
+        "npc.好感": "6 if flags.今日聊天 <= 2 else 1",
+        "npc.心動度": "4 if flags.今日聊天 <= 2 else 0"
+      },
+      "fact": "{player.name}和{npc.name}聊得十分投機，兩人的距離在笑聲中又拉近了一步。"
+    },
+    "failure": {
+      "effects": {
+        "npc.好感": -1
+      },
+      "fact": "{player.name}一時沒接上話題，氣氛稍微有些尷尬，{npc.name}禮貌地笑了笑。"
+    }
+  },
+  {
+    "name": "邀請下課約會",
+    "hint": "邀請在場的角色一起前往商店街或海濱公園約會",
+    "target": "npc",
+    "ticks": 2,
+    "requires": "npc.好感 >= 15 and time.slot_name != '夜晚'",
+    "check": {
+      "dice": "2d6",
+      "bonus": "player.魅力 // 20",
+      "dc": "9 - npc.好感 // 25"
+    },
+    "success": {
+      "effects": {
+        "npc.好感": 12,
+        "npc.心動度": 10,
+        "npcs.白川詩織.好感": "-3 if npc.id != '白川詩織' and npcs.白川詩織.好感 >= 45 else 0",
+        "npcs.朝比奈陽菜.好感": "-3 if npc.id != '朝比奈陽菜' and npcs.朝比奈陽菜.好感 >= 45 else 0",
+        "npcs.九條朔夜.好感": "-3 if npc.id != '九條朔夜' and npcs.九條朔夜.好感 >= 45 else 0",
+        "npcs.如月霧音.好感": "-3 if npc.id != '如月霧音' and npcs.如月霧音.好感 >= 45 else 0"
+      },
+      "fact": "{npc.name}欣然答應了{player.name}的邀約，兩人並肩漫步在陽光與微風中，度過了一段甜蜜而難忘的約會時光！"
+    },
+    "failure": {
+      "effects": {
+        "npc.好感": -2
+      },
+      "fact": "{npc.name}有些為難地婉拒了約會邀請，表示今天還有其他安排。"
+    }
+  },
+  {
+    "name": "致贈心意禮物",
+    "hint": "實際拿出星空書籤、海濱花束或愛心手作便當送給對方，口頭承諾不算",
+    "target": "npc",
+    "ticks": 1,
+    "with_item": {
+      "星空書籤": 1,
+      "愛心手作便當": 1,
+      "海濱花束": 1
+    },
+    "effects": {
+      "npc.好感": "18 if with_item == '愛心手作便當' else 16 if with_item == '海濱花束' else 14",
+      "npc.心動度": "15 if with_item == '愛心手作便當' else 10"
+    },
+    "fact": "{player.name}有些害羞地將準備好的禮物遞給{npc.name}，{npc.name}驚喜地接過，臉上綻放出無比燦爛的笑容！"
+  },
+  {
+    "name": "打工賺取零用錢",
+    "hint": "在星見商店街的喫茶店打工賺錢",
+    "target": "here",
+    "where": [
+      "星見商店街"
+    ],
+    "ticks": 1,
+    "requires": "player.status.疲勞 < 85",
+    "cost": {
+      "player.status.疲勞": 15
+    },
+    "effects": {
+      "inv.零用錢": 400,
+      "player.魅力": 1
+    },
+    "fact": "{player.name}在商店街的復古喫茶店認真端盤子招待客人，賺到了 400 元零用錢。"
+  },
+  {
+    "name": "購買星空書籤",
+    "hint": "花費 300 元零用錢在商店街購買禮物",
+    "target": "here",
+    "where": [
+      "星見商店街"
+    ],
+    "ticks": 0,
+    "requires": "inv.零用錢 >= 300",
+    "cost": {
+      "inv.零用錢": -300
+    },
+    "effects": {
+      "inv.星空書籤": 1
+    },
+    "fact": "{player.name}在商店街的精品店挑選了一枚精緻的星空書籤並請店員包裝好。"
+  },
+  {
+    "name": "研讀重點筆記",
+    "hint": "翻閱學長姊的考前重點筆記，一口氣提升文科與理科",
+    "target": "item",
+    "items": [
+      "考前重點筆記"
+    ],
+    "ticks": 1,
+    "effects": {
+      "inv.考前重點筆記": -1,
+      "player.文科": 5,
+      "player.理科": 5,
+      "player.status.疲勞": 8
+    },
+    "fact": "{player.name}照著筆記上的三色重點從頭複習一遍，原本卡住的題型一下子都通了。"
+  },
+  {
+    "name": "閉關苦讀",
+    "hint": "關在房間或圖書室連續讀好幾個時段的書，進步多但很累；途中可能被人打斷",
+    "target": "self",
+    "where": [
+      "主角房間",
+      "圖書室"
+    ],
+    "time": 3,
+    "requires": "player.status.疲勞 < 60",
+    "effects": {
+      "player.文科": 6,
+      "player.理科": 6,
+      "player.status.疲勞": 35
+    },
+    "fact": "{player.name}把手機收進抽屜，攤開課本一路埋頭苦讀。"
+  }
+]

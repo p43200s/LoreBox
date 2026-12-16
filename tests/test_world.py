@@ -153,6 +153,19 @@ def world_problems() -> list[str]:
                   (("王國", "精靈"), ("王國", "矮人"), ("王國", "龍"), ("精靈", "龍"), ("精靈", "矮人"))]
          == ["盟友", "盟友", "敵對", "敵對", "中立"], "王國與精靈、矮人盟友；龍與其他敵對；精靈與矮人中立",
          "test_rules FactionTests")
+    # 另外兩個範例世界（test_examples 只做通用檢查，只依賴這幾點）
+    for sid, what in ((f"{_paths.WORLD_XIAN}.問鼎長生", "太虛仙途「問鼎長生」"),
+                      (f"{_paths.WORLD_SCHOOL}.青春三年戀愛物語", "星見學園「青春三年戀愛物語」")):
+        try:
+            other = load_scenario(_paths.DATA, sid)
+        except (ValueError, FileNotFoundError) as e:
+            out.append(f"{what}載入失敗：{e}　← test_examples")
+            continue
+        if sid.startswith(_paths.WORLD_XIAN):
+            need(lambda: bool(other.combat) and bool(other.enemies) and len(other.playable) >= 2,
+                 "太虛仙途有戰鬥、敵人範本、兩位以上可選主角", "test_examples test_combat_where_available")
+        else:
+            need(lambda: not other.combat, "星見學園沒有戰鬥（確認引擎不需要戰鬥）", "test_examples")
     return out
 
 
