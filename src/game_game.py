@@ -17,6 +17,7 @@ import game_cards as cards
 import game_combat as combat
 import game_create as create
 import game_export
+import game_gallery as gallery
 import game_generate as gen
 import game_memory as mem
 import game_quests as quests
@@ -46,6 +47,7 @@ class Game:
         self.cfg = cfg
         self.initial_state = state or new_state(scen, player_name, protagonist, legacy, custom=custom)
         self.legacy_dir: Path = appinfo.LEGACY   # 結局時傳承包寫到這裡（測試可改）
+        self.gallery_dir: Path | None = appinfo.GALLERY   # 結局與人物圖鑑（None＝不記錄）
         self.state = copy.deepcopy(self.initial_state)
         self.upgraded_from: int | None = None   # 讀檔時從哪個舊版本升級上來（UI 可提示）
         # 開局或讀檔時要提示玩家的事（UI 提示一次）：世界有錯而停用的項目（scen.disabled）、讀檔時因為世界改過而做的調整
@@ -181,6 +183,10 @@ class Game:
         self._relay_section(record)
         if result.get("ending"):
             self.save_legacy(record)
+        if self.gallery_dir:   # 圖鑑：這一回合新遇到的結局、人物、秘密（撤回時拿掉）
+            added = gallery.note(self.gallery_dir, self.scen, self.state, intent.get("target") or "")
+            if added:
+                record["gallery_new"] = added
         if not defer_memory:
             self.start_memory()
         return record
@@ -361,6 +367,8 @@ class Game:
                 (self.legacy_dir / removed["legacy"]).unlink(missing_ok=True)
             except OSError:
                 pass
+        if self.gallery_dir:
+            gallery.forget(self.gallery_dir, self.scen.world_id, removed.get("gallery_new"))
         overrides = self.state.get("overrides")   # 玩家改的人物卡文字屬於這一局的設定，不跟著撤回
         self.state = copy.deepcopy(self._snapshot())
         self.state["overrides"] = overrides
@@ -390,6 +398,8 @@ class Game:
         if rec.get("legacy"):
             rec.pop("legacy")
             self.save_legacy(rec)
+        if self.gallery_dir:
+            gallery.add(self.gallery_dir, self.scen.world_id, rec.get("gallery_new"))
         return rec
 
     # === 回合之間的修改（安排出場、送客、修改人物） ===

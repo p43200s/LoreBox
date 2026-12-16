@@ -211,6 +211,7 @@ def run_world(sid: str, llm, cfg: dict, folder: Path, turns: int) -> list[dict]:
     from game_scenario import load_scenario
     g = Game(load_scenario(appinfo.DATA, sid), llm, cfg)
     g.legacy_dir = folder / "legacy"
+    g.gallery_dir = None   # 實測不寫進玩家的圖鑑
     info = scen_info(g.scen)
     recs: list[dict] = []
     name = sid.split(".")[0]

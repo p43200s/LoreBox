@@ -22,6 +22,7 @@
   <button class="item" id="btn-savegame" title="進入遊戲後才能存檔（工坊的修改會自動存檔）">儲存紀錄</button>
   <button class="item" id="btn-saveworld" title="把目前的世界連同這一局 AI 新增的人物、物品、地點、任務另存成新世界（遊戲中才能用）">另存為新世界</button>
   <button class="item" data-panel="saves">讀取紀錄</button>
+  <button class="item" data-panel="gallery">圖鑑</button>
   <button class="item" id="btn-workshop">自訂工坊</button>
   <button class="item" id="btn-env">環境設定</button>
   <button class="item quit" id="btn-quit">離開遊戲</button>
@@ -96,6 +97,12 @@
       <div data-name="saves" class="pane" hidden>
         <h2>讀取紀錄</h2>
         <div id="save-list"></div>
+      </div>
+
+      <div data-name="gallery" class="pane" hidden>
+        <h2 data-info="每個世界達成過的結局、遇過的人物、解開過的秘密，跨存檔保留。撤回那一回合時會一起拿掉；還沒達成的結局只顯示種類。">圖鑑</h2>
+        <div id="gallery-tabs" class="tabs"></div>
+        <div id="gallery-body"></div>
       </div>
 
     </section>

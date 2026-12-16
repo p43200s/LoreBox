@@ -58,6 +58,7 @@ USER_MODELS = Path(os.environ.get("LOREBOX_USER_MODELS") or DATA / "models_user.
 LEGACY = DATA / "legacy"
 # 人物卡：自創主角匯出的人物卡，開新局時可以匯入（跨世界只帶名稱與文字欄位）
 CARDS = DATA / "cards"
+GALLERY = DATA / "gallery"   # 結局與人物圖鑑（每個世界一個檔案，0.12.0）
 
 
 def _read_json(path: Path):

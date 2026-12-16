@@ -16,7 +16,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 用 -I 執行時也找得到 _paths
 import _paths  # noqa: E402
 import sys_appinfo as appinfo  # noqa: E402
-from _cdp import Browser  # noqa: E402
+from _cdp import Browser, CDPError  # noqa: E402
 from _server import AppServer  # noqa: E402
 
 SHOTS = _paths.OUT / "ui_shots"
@@ -97,8 +97,14 @@ class WebUITests(unittest.TestCase):
         # 直接到首頁（和「☰」的「自訂工坊」相同）：上一個測試的世界在清理時刪掉了，若照原本的編輯畫面進入，
         # 開啟失敗後才會退回首頁、重新把主選單固定在左邊，和點「☰」互相競爭
         p = self.go("workshop")
-        p.js("LB.show('workshop', {home: true})")
-        p.wait("!document.querySelector('#scr-workshop #home').hidden", 10)
+        for attempt in range(3):   # 開啟失敗退回首頁的處理偶爾晚一步把畫面換掉：沒看到首頁就再切一次
+            p.js("LB.show('workshop', {home: true})")
+            try:
+                p.wait("!document.querySelector('#scr-workshop #home').hidden", 5)
+                break
+            except CDPError:
+                if attempt == 2:
+                    raise
         p.wait("document.querySelectorAll('#scr-workshop #home-worlds .wcard').length > 0", 10)
         return p
 
@@ -134,6 +140,15 @@ class WebUITests(unittest.TestCase):
         p.click("#mainnav .sub")
         p.wait(f"{tip}.hidden", 5)
         self.assertFalse(p.js("[...document.querySelectorAll('#scr-menu p.small')].some(x => x.textContent.includes('背景載入'))"))
+        # 圖鑑（0.12.0）：每個世界一個分頁，結局、人物、秘密三區；沒達成的顯示 ？？？
+        p.click('#mainnav [data-panel="gallery"]')
+        p.wait("document.querySelectorAll('#scr-menu #gallery-tabs button').length >= 3", 10)
+        p.wait("document.querySelectorAll('#scr-menu #gallery-body .gallery-sec').length === 3", 10)
+        self.assertIn("？？？", p.js("document.querySelector('#scr-menu #gallery-body').textContent"))
+        p.js("document.querySelector('#scr-menu #gallery-tabs button:nth-child(2)').click()")
+        p.wait("document.querySelector('#scr-menu #gallery-tabs button:nth-child(2)').classList.contains('on')", 5)
+        p.screenshot(SHOTS / "01b_gallery.png")
+        p.click('#mainnav [data-panel="new"]')
         p.screenshot(SHOTS / "01_home.png")
         self.no_errors(p)
 

@@ -1174,6 +1174,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(self.list_saves())
             if path == "/api/scenarios":
                 return self.send_json(scenario_catalog())
+            if path == "/api/gallery":   # 結局與人物圖鑑（0.12.0）
+                import game_gallery
+                return self.send_json(game_gallery.overview(appinfo.GALLERY, DATA))
             if path == "/api/current":
                 return self.send_json({**app.current(), "engine": app.engine})
             if path == "/api/debug/prompt":

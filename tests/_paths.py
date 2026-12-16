@@ -33,7 +33,7 @@ SID2 = f"{WORLD}.屠龍遠征"         # 第二章（接續第一章）
 # 內建的三個範例世界（0.11.2 起都納入專案、都有範本）：test_examples 對每一個做通用檢查，不依賴內容細節
 WORLD_XIAN, WORLD_SCHOOL = "太虛仙途", "星見學園"
 EXAMPLES = (WORLD, WORLD_XIAN, WORLD_SCHOOL)
-PROTECTED = ("saves", "legacy", "backups", "trash", "cards")   # 測試期間會被寫入、結束時還原的玩家資料夾
+PROTECTED = ("saves", "legacy", "backups", "trash", "cards", "gallery")   # 測試期間會被寫入、結束時還原的玩家資料夾
 
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
