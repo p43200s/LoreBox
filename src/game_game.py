@@ -26,7 +26,8 @@ import sys_appinfo as appinfo
 import sys_saves as saves
 from game_prompts import (build_intent_request, build_narrator_messages, build_turn_message, foreshadow_text, guard_go,
                           guard_look, layered, locations_layered, nearby_text, normalize_intent, normalize_item, other_action_id, plain_narration,
-                          present_cards_text, route_step, trim_to_sentence)
+                          present_cards_text, route_step, trim_to_sentence,
+                          clean_narration, last_said_text)
 from game_rules import InvalidAction, resolve
 from game_scenario import Scenario, effect_target, is_tag, load_scenario, narration_settings
 from game_state import build_ctx, new_state, present_npcs, time_text, update_ages
@@ -211,11 +212,15 @@ class Game:
             record["relay"] = {"notes": list(self.llm.last_notes)}
             if rng and self.llm.last_blocks.get("節摘要"):
                 record["_relay_section"] = {"range": list(rng), "text": self.llm.last_blocks["節摘要"]}
-        elif not ending:
-            cut = trim_to_sentence(text)
-            if cut != text:   # 寫到上限被截斷：收在最後一個完整的句子（已經顯示的部分畫面以 done 的正文為準）
-                record["trimmed_tail"] = len(text) - len(cut)
-                text = cut
+        # 清掉亂碼與結尾問玩家的句子；寫到上限被截斷時收在最後一個完整的句子
+        # （已經顯示的部分，畫面以 done 的正文為準）。結局也收，只是不截太多；手動拋接是使用者貼回來的完整回覆，只清不截。
+        world = msgs[0]["content"] if msgs and msgs[0].get("role") == "system" else ""
+        cut = clean_narration(text, world)
+        if kind != "manual":
+            cut = trim_to_sentence(cut, keep=0.8 if ending else 0.6)
+        if cut != text:
+            record["trimmed_tail"] = len(text) - len(cut)
+            text = cut
         record["chars"] = len(text)
         self._calibrate((st.get("prompt_n") or 0) + (st.get("cache_n") or 0), record.get("prompt_estimate"))
         record["narrate_stats"] = {
@@ -270,12 +275,14 @@ class Game:
 
         foreshadow = foreshadow_text(scen, st, sug.pick_hints(scen, st), mem.threads_of(self.sections))
         corrections = mem.corrections_of(self.sections)
+        last_said = last_said_text(self.turns, st, record["result"].get("target") or "")
 
         def build():
             turn_msg = build_turn_message(
                 scen, st, record["input"], record["result"],
                 chronicle=mem.format_chronicle(st, n_chron), lore=mem.format_lore(lore),
-                cards=cards, absent_only=absent_only, foreshadow=foreshadow, nearby=nearby, corrections=corrections)
+                cards=cards, absent_only=absent_only, foreshadow=foreshadow, nearby=nearby, corrections=corrections,
+                last_said=last_said)
             return build_narrator_messages(scen, st, self.nsfw, window, self.summary, turn_msg, layer, loc_layer)
 
         while True:

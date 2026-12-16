@@ -614,7 +614,8 @@ def _tier_facts(scen: Scenario, deltas: list[dict]) -> list[tuple[str, bool]]:
             out.append((f"{d['who']}的{d['label']}變為「{after_t}」", keep))
         else:
             rel = f"對{d['whom']}的" if d.get("whom") else ""
-            out.append((f"{d['who']}{rel}{d['label']}由「{before_t}」轉為「{after_t}」", keep))
+            way = "升為" if d["after"] > d["before"] else "降為"   # 寫明方向，說書人才不會把下降寫成進步（0.11.2）
+            out.append((f"{d['who']}{rel}{d['label']}由「{before_t}」{way}「{after_t}」", keep))
     return out
 
 

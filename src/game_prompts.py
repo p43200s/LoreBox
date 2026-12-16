@@ -441,7 +441,7 @@ def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool =
 1. {person}
 2. 每回合的「本回合裁定」是遊戲系統已經決定的結果，必須如實呈現：不可改變成敗，也不可自行添加裁定以外的實質進展（例如關係突破、主角得到財物、新的秘密）；取得物品、移動、關係進展只以裁定為準，{rule2_new}失敗要寫在出錯的那一瞬間並交代後果；不合理的行動就寫出嘗試與失敗。
 3. 嚴禁寫出任何數字分數或系統用語（好感度、信任值、檢定、骰子、成功、失敗等字眼），人物態度只能透過神態、語氣與行為表現。時間用天色、鐘聲、飢餓等感官呈現，不寫幾點幾分。
-4. 人物的態度要符合「人物現況」，但表現方式以人物的性格為準；情緒激動時可以打破平常的說話方式，不要重複同一句口頭禪。{rule4_who}；玩家若找不在場的人，就寫主角沒見到對方（可以從旁人或環境得知對方去向）。
+4. 人物的態度要符合「人物現況」，但表現方式以人物的性格為準；情緒激動時可以打破平常的說話方式，不要重複同一句口頭禪。主角問話時，對方依人物卡與自己知道的事給出具體的回答（可以有所保留或說謊，但不要把問題原樣拋回給主角）；語氣照人物卡的描述。人物外貌只寫人物卡寫到的特徵，卡上沒寫的眼睛、髮色等不要自己添加，也不要把別人的外貌套到他身上。{rule4_who}；玩家若找不在場的人，就寫主角沒見到對方（可以從旁人或環境得知對方去向）。
 5. 時間與地點以「目前情境」為準。主角只有在裁定中出現「來到了某地」時才會移動，否則整回合都留在目前地點，不可自行走去別處。「前情摘要」與「大事記」是已經發生的事，敘事不可與之矛盾；「相關設定」是背景資料，自然融入即可，不要整段照抄。
 6. 接著上一段的結尾寫下去：不重新進場、不回顧之前的經過，也不要複述玩家輸入，而是把它改寫成故事。
 7. 主角的言行以玩家輸入為準：不替主角做玩家沒寫的後續動作或重要決定，也不要讓主角說太多話。主角不知道還沒得知的秘密，最多只能推測。
@@ -482,8 +482,9 @@ def _npc_status_line(scen: Scenario, state: dict, cid: str) -> str:
 def build_turn_message(scen: Scenario, state: dict, player_input: str, result: dict,
                        chronicle: str = "", lore: str = "", cards: str = "",
                        absent_only: set[str] | None = None, foreshadow: str = "", nearby: str = "",
-                       corrections: list[str] | None = None) -> str:
-    """cards：分層時在場人物的完整人物卡。absent_only：容量不足時只列這些不在場人物（None 表示全部）。
+                       corrections: list[str] | None = None, last_said: str = "") -> str:
+    """last_said：這回合對象上次對主角說的話（last_words），讓人物接著說下去、不忘記也不重複。
+    cards：分層時在場人物的完整人物卡。absent_only：容量不足時只列這些不在場人物（None 表示全部）。
     foreshadow：可以暗示、不可說破的方向與未解伏筆（foreshadow_text）。
     corrections：節檢查找到前面故事和系統狀態對不上的地方（corrections_of），提醒說書人以系統狀態為準。"""
     """本回合的 user 訊息：情境＋大事記＋相關設定（關鍵字）＋玩家輸入＋系統裁定（resolve 之後的狀態）。
@@ -557,6 +558,7 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
         + (f"\n【可以暗示、不可說破的方向】\n{foreshadow}\n" if foreshadow else "")
         + ("\n【更正（以系統狀態為準）】前面的故事有這些地方和系統狀態對不上，之後照上面的情境與隨身物品寫，不要沿用：\n"
            + "\n".join(f"- {c}" for c in corrections) + "\n" if corrections else "")
+        + (f"\n{last_said}\n" if last_said else "")
         + f"\n【玩家輸入】{player_input}\n\n"
         f"【本回合裁定（必須遵守）】\n{verdict}\n{facts}\n\n"
         + (_ending_instruction(result["ending"]) if result.get("ending") else _continue_instruction(scen, state))
@@ -692,3 +694,72 @@ def trim_to_sentence(text: str, keep: float = 0.6) -> str:
     if cut < 0 or cut + 1 < len(t) * keep:
         return text
     return t[:cut + 1]
+
+
+# === 輸出後處理（0.11.2）===
+# 小模型偶爾吐出別種文字、模板殘片、夾在中文裡的英文單字，或在第三人稱敘事的結尾直接問玩家。
+# 這些不影響裁定，只清掉明顯不屬於故事的片段；世界設定本身用到的文字（例如韓文人名、英文術語）保留。
+
+_FOREIGN = re.compile(r"[Ѐ-ӿ֐-ۿऀ-෿฀-๿ᄀ-ᇿ가-힯]+")
+_JUNK = re.compile(r"<\|[^|]*\|>|[{}<>_\|^~`]{2,}")
+_LATIN_WORD = re.compile(r"(?<=[一-鿿，。、])[a-z]{3,}(?=[一-鿿，。、])")
+_ASK_TAIL = re.compile(r"(你|妳|您)[^。！？\n]{0,30}[？?]|接下來[^。！？\n]{0,20}[？?]|如何行動|怎麼做[？?]")
+_TAIL_START = "。！!…」』\n"
+
+
+def clean_narration(text: str, world_text: str = "") -> str:
+    """清掉亂碼與結尾問玩家的句子。world_text：世界設定的文字（系統 Prompt），裡面出現過的文字不當成亂碼。"""
+    out = text
+    if not _FOREIGN.search(world_text):
+        out = _FOREIGN.sub("", out)
+    out = _JUNK.sub("", out)
+    low = world_text.lower()
+    out = _LATIN_WORD.sub(lambda m: m.group(0) if m.group(0) in low else "", out)
+    return drop_ask_tail(out)
+
+
+def drop_ask_tail(text: str, keep: float = 0.6) -> str:
+    """結尾那一句在引號外、直接問玩家（「你打算怎麼做？」）時拿掉；拿掉後剩下不到 keep 就保留原文。"""
+    t = text.rstrip()
+    if not t.endswith(("？", "?")):
+        return text
+    start = max(t.rfind(ch, 0, len(t) - 1) for ch in _TAIL_START) + 1
+    tail = t[start:]
+    if "「" in tail or "」" in tail or "『" in tail or not _ASK_TAIL.search(tail) or start < len(t) * keep:
+        return text
+    return t[:start].rstrip()
+
+
+_QUOTE = re.compile(r"「([^「」]{2,})」")
+
+
+def last_words(turns: list[dict], cid: str, name: str, scan: int = 30) -> tuple[int, str] | None:
+    """這位人物最近一次在故事裡說的話（回合編號, 台詞）：引號前 24 字內出現人物名字才算是他說的。
+    從回合紀錄取出，不另外存檔；找不到時是 None。"""
+    for rec in reversed(turns[-scan:]):
+        text = rec.get("narration") or ""
+        if name not in text:
+            continue
+        found, prev = None, 0
+        for m in _QUOTE.finditer(text):
+            lead = text[max(prev, m.start() - 24):m.start()]
+            if name in lead:
+                found = m.group(1)
+            prev = m.end()
+        if found:
+            said = found if len(found) <= 60 else found[:60] + "……"
+            return rec.get("turn", 0), said
+    return None
+
+
+def last_said_text(turns: list[dict], state: dict, target: str) -> str:
+    """這回合以人物為對象時，提醒說書人對方上次說過的話（放在每回合訊息尾端；找不到就是空字串）。"""
+    kind, _, cid = (target or "").partition(":")
+    if kind != "npc" or cid not in state["npcs"]:
+        return ""
+    name = state["npcs"][cid]["name"]
+    found = last_words(turns, cid, name)
+    if not found:
+        return ""
+    return (f"【{name}上次說過的話】「{found[1]}」——這回合接著往下說：記得自己說過什麼，"
+            "不要原句重複，被問到時依人物卡與知道的事給出具體回答，不要把問題拋回給主角。")

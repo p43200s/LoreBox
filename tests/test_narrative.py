@@ -593,6 +593,50 @@ class SectionTests(unittest.TestCase):
         self.assertEqual(rec["narration"], "她回頭看了你一眼。「明天再說吧。」")          # 被截斷的尾巴收在完整句子
         self.assertEqual(trim_to_sentence("短。很長很長很長很長很長很長"), "短。很長很長很長很長很長很長")   # 剩太少時不截
 
+    def test_clean_narration(self):
+        from game_prompts import clean_narration, drop_ask_tail
+        self.assertEqual(clean_narration("他笑了}}_{笑。"), "他笑了笑。")
+        self.assertEqual(clean_narration("她點頭नमस्ते說好。"), "她點頭說好。")
+        self.assertEqual(clean_narration("風吹過the山谷。"), "風吹過山谷。")
+        self.assertEqual(clean_narration("風吹過the山谷。", "世界裡有 the 這個詞"), "風吹過the山谷。")   # 世界用到的保留
+        self.assertEqual(clean_narration("김民俊走來。", "人物：김民俊"), "김民俊走來。")
+        long = "艾拉放下茶杯，望向窗外的雨幕，久久沒有說話。「那封信，是我寫的。」"
+        self.assertEqual(drop_ask_tail(long + "你打算怎麼回應她？"), long)
+        self.assertEqual(drop_ask_tail(long + "「你打算怎麼做？」"), long + "「你打算怎麼做？」")   # 台詞裡的問句保留
+        self.assertEqual(drop_ask_tail("短。你要怎麼做？"), "短。你要怎麼做？")                       # 剩太少時不拿
+        g = self.game
+
+        class LLM(FakeJsonLLM):
+            def stream(self, msgs, sampling, on_token, stop=None):
+                return long + "}}_{接下來你打算如何行動？"
+        g.llm = LLM()
+        rec = g.play("", lambda t: None, forced=self.forced())
+        self.assertEqual(rec["narration"], long)
+
+    def test_last_said_line(self):
+        from game_prompts import last_said_text, last_words
+        g = self.game
+        cid = next(iter(g.state["npcs"]))
+        name = g.state["npcs"][cid]["name"]
+        turns = [{"turn": 1, "narration": f"{name}皺眉道：「北邊的橋斷了，得繞路。」主角說：「好。」"},
+                 {"turn": 2, "narration": "雨下了一整夜。"}]
+        self.assertEqual(last_words(turns, cid, name), (1, "北邊的橋斷了，得繞路。"))
+        line = last_said_text(turns, g.state, f"npc:{cid}")
+        self.assertIn(f"【{name}上次說過的話】「北邊的橋斷了，得繞路。」", line)
+        self.assertEqual(last_said_text(turns, g.state, "self"), "")
+        self.assertEqual(last_said_text([{"turn": 1, "narration": "「沒頭沒尾。」"}], g.state, f"npc:{cid}"), "")
+
+    def test_playtest_checks(self):
+        import tool_playtest as pt
+        info = {"person": "third", "cards": {"艾拉": "銀白長髮，紫色眼眸"}}
+        bad = {"narration": "艾拉那雙碧綠的眼眸看著他，「你呢？」}}_{你打算怎麼做？", "target_kind": "npc", "deltas": []}
+        got = pt.check_turn(bad, info, [])
+        for key in ("問玩家", "人稱", "亂碼", "外貌", "反問"):
+            self.assertIn(key, got)
+        good = {"narration": "艾拉撥開銀白長髮，低聲說：「橋斷了，往北繞。」", "target_kind": "npc", "deltas": []}
+        self.assertEqual(pt.check_turn(good, info, []), {})
+        self.assertIn("截斷", pt.check_turn({"narration": "她轉身走向"}, info, []))
+
     def test_manual_relay_section(self):
         g = self.game
         relay = g.llm = nar.ManualRelay()
