@@ -254,18 +254,10 @@ def route_step(scen: Scenario, state: dict, text: str, options: dict) -> tuple[s
     if len(named) != 1:
         return None
     goal = named[0]
-    table, prev, queue = geo.edges(scen), {here: None}, [here]
-    while queue and goal not in prev:   # 最少站數的路線（只走地圖上的出口；開不開由下一站的選項決定）
-        cur = queue.pop(0)
-        for nxt in table.get(cur, {}):
-            if nxt not in prev:
-                prev[nxt] = cur
-                queue.append(nxt)
-    if goal not in prev:
+    path = geo.route(scen, state, build_ctx(scen, state), here, goal)   # 耗時最短的路線（0.12.0）
+    if not path or len(path) < 2:
         return None
-    step = goal
-    while prev[step] != here:
-        step = prev[step]
+    step = path[1]
     return (go, f"exit:{step}", goal) if f"exit:{step}" in options.get(go, []) else None
 
 

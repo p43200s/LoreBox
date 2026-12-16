@@ -507,10 +507,19 @@ class SectionTests(unittest.TestCase):
         return poet
 
     def test_route_step_fact_forbids_arrival(self):
-        """0.11.1：目的地不相鄰、先走一站時，裁定寫明敘事停在這一站，不可寫進入或抵達目的地。"""
+        """0.11.1：目的地不相鄰、沒走到時，裁定寫明敘事停在這一站，不可寫進入或抵達目的地。
+        0.12.0 起會一路走過去（自動尋路），所以這裡讓鍛造坊的出口暫時不開，只能走到廣場。"""
         g = self.game
-        g.play("前往黑鐵鍛造坊", lambda t: None,
-               forced={"action": "前往", "target": "exit:村莊廣場", "goal": "黑鐵鍛造坊"})
+        import game_geo as geo
+        into = [d["黑鐵鍛造坊"] for d in geo.edges(g.scen).values() if "黑鐵鍛造坊" in d]
+        for ex in into:
+            ex["when"] = "False"
+        try:
+            g.play("前往黑鐵鍛造坊", lambda t: None,
+                   forced={"action": "前往", "target": "exit:村莊廣場", "goal": "黑鐵鍛造坊"})
+        finally:
+            for ex in into:
+                del ex["when"]
         fact = g.turns[-1]["result"]["facts"][-1]
         self.assertIn("只走到村莊廣場，還沒到黑鐵鍛造坊", fact)
         self.assertIn("不可寫進入或抵達黑鐵鍛造坊", fact)

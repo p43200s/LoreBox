@@ -930,6 +930,25 @@ function renderClock(c) {
   }
 }
 
+// 自動尋路（0.12.0）：不相鄰但到得了的地點，點了就一路走過去（途中有事會停下）
+function routesBox(routes) {
+  const box = el("details", "routes");
+  box.open = LB.store.get("routes-open", false);
+  box.ontoggle = () => LB.store.set("routes-open", box.open);
+  const sum = el("summary", "small", `更遠的地方（${routes.length}）`);
+  sum.append(" ", LB.info("一回合沿最快的路線走過去，最多 6 站；路上發生事情、遇到敵人就會停在那一站。"));
+  box.append(sum);
+  for (const r of routes) {
+    const b = el("button", "chip-btn far", `${r.name}`);
+    b.type = "button";
+    b.dataset.goal = r.id;
+    b.title = [r.via.length ? `經過：${r.via.join("→")}` : "", `${r.hops} 站`, r.took].filter(Boolean).join("・");
+    b.onclick = () => { if (!busy) submit({ action: r.action, target: r.first, goal: r.id, label: `前往：${r.name}` }); };
+    box.append(b);
+  }
+  return box;
+}
+
 function thingsList(kinds, empty) {
   const list = view.things.filter((t) => kinds.includes(t.kind));
   if (!list.length) return empty ? [el("span", "small", empty)] : [];
@@ -972,6 +991,7 @@ function renderSide() {
     const list = thingsList(kinds);
     if (list.length) parts.push(el("div", "small", title), ...list);
   }
+  if (v.routes?.length) parts.push(routesBox(v.routes));
   $("#here-things").replaceChildren(...parts);
   renderDrops(v);
   renderQuests(v);

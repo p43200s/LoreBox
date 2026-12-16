@@ -40,6 +40,7 @@ class InvalidAction(Exception):
 REF_KINDS = ("npc", "absent", "item", "object", "exit", "skill", "slot", "foe", "ware", "offer")   # slot：「等待」等到哪個時段（引擎產生，世界不能寫）
 EXIT_ACTION_ID = "_退出模式"   # 模式的退出行動由引擎依模式定義產生，id 固定
 DEATH_ENDING = "_殞落"         # 主角死亡、世界沒有寫對應結局時的內建失敗結局
+MAX_HOPS = 6   # 自動尋路一回合最多走幾站（0.12.0）
 
 
 def parse_ref(ref: str | None) -> tuple[str, str | None]:
@@ -1180,16 +1181,18 @@ def target_label(scen: Scenario, state: dict, kind: str, rid: str | None) -> str
 
 def resolve(scen: Scenario, state: dict, action_id: str, target: str | None,
             rng: random.Random, player_input: str = "", arrivals: list[str] | None = None,
-            item: str | None = None) -> dict:
+            item: str | None = None, goal: str | None = None) -> dict:
     """執行一回合的行動裁定，直接修改 state，回傳本回合的裁定結果（給說書人與顯示用）。
     target 是對象 ref（見本模組開頭）；沒有對象的行動傳 "self"。
     item 是組合互動（行動有 with_item）時玩家選的物品 id；只有一件可用時可以不給。其他行動忽略 item。
-    arrivals 是回合開始時 process_summons、process_send_offs 產生的事實。"""
+    arrivals 是回合開始時 process_summons、process_send_offs 產生的事實。
+    goal 是「前往」的最終目的地（自動尋路，0.12.0）：走完第一站後沿耗時最短的路線繼續走，
+    每一站觸發進入事件，被打斷（有敘事的事件、開戰、倒下）就停在那一站；一回合最多 MAX_HOPS 站。"""
     state[HOOKED] = []
     state[combat.TMP] = {"facts": [], "fallen": [], "cover": {}}
     state[quests.TMP] = {"facts": [], "talked": [], "given": []}
     try:
-        return _resolve(scen, state, action_id, target, rng, player_input, arrivals, item)
+        return _resolve(scen, state, action_id, target, rng, player_input, arrivals, item, goal)
     finally:
         state.pop(HOOKED, None)
         state.pop(combat.TMP, None)
@@ -1197,7 +1200,7 @@ def resolve(scen: Scenario, state: dict, action_id: str, target: str | None,
 
 
 def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rng: random.Random,
-             player_input: str, arrivals: list[str] | None, item: str | None) -> dict:
+             player_input: str, arrivals: list[str] | None, item: str | None, goal: str | None = None) -> dict:
     target = target or "self"
     action = find_action(scen, state, action_id)
     if action is None:
@@ -1316,6 +1319,38 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
             interrupted = True
             facts.append(f"{state['player']['name']}的「{action['name']}」因此中斷了")
             break
+    stopped_here = False   # 自動尋路時已經在目前這一站觸發過進入事件（最後一次檢查不再算進入）
+    if entered and goal and goal in scen.locations and goal != state["location"] and not interrupted:
+        path = geo.route(scen, state, build_ctx(scen, state), state["location"], goal) or []
+        for nxt in path[1:MAX_HOPS]:
+            fired_now = _fire_events(scen, state, rng, seg_day, True, seg_crossed, deltas, facts)
+            events_mid += fired_now
+            seg_day, seg_crossed, stopped_here = False, [], True
+            loud = any(ev.get("fact") and ev.get("interrupt", True) for ev in scen.events if ev["id"] in fired_now)
+            here_name = scen.locations[state["location"]]["name"]
+            if loud or combat.active(scen, state) or not state["player"].get("alive", True):
+                interrupted = True
+                facts.append(f"{state['player']['name']}在{here_name}停了下來，沒有繼續趕路")
+                break
+            hop_ctx = build_ctx(scen, state)
+            if nxt not in geo.open_exits(scen, state, hop_ctx):
+                break
+            ex = geo.exit_info(scen, state["location"], nxt)
+            left = state["location"]
+            state["location"] = nxt
+            stopped_here = False
+            stayed = release_on_leave(scen, state, left)
+            if stayed:
+                names = "、".join(state["npcs"][c]["name"] for c in stayed)
+                facts.append(f"{names}沒有跟來，留在了{here_name}")
+            via = f"{ex['desc']}，" if ex.get("desc") else ""
+            facts.append(f"{state['player']['name']}經過{here_name}繼續趕路，{via}來到了{scen.locations[nxt]['name']}")
+            start = now_ticks(scen, state)
+            seg_day, seg_crossed = advance_time(scen, state, duration(scen, state, action, hop_ctx, rng, ex), rng)
+            crossed += [c for c in seg_crossed if c not in crossed]
+            tick_statuses(scen, state, start, now_ticks(scen, state), rng, deltas)
+            if not state["player"].get("alive", True):
+                break
     new_day = state["time"]["day"] > prev_day
     ticks = now_ticks(scen, state) - t0   # 被打斷時是實際經過的時間
     if kind == "slot" and not interrupted:
@@ -1331,7 +1366,7 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
                 facts.append(f"{state['npcs'][cid]['name']}在本回合結尾來到了{here}")
     if new_day:
         facts += _calendar_facts(scen, state, after, prev_day)
-    events = events_mid + _fire_events(scen, state, rng, seg_day, entered, seg_crossed, deltas, facts)
+    events = events_mid + _fire_events(scen, state, rng, seg_day, entered and not stopped_here, seg_crossed, deltas, facts)
     weather_now = current_weather(scen, state)   # 跨時段重骰、事件或行動覆寫、走進固定天氣的地點
     if weather_now != weather_before and weather_now:
         facts.append(f"天氣由「{weather_before}」轉為「{weather_now}」" if weather_before else f"天氣：{weather_now}")

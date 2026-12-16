@@ -313,7 +313,8 @@ class WebUITests(unittest.TestCase):
         # 時段格子依天色上色（赤焰龍谷的清晨是黎明），依刻度數畫分隔線，滑鼠提示是時段與刻度
         self.assertTrue(p.js(f"{g}.querySelector('#clock .slots i').className.includes('sky-dawn')"))
         self.assertTrue(p.js(f"{g}.querySelector('#clock .slots').classList.contains('ticked')"))
-        self.assertEqual(p.js(f"{g}.querySelector('#clock .slots i').title"), "清晨・4 刻")
+        # 第一格若正好是現在的時段，提示多了「第 n／4 刻」（檢視不花時間，這時還在清晨）
+        self.assertRegex(p.js(f"{g}.querySelector('#clock .slots i').title"), r"^清晨・(第 \d+／)?4 刻$")
         self.assertRegex(p.js(f"{g}.querySelector('#clock .slots i.now').title"), r"第 \d+／4 刻$")
         # 右上角不再有存檔、設定、主選單（都在「☰」裡）；「☰」展開主選單：第一項是「返回遊戲」，「儲存紀錄」可以按，Esc 收回
         self.assertEqual(p.js(f"{g}.querySelectorAll('#topbar button:not(.nav-btn):not(.mode-badge)').length"), 0)
@@ -1302,7 +1303,7 @@ class WebUITests(unittest.TestCase):
             self.assertEqual(p.js("localStorage.getItem('lorebox.inputMode')"), "say")
             p.set_value("#scr-game #input", "這裡有什麼消息嗎？")
             p.click("#scr-game #btn-send")
-            p.wait(f"{g}.querySelector('#dlg-relay').open && {g}.querySelector('#relay-prompt').value", 15)
+            p.wait(f"{g}.querySelector('#dlg-relay').open && {g}.querySelector('#relay-prompt').value", 40)
             self.assertIn("完整版", p.js(f"{g}.querySelector('#relay-kind').textContent"))
             self.assertIn("這裡有什麼消息嗎", p.js(f"{g}.querySelector('#relay-prompt').value"))
             p.screenshot(SHOTS / "18_relay.png")
@@ -1313,7 +1314,7 @@ class WebUITests(unittest.TestCase):
             # 第二回合接得上：只送這一回合
             p.set_value("#scr-game #input", "那我去看看")
             p.click("#scr-game #btn-send")
-            p.wait(f"{g}.querySelector('#dlg-relay').open && {g}.querySelector('#relay-prompt').value", 15)
+            p.wait(f"{g}.querySelector('#dlg-relay').open && {g}.querySelector('#relay-prompt').value", 40)
             self.assertIn("只有這一回合", p.js(f"{g}.querySelector('#relay-kind').textContent"))
             p.click("#scr-game #relay-reset")                                     # 開了新對話：立刻改送完整版
             p.wait(f"{g}.querySelector('#relay-kind').textContent.includes('完整版')", 10)

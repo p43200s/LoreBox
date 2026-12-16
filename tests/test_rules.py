@@ -791,3 +791,65 @@ class SampleWorldTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutoRouteTests(unittest.TestCase):
+    """自動尋路（0.12.0）：耗時最短的路線、一回合走完、途中進入事件打斷就停在那一站、when 擋住時繞路。"""
+
+    def setUp(self):
+        self.data = _paths.copy_data(self)
+
+    def load(self):
+        self.scen = load_scenario(self.data, SID)
+        self.state = new_state(self.scen)
+        self.state["location"] = "神殿"
+        return self.scen, self.state
+
+    def test_route_walks_all_the_way(self):
+        import game_geo as geo
+        scen, st = self.load()
+        path = geo.route(scen, st, build_ctx(scen, st), "神殿", "黑鐵鍛造坊")
+        self.assertEqual(path[0], "神殿")
+        self.assertEqual(path[-1], "黑鐵鍛造坊")
+        t0 = total_ticks(scen, st)
+        res = resolve(scen, st, "前往", f"exit:{path[1]}", rng(), goal="黑鐵鍛造坊")
+        self.assertEqual(st["location"], "黑鐵鍛造坊")
+        self.assertTrue(any("繼續趕路" in f for f in res["facts"]))
+        self.assertGreater(total_ticks(scen, st), t0)
+        far = [lid for lid, p, c in geo.reachable(scen, new_state(scen), build_ctx(scen, new_state(scen)))]
+        self.assertTrue(far)
+
+    def test_enter_event_interrupts(self):
+        edit(self.data, "events.json", lambda evs: evs + [
+            {"name": "廣場騷動", "check_on": "enter", "at": ["村莊廣場"], "when": "True", "fact": "廣場上有人在吵架"},
+            {"name": "安靜的廣場", "check_on": "enter", "at": ["村莊廣場"], "when": "True", "fact": "鴿子飛起", "interrupt": False}])
+        scen, st = self.load()
+        res = resolve(scen, st, "前往", "exit:村莊廣場", rng(), goal="黑鐵鍛造坊")
+        self.assertEqual(st["location"], "村莊廣場")
+        self.assertIn("廣場騷動", res["events"])
+        self.assertEqual(res["events"].count("廣場騷動"), 1)   # 停下的那一站不重複觸發
+        self.assertTrue(any("停了下來" in f for f in res["facts"]))
+
+    def test_quiet_event_does_not_interrupt(self):
+        edit(self.data, "events.json", lambda evs: evs + [
+            {"name": "安靜的廣場", "check_on": "enter", "at": ["村莊廣場"], "when": "True", "fact": "鴿子飛起", "interrupt": False}])
+        scen, st = self.load()
+        res = resolve(scen, st, "前往", "exit:村莊廣場", rng(), goal="黑鐵鍛造坊")
+        self.assertEqual(st["location"], "黑鐵鍛造坊")
+        self.assertIn("安靜的廣場", res["events"])
+
+    def test_unreachable_goal_stays_one_hop(self):
+        scen, st = self.load()
+        res = resolve(scen, st, "前往", "exit:村莊廣場", rng(), goal="不存在的地方")
+        self.assertEqual(st["location"], "村莊廣場")
+        self.assertFalse(any("繼續趕路" in f for f in res["facts"]))
+
+    def test_game_play_with_goal_and_undo(self):
+        g = Game(load_scenario(self.data, SID), None, appinfo.default_config())
+        g.state["location"] = "神殿"
+        rec = g.play("", lambda t: None, forced={"action": "前往", "target": "exit:村莊廣場", "goal": "黑鐵鍛造坊"})
+        self.assertEqual(g.state["location"], "黑鐵鍛造坊")
+        self.assertEqual(rec["intent"]["goal"], "黑鐵鍛造坊")
+        self.assertFalse(any("還沒到" in f for f in rec["result"]["facts"]))
+        g.undo()
+        self.assertNotEqual(g.state["location"], "黑鐵鍛造坊")   # 回到這一回合之前

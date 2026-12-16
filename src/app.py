@@ -783,6 +783,24 @@ class App:
 
     # --- 狀態 ---
 
+    def routes(self, actions: list[dict]) -> list[dict]:
+        """自動尋路（0.12.0）：到得了但不相鄰的地點、路線的第一站與大約耗時；「前往」不能用時是空的。"""
+        s, scen = self.game.state, self.game.scen
+        go = next((a for a in actions if a.get("builtin") == "go"), None)
+        if not go:
+            return []
+        firsts = {t["ref"] for t in go["targets"]}
+        per = scen.calendar.per_slot
+        out = []
+        for lid, path, cost in geo.reachable(scen, s, build_ctx(scen, s)):
+            if f"exit:{path[1]}" not in firsts:
+                continue
+            slots, ticks = divmod(cost, per) if scen.calendar.ticks else (cost, 0)
+            took = (f"約 {slots} 個時段" if slots else "") + (f"{ticks} {scen.calendar.tick_unit}" if ticks else "")
+            out.append({"id": lid, "name": scen.locations[lid]["name"], "action": go["id"], "first": f"exit:{path[1]}",
+                        "hops": len(path) - 1, "via": [scen.locations[x]["name"] for x in path[1:-1]], "took": took})
+        return out
+
     def things(self) -> list[dict]:
         """畫面上可以點的東西（左鍵選單的對象）：{ref, kind, name, desc}。順序：自己、這裡、在場人物、環境物、
         出口、隨身物品、不在場人物。敘事裡畫底線的名稱也從這張表比對。"""
@@ -919,6 +937,7 @@ class App:
             "party": [{"id": c, "name": s["npcs"][c]["name"]} for c in party if c in s["npcs"]],
             "factions": [{"id": f["id"], "name": f["name"], "desc": f.get("desc", "")} for f in scen.factions.values()],
             "things": things,
+            "routes": self.routes(actions),
             "focus": [s["npcs"][c]["name"] for c in s.get("focus", []) if c in s["npcs"]],
             "mode": {"id": mode["id"], "name": mode_name(scen, s),
                      "with": [s["npcs"][w["id"]]["name"] for w in mode["with"] if w["id"] in s["npcs"]]} if mode else None,
@@ -1707,6 +1726,8 @@ class Handler(BaseHTTPRequestHandler):
                         forced = {"action": body["action"], "target": body.get("target") or "self"}
                         if body.get("item"):
                             forced["item"] = str(body["item"])
+                        if body.get("goal"):   # 自動尋路的最終目的地（0.12.0）
+                            forced["goal"] = str(body["goal"])
                         text = text or f"（{body.get('label') or body['action']}）"
                     if not text:
                         raise InvalidAction("請輸入行動")

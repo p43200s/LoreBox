@@ -74,6 +74,63 @@ def open_exits(scen: Scenario, state: dict, ctx: dict) -> list[str]:
     return [to for to, ex in edges(scen)[here].items() if _passes(ex.get("when"), ctx)]
 
 
+def _hop_cost(scen: Scenario, ex: dict) -> int:
+    """路線計算用的一段路耗時（刻度）：出口寫的耗時；沒寫或是運算式時用「前往」的耗時，再沒有就算一個時段。"""
+    go = next((a for a in scen.actions if a.get("builtin") == "go"), {})
+    for src in (ex, go):
+        t, k = src.get("time", 0), src.get("ticks", 0)
+        if ("time" in src or "ticks" in src) and isinstance(t, (int, float)) and isinstance(k, (int, float)):
+            return max(1, scen.calendar.duration(t or 0, k or 0, 1))
+    return max(1, scen.calendar.duration(1, 0, 1))
+
+
+def route(scen: Scenario, state: dict, ctx: dict, src: str, dst: str) -> list[str] | None:
+    """從 src 到 dst 耗時最短的路線（含兩端的地點清單）；出口的 when 用目前的情境判斷（實際走時每一站再檢查）。
+    沒有地圖時直接到達；到不了是 None。"""
+    if src == dst:
+        return [src]
+    if not has_map(scen):
+        return [src, dst] if dst in scen.locations else None
+    import heapq
+    table = edges(scen)
+    best, prev, heap = {src: 0}, {src: None}, [(0, src)]
+    while heap:
+        cost, cur = heapq.heappop(heap)
+        if cur == dst:
+            break
+        if cost > best.get(cur, cost):
+            continue
+        for nxt, ex in table.get(cur, {}).items():
+            if not _passes(ex.get("when"), ctx):
+                continue
+            c = cost + _hop_cost(scen, ex)
+            if c < best.get(nxt, c + 1):
+                best[nxt], prev[nxt] = c, cur
+                heapq.heappush(heap, (c, nxt))
+    if dst not in prev:
+        return None
+    path = [dst]
+    while prev[path[-1]] is not None:
+        path.append(prev[path[-1]])
+    return path[::-1]
+
+
+def reachable(scen: Scenario, state: dict, ctx: dict) -> list[tuple[str, list[str], int]]:
+    """從目前地點到得了、但不相鄰的地點：[(地點, 路線, 大約耗時刻度)]，依耗時排序（自動尋路的選單用）。"""
+    if not has_map(scen):
+        return []
+    here, near = state["location"], set(open_exits(scen, state, ctx))
+    out = []
+    for lid in scen.locations:
+        if lid == here or lid in near:
+            continue
+        path = route(scen, state, ctx, here, lid)
+        if path:
+            cost = sum(_hop_cost(scen, exit_info(scen, a, b)) for a, b in zip(path, path[1:]))
+            out.append((lid, path, cost))
+    return sorted(out, key=lambda x: (x[2], len(x[1])))
+
+
 def exit_info(scen: Scenario, src: str, dst: str) -> dict:
     if not has_map(scen):
         return {}

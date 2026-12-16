@@ -145,6 +145,28 @@ class ExampleWorldTests(unittest.TestCase):
                     fought.append(world)
         self.assertTrue({_paths.WORLD, _paths.WORLD_XIAN} <= set(fought), fought)
 
+    def test_auto_route(self):
+        """自動尋路（0.12.0）：有地圖的世界從起點挑最遠的地點，畫面列出的路線送出後走到終點或途中停下，撤回後復原。"""
+        walked = []
+        for data, world in self.worlds():
+            for sid in self.scenarios(data, world)[:1]:
+                g = Game(load_scenario(data, sid), None, config())
+                routes = app_for(g).view()["routes"]
+                if not routes:
+                    continue
+                with self.subTest(sid=sid):
+                    r = max(routes, key=lambda x: x["hops"])
+                    before = snapshot(g.state)
+                    rec = g.play("", lambda t: None,
+                                 forced={"action": r["action"], "target": r["first"], "goal": r["id"]})
+                    here = g.state["location"]
+                    self.assertTrue(here == r["id"] or any("停了下來" in f or "還沒到" in f for f in rec["result"]["facts"]),
+                                    rec["result"]["facts"])
+                    g.undo()
+                    self.assertEqual(snapshot(g.state)["location"], before["location"])
+                    walked.append(world)
+        self.assertTrue(walked)
+
     def test_templates_match_worlds(self):
         """三個範例世界都有範本，內容和世界同步（世界改了要重新產生範本）。"""
         ids = {t["id"] for t in tpl.list_templates()}

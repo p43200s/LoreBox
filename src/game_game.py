@@ -158,7 +158,7 @@ class Game:
                 intent["target"] = f"npc:{who}"
             seed = random.randrange(2**31)
             result = resolve(self.scen, self.state, intent["action"], intent["target"], random.Random(seed),
-                             player_input=text, arrivals=arrivals, item=intent.get("item"))
+                             player_input=text, arrivals=arrivals, item=intent.get("item"), goal=intent.get("goal"))
             intent["item"] = result["item"]   # 只有一件可用時由規則自動選定；寫進紀錄，重播一致
             goal = intent.get("goal")
             if goal and goal in self.scen.locations and self.state["location"] != goal:   # 說書人才不會寫成已經抵達
