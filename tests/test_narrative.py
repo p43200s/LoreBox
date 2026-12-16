@@ -471,6 +471,11 @@ class SectionTests(unittest.TestCase):
         self.assertTrue(rv["applied"])
         self.assertEqual(rv["created"][0]["action"], "drop")
         self.assertEqual(rv["errors"], ["寫了拿到劍"])
+        # 0.11.1：節檢查找到的錯誤寫進之後的說書人訊息（玩家輸入之前），直到下一節
+        msg = g._fit_budget(g.turns[-1], "", [])[-1]["content"]
+        self.assertIn("【更正（以系統狀態為準）】", msg)
+        self.assertLess(msg.index("- 寫了拿到劍"), msg.index("【玩家輸入】"))
+        self.assertNotIn("寫了拿到劍", g._fit_budget(g.turns[-1], "", [])[0]["content"])   # 系統 Prompt 不變
         self.assertEqual(g.memory_status()["threads"], ["詩人留下的謎語"])
         self.assertFalse(create.entries(g.state))
         # 0.11.0：節列表給畫面的樣子（處理結果帶名稱）；匯出以節為小標題
@@ -500,6 +505,15 @@ class SectionTests(unittest.TestCase):
         g._maybe_summarize(); g.wait_memory()
         g.llm = None
         return poet
+
+    def test_route_step_fact_forbids_arrival(self):
+        """0.11.1：目的地不相鄰、先走一站時，裁定寫明敘事停在這一站，不可寫進入或抵達目的地。"""
+        g = self.game
+        g.play("前往黑鐵鍛造坊", lambda t: None,
+               forced={"action": "前往", "target": "exit:村莊廣場", "goal": "黑鐵鍛造坊"})
+        fact = g.turns[-1]["result"]["facts"][-1]
+        self.assertIn("只走到村莊廣場，還沒到黑鐵鍛造坊", fact)
+        self.assertIn("不可寫進入或抵達黑鐵鍛造坊", fact)
 
     def test_review_follows_its_turn(self):
         """0.11.1：節檢查的處理屬於套用它的那一回合：回合取消時不套用、不清重做；撤回那一回合時生成物回來，下一回合重新套用。"""

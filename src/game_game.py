@@ -25,7 +25,7 @@ import game_suggest as sug
 import sys_appinfo as appinfo
 import sys_saves as saves
 from game_prompts import (build_intent_request, build_narrator_messages, build_turn_message, foreshadow_text, guard_go,
-                          layered, locations_layered, nearby_text, normalize_intent, normalize_item, other_action_id, plain_narration,
+                          guard_look, layered, locations_layered, nearby_text, normalize_intent, normalize_item, other_action_id, plain_narration,
                           present_cards_text, route_step, trim_to_sentence)
 from game_rules import InvalidAction, resolve
 from game_scenario import Scenario, effect_target, is_tag, load_scenario, narration_settings
@@ -116,6 +116,8 @@ class Game:
             action = self._real_action(action)
             if not note:
                 action, target, note = guard_go(self.scen, self.state, action, target, text, options, other)
+            if not note:
+                action, target, note = guard_look(self.scen, action, target, text, options, other)
             goal = None
             if action == other and (step := route_step(self.scen, self.state, text, options)):   # 目的地不相鄰：先走一站
                 action, target, goal = step
@@ -156,8 +158,9 @@ class Game:
             intent["item"] = result["item"]   # 只有一件可用時由規則自動選定；寫進紀錄，重播一致
             goal = intent.get("goal")
             if goal and goal in self.scen.locations and self.state["location"] != goal:   # 說書人才不會寫成已經抵達
-                result["facts"].append(f"{self.state['player']['name']}要去{self.scen.locations[goal]['name']}，"
-                                       f"這一趟先到了{self.scen.locations[self.state['location']]['name']}，還沒到目的地")
+                far, now = self.scen.locations[goal]["name"], self.scen.locations[self.state["location"]]["name"]
+                result["facts"].append(f"{self.state['player']['name']}要去{far}，這一趟只走到{now}，還沒到{far}"
+                                       f"（敘事停在{now}，不可寫進入或抵達{far}，也不可描寫{far}裡面的景象與人物）")
             record = {"turn": self.state["turn"], "input": text, "at": at, "intent": intent, "seed": seed,
                       "result": result, "narration": ""}
             if before_narrate:
@@ -263,12 +266,13 @@ class Game:
         budget, trimmed = self.prompt_budget(bool(record["result"].get("ending"))), []
 
         foreshadow = foreshadow_text(scen, st, sug.pick_hints(scen, st), mem.threads_of(self.sections))
+        corrections = mem.corrections_of(self.sections)
 
         def build():
             turn_msg = build_turn_message(
                 scen, st, record["input"], record["result"],
                 chronicle=mem.format_chronicle(st, n_chron), lore=mem.format_lore(lore),
-                cards=cards, absent_only=absent_only, foreshadow=foreshadow, nearby=nearby)
+                cards=cards, absent_only=absent_only, foreshadow=foreshadow, nearby=nearby, corrections=corrections)
             return build_narrator_messages(scen, st, self.nsfw, window, self.summary, turn_msg, layer, loc_layer)
 
         while True:

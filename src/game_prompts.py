@@ -103,17 +103,21 @@ def build_intent_request(scen: Scenario, state: dict, player_input: str, last_na
         "1. 選最符合玩家主要意圖的行動；一句話包含多個動作時，選最關鍵、最有目的性的那一個。\n"
         "2. target 必須照抄該行動列出的可選對象之一（括號前的部分，例如 npc:某人、self、here）。\n"
         f"3. 玩家只是發呆、自言自語，或想做的事不在清單中，選 {other}，target 選最相關的對象（沒有就選 self）。\n"
-        "4. 對在場人物說話時，依說話內容判斷屬於哪一個行動。\n"
+        "4. 對在場人物說話（提問、打聽、表明心意）時，依說話內容判斷屬於哪一個行動；沒有相符的行動就選 "
+        f"{other}，target 選說話的對象。開口問話不算觀察、檢視類的行動。\n"
         "5. 會消耗金錢、體力等資源的行動，只有玩家明確表示「現在」要付出時才選；"
-        "承諾未來要做的事、免費幫忙，都只算對話。"
+        "承諾未來要做的事、免費幫忙，都只算對話。替自己點東西、付錢給店家，不算請客或送給別人。\n"
+        "6. 「去找某人」「去見某人」沒有說出地點名稱時不是移動：那個人在場就照要對他做的事選，target 選那個人。"
+        "玩家用身分稱呼人物（村長、老闆、鐵匠）時，照【目前情境】裡的人物身分對應到那個人。"
     )
-    rule = 6
+    rule = 7
     if any(r.startswith("slot:") for refs in options.values() for r in refs):
         system += (f"\n{rule}. 玩家想讓時間過去到某個時段（休息到晚上、睡到天亮、等到中午）時，選等待類的行動，"
                    "target 選那個時段（slot:時段）；只是稍等一下就選 here。")
         rule += 1
     ctx = last_narration[-400:] if last_narration else "（故事剛開始）"
-    present = "、".join(state["npcs"][c]["name"] for c in present_npcs(state)) or "無"
+    present = "、".join(state["npcs"][c]["name"] + (f"（{ident}）" if (ident := _identity(scen, state, c)) else "")
+                       for c in present_npcs(state)) or "無"
     user = (f"【目前情境】{time_text(scen, state)}，{scen.locations[state['location']]['name']}，在場人物：{present}\n"
             f"【前情最後一段】{ctx}\n\n【玩家輸入】{player_input}")
 
@@ -146,6 +150,10 @@ def normalize_intent(raw: dict, options: dict, state: dict, other: str) -> tuple
     same_id = [r for r in valid if r.partition(":")[2] == target]   # 模型只寫了 ID、沒寫類別
     if len(same_id) == 1:
         return action, same_id[0], ""
+    if target.startswith(("npc:", "absent:")) and target in options.get(other, []) \
+            and not any(r.startswith(("npc:", "absent:")) for r in valid):
+        # 行動不以人物為對象、模型卻選了人物（「去找村長」判成前往 npc:艾德蒙）：保留對象、改為其他
+        return other, target, f"{action} 不能以 {target!r} 為對象，改為 {other}"
     npcs = [r for r in valid if r.startswith("npc:")]
     if len(npcs) == 1 and not any(r in ("self", "here") for r in valid):
         return action, npcs[0], f"對象 {target!r} 不合法，自動改為唯一在場者"
@@ -212,6 +220,20 @@ def guard_go(scen: Scenario, state: dict, action: str, target: str, text: str,
     keep = next((f"npc:{c}" for c in state.get("focus", []) if f"npc:{c}" in valid), None)
     return other, keep or ("self" if "self" in valid else valid[0]), \
         f"輸入沒有提到目的地「{loc.get('name', lid)}」，不當作移動，改為 {other}"
+
+
+# 「檢視」人物時，輸入其實是在說話：引號、問句或說話的動詞，而且沒有看的動詞（0.11.0 長局：問話常被判成檢視）
+_TALK = re.compile(r"[「『\"“?？]|問|打聽|說|告訴|聊|談|請教|表明|打招呼|商量")
+_LOOK = re.compile(r"看|觀察|打量|端詳|檢查|注視|盯|瞧|環顧")
+
+
+def guard_look(scen: Scenario, action: str, target: str, text: str, options: dict, other: str) -> tuple[str, str, str]:
+    """模型判成「檢視」某個人物，但玩家是在對他說話：改判「其他」、保留那個人（說書人才會寫成對話、照回應推展）。"""
+    act = next((a for a in scen.actions if a["id"] == action), None)
+    if (not act or act.get("builtin") != "look" or not target.startswith(("npc:", "absent:"))
+            or target not in options.get(other, []) or not _TALK.search(text) or _LOOK.search(text)):
+        return action, target, ""
+    return other, target, f"輸入是在對人說話，不當作檢視，改為 {other}"
 
 
 def route_step(scen: Scenario, state: dict, text: str, options: dict) -> tuple[str, str, str] | None:
@@ -459,9 +481,11 @@ def _npc_status_line(scen: Scenario, state: dict, cid: str) -> str:
 
 def build_turn_message(scen: Scenario, state: dict, player_input: str, result: dict,
                        chronicle: str = "", lore: str = "", cards: str = "",
-                       absent_only: set[str] | None = None, foreshadow: str = "", nearby: str = "") -> str:
+                       absent_only: set[str] | None = None, foreshadow: str = "", nearby: str = "",
+                       corrections: list[str] | None = None) -> str:
     """cards：分層時在場人物的完整人物卡。absent_only：容量不足時只列這些不在場人物（None 表示全部）。
-    foreshadow：可以暗示、不可說破的方向與未解伏筆（foreshadow_text）。"""
+    foreshadow：可以暗示、不可說破的方向與未解伏筆（foreshadow_text）。
+    corrections：節檢查找到前面故事和系統狀態對不上的地方（corrections_of），提醒說書人以系統狀態為準。"""
     """本回合的 user 訊息：情境＋大事記＋相關設定（關鍵字）＋玩家輸入＋系統裁定（resolve 之後的狀態）。
     會變動的內容都放在 prompt 尾端，前面的系統設定與歷史才能命中 prompt cache。"""
     if result.get("builtin") == "other":
@@ -531,6 +555,8 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
         + (f"\n【重要經歷（大事記）】\n{chronicle}\n" if chronicle else "")
         + (f"\n【相關設定】\n{lore}\n" if lore else "")
         + (f"\n【可以暗示、不可說破的方向】\n{foreshadow}\n" if foreshadow else "")
+        + ("\n【更正（以系統狀態為準）】前面的故事有這些地方和系統狀態對不上，之後照上面的情境與隨身物品寫，不要沿用：\n"
+           + "\n".join(f"- {c}" for c in corrections) + "\n" if corrections else "")
         + f"\n【玩家輸入】{player_input}\n\n"
         f"【本回合裁定（必須遵守）】\n{verdict}\n{facts}\n\n"
         + (_ending_instruction(result["ending"]) if result.get("ending") else _continue_instruction(scen, state))
@@ -615,7 +641,8 @@ def plain_narration(scen: Scenario, state: dict, result: dict) -> str:
 # === 懸念與伏筆、旁人反應 ===
 
 def _identity(scen: Scenario, state: dict, cid: str) -> str:
-    """不在場人物的身分：簡介的第一個短句（「酒館老闆」），避免說書人編出同名的別人。"""
+    """人物的身分：簡介的第一個短句（「酒館老闆」）。不在場人物列給說書人，避免編出同名的別人；
+    在場人物列給意圖解析，玩家用身分稱呼（「鐵匠」「村長」）時才對得上人。"""
     c = card(scen, state, cid)
     brief = str(c.get("brief") or "").strip()
     if not brief:

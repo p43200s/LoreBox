@@ -87,6 +87,15 @@ def threads_of(sections: list[dict]) -> list[str]:
     return list(sections[-1].get("threads") or []) if sections else []
 
 
+def corrections_of(sections: list[dict]) -> list[str]:
+    """最後一節的節檢查找到「故事和系統狀態對不上」的地方（review.errors），放進之後幾回合的說書人訊息，
+    直到下一節為止（說書人才知道要照系統狀態寫，不會沿用錯的內容）。"""
+    if not sections:
+        return []
+    errs = (sections[-1].get("review") or {}).get("errors") or []
+    return [str(e).strip() for e in errs if isinstance(e, str) and str(e).strip()][:3]
+
+
 def section_title(scen: Scenario, number: int, last_turn: dict) -> str:
     """節標題：「第 3 節・第二天傍晚・橡木酒館」（這一節最後一回合結束時的時間與地點）。"""
     st = last_turn.get("state")

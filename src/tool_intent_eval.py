@@ -58,7 +58,7 @@ def collect(save: Path, path: Path = CASES) -> int:
 def check(port: int, path: Path = CASES) -> tuple[int, int, list[str]]:
     """重跑已標記的案例，回傳 (答對, 總數, 錯誤說明)。"""
     from eng_llm import LLMClient
-    from game_prompts import build_intent_request, normalize_intent, other_action_id
+    from game_prompts import build_intent_request, guard_go, guard_look, normalize_intent, other_action_id
     from game_scenario import load_scenario
     import game_create as create
     llm = LLMClient(port)
@@ -76,7 +76,12 @@ def check(port: int, path: Path = CASES) -> tuple[int, int, list[str]]:
         create.sync(scen, state)
         msgs, schema, options = build_intent_request(scen, state, c["input"], c.get("last", ""))
         raw = llm.complete_json(msgs, schema, cfg["sampling"]["intent"])
-        action, target, _ = normalize_intent(raw, options, state, other_action_id(scen))
+        other = other_action_id(scen)
+        action, target, note = normalize_intent(raw, options, state, other)
+        if not note:   # 和遊戲裡一樣，解析後再做程式檢查（不含先走一站：那要看地圖，不是意圖本身）
+            action, target, note = guard_go(scen, state, action, target, c["input"], options, other)
+        if not note:
+            action, target, note = guard_look(scen, action, target, c["input"], options, other)
         total += 1
         if action == want.get("action") and target == want.get("target"):
             right += 1

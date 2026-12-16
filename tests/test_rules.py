@@ -368,6 +368,35 @@ class GameFlowTests(unittest.TestCase):
         self.assertEqual(n({"action": "喝酒請客", "target": "none"}), ("喝酒請客", "npc:莉莉絲"))     # 唯一在場者
         self.assertEqual(n({"action": "檢視", "target": "?"}), ("檢視", "self"))
         self.assertEqual(n({"action": "飛", "target": "self"}), ("其他", "self"))
+        # 0.11.1：不以人物為對象的行動選了人物（「去找村長」判成前往 npc:艾德蒙）：改為其他、保留那個人
+        go = {"前往": ["exit:神殿"], "其他": ["self", "npc:艾德蒙"]}
+        self.assertEqual(normalize_intent({"action": "前往", "target": "npc:艾德蒙"}, go, self.state, "其他")[:2],
+                         ("其他", "npc:艾德蒙"))
+        self.assertEqual(normalize_intent({"action": "前往", "target": "npc:霍格"}, go, self.state, "其他")[:2],
+                         ("前往", "exit:神殿"))                                      # 不在其他的清單裡：照舊
+
+    def test_guard_look_talk(self):
+        """0.11.1：判成「檢視」人物、輸入卻是在說話（引號、問句、問／打聽），改判其他並保留那個人；有看的動詞時照舊。"""
+        from game_prompts import guard_look
+        options = {"檢視": ["self", "npc:艾德蒙", "item:金幣"], "其他": ["self", "npc:艾德蒙", "item:金幣"]}
+        g = lambda text, target="npc:艾德蒙": guard_look(self.scen, "檢視", target, text, options, "其他")[:2]   # noqa: E731
+        self.assertEqual(g("「村長，關於伊格尼斯，你知道些什麼弱點嗎？」"), ("其他", "npc:艾德蒙"))
+        self.assertEqual(g("問村長需要什麼"), ("其他", "npc:艾德蒙"))
+        self.assertEqual(g("仔細看看村長"), ("檢視", "npc:艾德蒙"))
+        self.assertEqual(g("跟村長打招呼，看看他的表情"), ("檢視", "npc:艾德蒙"))   # 有看的動詞
+        self.assertEqual(g("問問這金幣哪來的", "item:金幣"), ("檢視", "item:金幣"))  # 對象不是人物
+        self.assertEqual(guard_look(self.scen, "其他", "npc:艾德蒙", "問村長", options, "其他")[:2], ("其他", "npc:艾德蒙"))
+
+    def test_intent_request_rules_and_identity(self):
+        """0.11.1：意圖解析看得到在場人物的身分（玩家說「鐵匠」「村長」），規則寫明問話、找人、替自己點東西怎麼判。"""
+        self.state["location"] = "黑鐵鍛造坊"
+        for c, npc in self.state["npcs"].items():
+            npc["location"] = "黑鐵鍛造坊" if c == "巴林" else npc["location"]
+        msgs, _, _ = build_intent_request(self.scen, self.state, "幫鐵匠搬運礦石", "")
+        self.assertRegex(msgs[1]["content"], r"在場人物：[^\n]*巴林（[^）]*矮人")
+        self.assertIn("開口問話不算觀察", msgs[0]["content"])
+        self.assertIn("「去找某人」", msgs[0]["content"])
+        self.assertIn("替自己點東西", msgs[0]["content"])
 
     def test_route_step(self):
         """0.11.0：要去不相鄰的地點時先走第一站（神殿只通廣場：去鍛造坊、回酒館都先到廣場）；沒提到地點、有歧義時不動。"""
