@@ -109,10 +109,12 @@ const LB = (() => {
       clearTimeout(p.timer);
       return Promise.resolve().then(() => p.fn(opts));
     }
+    // 計時器與換檔時自動執行：沒有人等這個 Promise，失敗只記在主控台（fn 自己負責顯示錯誤）
+    const autoFlush = () => flush().catch((e) => console.error(e));
     function later(key, fn, wait = delay) {
-      if (pending && pending.key !== key) flush();
+      if (pending && pending.key !== key) autoFlush();
       if (pending) clearTimeout(pending.timer);
-      pending = { key, fn, timer: setTimeout(flush, wait) };
+      pending = { key, fn, timer: setTimeout(autoFlush, wait) };
     }
     const s = { later, flush, busy: () => !!pending, key: () => pending?.key };
     savers.push(s);

@@ -1191,7 +1191,7 @@ async function runStream(path, body, div) {
   closeRelay();
   setBusy(false);
   if (failed) {
-    await refresh(true);  // 回合不成立：以伺服器狀態重畫
+    await refresh(true).catch((e) => notice(e.message));  // 回合不成立：以伺服器狀態重畫（連不上時只提示）
     if (cancelled) notice(path === "/api/reroll" ? "已取消重寫，保留原本的敘事。" : "已取消這一回合。");
   } else {
     renderSide();
@@ -1724,7 +1724,7 @@ function onKey(e) {
     if (dialogOpen) return;   // 對話框自己會關
     if ($("#menu-pop") && !$("#menu-pop").hidden) return closeMenu();
     if (pending) return setPending(null);
-    if (busy && !$("#btn-stop").hidden) { e.preventDefault(); api("/api/stop", {}); }
+    if (busy && !$("#btn-stop").hidden) { e.preventDefault(); stopTurn(); }
     return;
   }
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -1744,9 +1744,14 @@ function onKey(e) {
   if (!btn.disabled && !btn.hidden) btn.click();
 }
 
+// 停止目前的回合（連線失敗時提示，不留下未處理的 Promise）
+function stopTurn() {
+  api("/api/stop", {}).catch((e) => notice(e.message));
+}
+
 function bind() {
   $("#btn-send").onclick = () => submit({});
-  $("#btn-stop").onclick = () => api("/api/stop", {});
+  $("#btn-stop").onclick = stopTurn;
   $("#btn-reroll").onclick = reroll;
   $("#btn-undo").onclick = () => simple("/api/undo");
   $("#btn-redo").onclick = () => simple("/api/redo");

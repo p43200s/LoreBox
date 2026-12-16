@@ -59,6 +59,9 @@ button.del { color: var(--bad); }
   --job-bg: #fbf6ec;
   --job-done: #eef5ef;
   --job-failed: #f8eceb;
+  --group-attrs: #c9a46b;
+  --group-skills: #7fa6c9;
+  --group-status: #c98a7f;
 }
 
 html[data-theme="dark"] {
@@ -103,6 +106,9 @@ html[data-theme="dark"] {
   --job-bg: #2d2a24;
   --job-done: #23342a;
   --job-failed: #3d2727;
+  --group-attrs: #9c7d4c;
+  --group-skills: #5b7d9c;
+  --group-status: #9c665c;
 }
 
 /* 介面字型大小：整頁等比例縮放（基準 14px）。百分比高度在縮放下仍以視窗為準，不必另外換算 */
@@ -421,7 +427,7 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop #subtabs { margin: -4px 0 12px; }
 #scr-workshop #subtabs .subrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
 #scr-workshop #subtabs .subtab { border-radius: 14px; padding: 2px 12px; background: none; }
-#scr-workshop #subtabs .subtab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+#scr-workshop #subtabs .subtab.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 #scr-workshop #subtabs .subtab.invalid::after { content: "●"; color: var(--bad); font-size: 9px; margin-left: 4px; vertical-align: top; }
 #scr-workshop #subtabs .subops { margin-left: auto; display: flex; gap: 4px; }
 #scr-workshop #subtabs .subrow2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
@@ -545,9 +551,9 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop .table.sheet tr > :nth-child(1) { position: sticky; left: 0; width: 34px; min-width: 34px; background: var(--panel); z-index: 1; }
 #scr-workshop .table.sheet tr > :nth-child(2) { position: sticky; left: 34px; background: var(--panel); z-index: 1; }
 #scr-workshop .table.sheet th { white-space: nowrap; border-bottom: 2px solid var(--line); }
-#scr-workshop .table.sheet th.g-attrs { border-bottom-color: #c9a46b; }
-#scr-workshop .table.sheet th.g-skills { border-bottom-color: #7fa6c9; }
-#scr-workshop .table.sheet th.g-status { border-bottom-color: #c98a7f; }
+#scr-workshop .table.sheet th.g-attrs { border-bottom-color: var(--group-attrs); }
+#scr-workshop .table.sheet th.g-skills { border-bottom-color: var(--group-skills); }
+#scr-workshop .table.sheet th.g-status { border-bottom-color: var(--group-status); }
 #scr-workshop .table.sheet input[type=number] { width: 100%; }
 #scr-workshop .table.sheet input::placeholder { color: var(--placeholder); }
 #scr-workshop textarea.json { width: 100%; min-height: 60vh; padding: 8px; border: 1px solid var(--line); border-radius: 4px; resize: vertical; }

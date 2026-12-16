@@ -1,7 +1,7 @@
 ### LoreBox
 本地 LLM 說書人＋程式碼數值計算的互動敘事遊戲。
 **核心原則：數值與規則由程式碼計算，LLM 只負責理解玩家意圖與撰寫故事。**
-目前版本：**V0.11.0**（以 `src\app.json` 為準）
+目前版本：**V0.11.1**（以 `src\app.json` 為準）
 **單一事實來源**：遊戲名稱與版本的唯一來源是 `src\app.json`。後端程式（`src/sys_appinfo.py`）、網頁介面（伺服器輸出 HTML 時代入 `{{APP_NAME}}`、`{{APP_VERSION}}`、`{{APP_TITLE}}`）、批次檔（`src\tool_ensure_python.bat` 設定 `LB_TITLE`）與存檔紀錄（`app_version`）皆由此讀取，調整版本號只需修改此檔案。
 
 ---
