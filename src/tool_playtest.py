@@ -116,10 +116,17 @@ def check_turn(rec: dict, scen_info: dict, history: list[dict]) -> dict:
             named = [c for n, c in scen_info["cards"].items() if n in sent]
             if pos >= 0 and not any(m.group(1) in c for c in named):
                 out.setdefault("外貌", []).append(f"{name}：{m.group(0)}")
-    # 對話：這回合以人物為對象時，對方說的話全是問句（不給答案）
-    quotes = [q[1:-1] for q in QUOTE.findall(text)]
-    if rec.get("target_kind") == "npc" and quotes:
-        npc_q = [q for q in quotes if q.strip()]
+    # 對話：這回合以人物為對象時，對方說的話全是問句（不給答案）。只算對方的台詞：引號前 24 字內
+    # （不越過上一句台詞）最接近的名字是對方才算（同 game_prompts.last_words），主角或旁人的問句不算（0.12.0）
+    who = rec.get("target_name") or ""
+    if rec.get("target_kind") == "npc" and who:
+        npc_q, prev = [], 0
+        for m in QUOTE.finditer(text):
+            lead = text[max(prev, m.start() - 24):m.start()]
+            near = max(((lead.rfind(n), n) for n in scen_info["cards"] if n in lead), default=(-1, ""))[1]
+            if near == who and m.group(0)[1:-1].strip():   # 引號前最接近的名字是對方（「亞瑟對艾拉說」不算艾拉的）
+                npc_q.append(m.group(0)[1:-1])
+            prev = m.end()
         if npc_q and all(q.rstrip().endswith(("？", "?")) for q in npc_q[-2:]):
             out["反問"] = npc_q[-1][-25:]
     if DEFLECT_WORDS.search(text):
@@ -247,7 +254,21 @@ def run_world(sid: str, llm, cfg: dict, folder: Path, turns: int) -> list[dict]:
     return recs
 
 
+def runs_of(folder: Path) -> list[Path]:
+    """--repeat 的每一次在 run1、run2…；只跑一次時就是資料夾本身。"""
+    runs = sorted((p for p in folder.glob("run*") if p.is_dir()), key=lambda p: int(p.name[3:] or 0))
+    return runs or [folder]
+
+
 def rescan(folder: Path) -> None:
+    runs = runs_of(folder)
+    if runs != [folder]:
+        write_aggregate(folder, [rescan_one(r) for r in runs])
+        return
+    rescan_one(folder)
+
+
+def rescan_one(folder: Path) -> list[dict]:
     from game_scenario import load_scenario
     out = []
     for sid in SCRIPTS:
@@ -263,6 +284,28 @@ def rescan(folder: Path) -> None:
             recs.append(rec)
         out.append(write_report(folder, name, recs))
     write_summary(folder, out)
+    return out
+
+
+def write_aggregate(folder: Path, runs: list[list[dict]]) -> None:
+    """多次實測的平均（每個世界每項檢查的平均、最小、最大），寫到 summary.txt／summary.json。"""
+    by: dict[str, list[dict]] = {}
+    for sums in runs:
+        for s in sums:
+            by.setdefault(s["world"], []).append(s)
+    lines, data = [f"共 {len(runs)} 次（平均〔最小～最大〕）"], {}
+    for world, ss in by.items():
+        row = {k: [s["counts"][k] for s in ss] for k in KEYS}
+        dr = [s["deflect_rate"] for s in ss]
+        data[world] = {"runs": len(ss), "counts": {k: statistics.mean(v) for k, v in row.items()},
+                       "deflect_rate": statistics.mean(dr), "turns": statistics.mean(s["turns"] for s in ss)}
+        lines.append(f"{world}：{data[world]['turns']:.0f} 回合、反問比例 {data[world]['deflect_rate']:.0%}")
+        lines.append("  " + "、".join(f"{k} {statistics.mean(v):.1f}〔{min(v)}～{max(v)}〕" for k, v in row.items()))
+    total = {k: sum(d["counts"][k] for d in data.values()) for k in KEYS}
+    lines.append("合計（每次平均）：" + "、".join(f"{k} {v:.1f}" for k, v in total.items()) + f"，共 {sum(total.values()):.1f}")
+    (folder / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (folder / "summary.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    print("\n".join(lines))
 
 
 def write_summary(folder: Path, sums: list[dict]) -> None:
@@ -286,6 +329,7 @@ def main() -> int:
     ap.add_argument("--model", default=DEFAULT_MODEL, help="bin\\models 裡的模型檔")
     ap.add_argument("--tag", default="", help="報告資料夾名稱的後綴")
     ap.add_argument("--rescan", default="", help="只對既有的報告資料夾重跑檢查")
+    ap.add_argument("--repeat", type=int, default=1, help="每個世界跑幾次（放在 run1、run2…，summary 取平均）")
     a = ap.parse_args()
     if a.rescan:
         rescan(Path(a.rescan))
@@ -299,14 +343,21 @@ def main() -> int:
     srv.start()
     try:
         llm = LLMClient(a.port)
-        sums = []
-        for sid in SCRIPTS:
-            if a.worlds and sid.split(".")[0] not in a.worlds:
-                continue
-            print(f"== {sid}", flush=True)
-            recs = run_world(sid, llm, cfg, folder, a.turns)
-            sums.append(write_report(folder, sid.split(".")[0], recs))
-        write_summary(folder, sums)
+        runs = []
+        for i in range(max(1, a.repeat)):
+            sub = folder / f"run{i + 1}" if a.repeat > 1 else folder
+            sub.mkdir(parents=True, exist_ok=True)
+            sums = []
+            for sid in SCRIPTS:
+                if a.worlds and sid.split(".")[0] not in a.worlds:
+                    continue
+                print(f"== {sid}" + (f"（第 {i + 1} 次）" if a.repeat > 1 else ""), flush=True)
+                recs = run_world(sid, llm, cfg, sub, a.turns)
+                sums.append(write_report(sub, sid.split(".")[0], recs))
+            write_summary(sub, sums)
+            runs.append(sums)
+        if a.repeat > 1:
+            write_aggregate(folder, runs)
     finally:
         srv.stop()
     print(f"報告：{folder}")

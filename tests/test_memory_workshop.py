@@ -226,6 +226,60 @@ class WorkshopTests(unittest.TestCase):
         with self.assertRaises(workshop.WorkshopError):
             ws_refs.remove(self.data, W, "character", "莉莉絲", "retarget", "沒有這個人")
 
+    def test_refs_by_kind(self):
+        """0.12.0：人物和物品同 ID 時，改 ID 只改到同種類的引用（物品表、背包的鍵不會跟著人物改）。"""
+        import ws_refs
+        items = workshop.read(self.data, W, "items.json")["data"] + [{"id": "巴林", "name": "巴林像"}]
+        workshop.write(self.data, W, "items.json", items)
+        scn = "scn_集結啟程.json"
+        meta = workshop.read(self.data, W, scn)["data"]
+        meta["start"]["items"]["巴林"] = 1
+        workshop.write(self.data, W, scn, meta)
+        prev = ws_refs.rename(self.data, W, "character", "巴林", "老巴林")
+        self.assertFalse([h for h in prev["changes"] if h["file"] in ("items.json", scn) and "items" in h["where"]], prev["changes"])
+        ws_refs.rename(self.data, W, "character", "巴林", "老巴林", apply=True)
+        self.assertIn("巴林", [x.get("id") for x in workshop.read(self.data, W, "items.json")["data"]])
+        self.assertIn("巴林", workshop.read(self.data, W, scn)["data"]["start"]["items"])
+        self.assertIn("npcs.老巴林.alive", (self.wdir / "scn_集結啟程__quests.json").read_text(encoding="utf-8"))
+        ws_refs.rename(self.data, W, "item", "巴林", "巴林像", apply=True)
+        self.assertEqual(workshop.read(self.data, W, scn)["data"]["start"]["items"].get("巴林像"), 1)
+        self.assertTrue((self.wdir / "chr_老巴林.json").exists())
+        self.assertTrue(workshop.validate(self.data, W)["ok"], workshop.validate(self.data, W)["errors"])
+        # 推不出種類的運算式字串常數（target == 'X'）也列出，標成需要確認
+        spans = ws_refs._spans("target == '巴林' and npc.id == '巴林'", "巴林")
+        self.assertEqual([k for *_, k in spans], [None, "character"])
+        self.assertEqual([k for *_, k in ws_refs._spans("inv.金幣 > 0 and location == '金幣'", "金幣")], ["item", "location"])
+
+    def test_delete_item(self):
+        """0.12.0：刪除物品時，物品表的那一筆一起拿掉；引用可以一併移除、改指向其他物品，或保留。"""
+        import ws_refs
+        names = lambda: [x.get("id") or x.get("name") for x in workshop.read(self.data, W, "items.json")["data"]]
+        res = ws_refs.remove(self.data, W, "item", "精鋼長劍", "strip")
+        self.assertTrue(any(h["file"] == "chr_巴林.json" and h.get("drop") for h in res["changes"]), res["changes"])
+        self.assertFalse(any(h["file"] == "items.json" for h in res["changes"]))   # 自己的那一筆不算引用
+        ws_refs.remove(self.data, W, "item", "精鋼長劍", "strip", apply=True)
+        self.assertNotIn("精鋼長劍", names())
+        self.assertNotIn("精鋼長劍", (self.wdir / "chr_巴林.json").read_text(encoding="utf-8").split("desc")[0])
+        self.assertEqual([h for h in ws_refs.find(self.data, W, "精鋼長劍", kind="item") if h["how"] != "text"], [])
+        # 改指向：開場的背包合併數量（對象的鍵排在後面也一樣相加）
+        scn = "scn_集結啟程.json"
+        meta = workshop.read(self.data, W, scn)["data"]
+        meta["start"]["items"]["聖水"] = 2
+        workshop.write(self.data, W, scn, meta)
+        before = meta["start"]["items"]
+        ws_refs.remove(self.data, W, "item", "治療藥水", "retarget", "聖水", apply=True)
+        after = workshop.read(self.data, W, scn)["data"]["start"]["items"]
+        self.assertEqual(after, {"聖水": before["聖水"] + before["治療藥水"], "金幣": before["金幣"]})
+        self.assertNotIn("治療藥水", names())
+        with self.assertRaises(workshop.WorkshopError):
+            ws_refs.remove(self.data, W, "item", "聖水", "retarget", "治療藥水")   # 已經刪掉了
+        self.assertTrue(workshop.validate(self.data, W)["ok"], workshop.validate(self.data, W)["errors"])
+        # 保留引用：只拿掉物品表的那一筆，驗證會列出還在用它的地方
+        self.assertEqual(ws_refs.delete_item(self.data, W, "金幣"), ["items.json"])
+        self.assertNotIn("金幣", names())
+        self.assertFalse(workshop.validate(self.data, W)["ok"])
+        self.assertEqual(ws_refs.kind_of("items.json", {"kind": "item", "id": "x"}), ("item", "x"))
+
     def test_create_from_card(self):
         """0.11.0：人物卡另存成世界的人物檔；同世界帶數值，ID 撞名加 _2。"""
         import game_cards

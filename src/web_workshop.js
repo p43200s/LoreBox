@@ -511,7 +511,8 @@ const Forms = (() => {
           b.onclick = () => { fn(); commit(); render(); };
           ops.append(b);
         };
-        if (!f.fixed) mkOp("✕", "del", "刪除這一列", false, () => rows.splice(i, 1));
+        // onDelete（物品表，0.12.0）：回傳 true 表示交給它處理（刪除前選擇怎麼處理引用），否則直接刪掉這一列
+        if (!f.fixed) mkOp("✕", "del", "刪除這一列", false, () => { if (!f.onDelete?.(row)) rows.splice(i, 1); });
         mkOp("↑", "", "上移", i === 0, () => { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; });
         mkOp("↓", "", "下移", i === rows.length - 1, () => { [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]]; });
         if (ops0) tr.append(ops);
@@ -1333,7 +1334,7 @@ const Editors = (() => {
     title: "物品", folder: "items.json",
     sheet: (ctx) => {
       const extra = customFields(ctx, "item", "自訂欄位").filter((f) => f.type !== "section");
-      return { addText: "＋ 新增物品", blank: uniqueName("新物品"), note: "運算式用 inv.<ID> 讀取持有數量；同 ID 的劇本物品會取代世界物品。",
+      return { addText: "＋ 新增物品", blank: uniqueName("新物品"), onDelete: ctx.deleteItem, note: "運算式用 inv.<ID> 讀取持有數量；同 ID 的劇本物品會取代世界物品。",
         columns: [
           { key: "name", label: "名稱", width: "16%", optional: false },
           { key: "id", label: "ID（選填）", width: "13%", placeholder: "從名稱產生", title: "空白時從名稱產生；改已經在用的 ID 請按「改 ID」，才會一起改用到它的地方" },
@@ -3121,7 +3122,7 @@ function renderMap(d, body) {
 // 用表格編輯的清單（物品、關鍵字）：檔案是陣列，包成 {list: […]} 給表格
 function renderListSheet(d, body, def) {
   const ctx = context(d);
-  if (d.list === "items") ctx.renameItem = renameItem;
+  if (d.list === "items") Object.assign(ctx, { renameItem, deleteItem });
   Editors.setNames(ctx);
   const cfg = def.sheet(ctx);
   const holder = { list: d.work };
@@ -3587,6 +3588,25 @@ async function renameItem(row) {
   showValidation(r.validation);
 }
 
+// 物品表格的 ✕（0.12.0）：有名稱或 ID 的物品先存檔，再選擇怎麼處理用到它的地方；刪好後重新讀取這份清單。
+// 回傳 false（還沒有名稱的空白列）時表格直接刪掉那一列
+function deleteItem(row) {
+  const d = S.doc;
+  const id = row.id || makeId(row.name);
+  if (!id) return false;
+  (async () => {
+    await saver.flush();
+    const others = (d.work || []).map((x) => ({ id: x.id || makeId(x.name), name: x.name })).filter((x) => x.id && x.id !== id);
+    const r = await Refs.remove(d.path, row.name || id, { kind: "item", id, others });
+    if (!r) return;
+    S.hist.delete(histKey(d));
+    await loadWorlds();
+    await openDoc({ ...d, work: null });
+    showValidation(r.validation);
+  })().catch((e) => alert(e.message));
+  return true;
+}
+
 // 改目前人物或地點的 ID；改好後打開改名後的檔案
 async function renameId() {
   const d = S.doc;
@@ -3616,11 +3636,13 @@ const Refs = (() => {
     for (const h of res.changes || []) {
       const li = el("li", "", `${h.file} › ${h.where}`);
       li.append(el("span", "how", h.drop ? "整列移除" : HOW[h.how] || h.how));   // drop：出口、商店的一列、任務階段
+      if (h.unsure) li.append(el("span", "how unsure", "需要確認"));   // 0.12.0：推不出指向哪一種對象
       ul.append(li);
     }
     for (const h of res.manual || []) {
       const li = el("li", "manual", `${h.file} › ${h.where}：`);
       li.append(el("code", "", h.text || ""), el("span", "how", "需手動修改"));
+      if (h.unsure) li.append(el("span", "how unsure", "需要確認"));
       ul.append(li);
     }
     const n = (res.changes || []).length, t = (res.text || []).length;
@@ -3648,10 +3670,12 @@ const Refs = (() => {
     return new Promise((res) => { done = (v) => { done = null; res(v); }; });
   }
 
-  // 刪除：回傳 delete 的結果（含 validation），取消時 null
-  async function remove(path, name) {
-    const kind = kindOf(path), id = entityId(path);
-    const others = (kind === "character" ? curWorld().characters : curWorld().locations).filter((e) => e.id !== id);
+  // 刪除：回傳 delete 的結果（含 validation），取消時 null。
+  // ent：沒有自己檔案的對象（物品）給 {kind, id, others: 可以改指向的對象}
+  async function remove(path, name, ent) {
+    const kind = ent ? ent.kind : kindOf(path), id = ent ? ent.id : entityId(path);
+    const others = ent ? ent.others : (kind === "character" ? curWorld().characters : curWorld().locations).filter((e) => e.id !== id);
+    const who = ent ? { kind: ent.kind, id: ent.id } : {};
     const sel = $("#refs-target");
     sel.replaceChildren(...others.map((e) => { const o = el("option", "", e.name && e.name !== e.id ? `${e.name}（${e.id}）` : e.id); o.value = e.id; return o; }));
     $("#refs-mode").value = "strip";
@@ -3662,7 +3686,7 @@ const Refs = (() => {
       error("");
       const my = ++seq;
       try {
-        const res = await api("/api/workshop/refs_preview", { world: S.world, path, mode: mode === "keep" ? "strip" : mode, target: sel.value });
+        const res = await api("/api/workshop/refs_preview", { world: S.world, path, ...who, mode: mode === "keep" ? "strip" : mode, target: sel.value });
         if (my !== seq) return;   // 之後又改了選項：只顯示最後一次的預覽
         if (mode === "keep") list({ text: res.text, changes: [], manual: [...res.changes, ...res.manual] }, "引用不會修改，之後驗證會列出問題。");
         else list(res, mode === "retarget" ? `原本指向「${id}」的地方會改成「${sel.value}」。` : "");
@@ -3678,7 +3702,7 @@ const Refs = (() => {
     $("#refs-ok").onclick = async () => {
       const mode = $("#refs-mode").value;
       try {
-        const r = await api("/api/workshop/delete", { world: S.world, path, ...(mode === "keep" ? {} : { refs: mode, target: sel.value }) });
+        const r = await api("/api/workshop/delete", { world: S.world, path, ...who, ...(mode === "keep" ? {} : { refs: mode, target: sel.value }) });
         const f = done;
         done = null;
         $("#dlg-refs").close();

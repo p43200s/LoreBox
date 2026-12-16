@@ -234,6 +234,14 @@ class ExampleWorldTests(unittest.TestCase):
                 workshop.delete(data, wid, next(p.name for p in (data / "worlds" / wid).glob(f"loc_{loc}.json")))
                 v = workshop.validate(data, wid)
                 self.assertTrue(v["ok"], (loc, v["errors"]))
+                # 0.12.0：刪除一個不是貨幣的物品並一併移除引用
+                scen = load_scenario(data, sid)
+                money = scen.trade["currency"]
+                item = next((i for i in sorted(it["id"] for it in scen.items) if i != money), None)
+                if item:
+                    ws_refs.remove(data, wid, "item", item, "strip", apply=True)
+                    v = workshop.validate(data, wid)
+                    self.assertTrue(v["ok"], (item, v["errors"]))
                 g = Game(load_scenario(data, sid), None, config())
                 play(g, random.Random(5), 5)
                 z = workshop.export_world(data, wid, _paths.temp_dir(self))

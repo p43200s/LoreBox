@@ -1319,7 +1319,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(home)
         world, rel = str(body.get("world") or ""), str(body.get("path") or "")   # 型別錯的一律當字串（0.11.2）
         if name == "refs_preview":
-            kind, eid = ws_refs.kind_of(rel)
+            kind, eid = ws_refs.kind_of(rel, body)
             return self.send_json(ws_refs.remove(DATA, world, kind, eid, str(body.get("mode") or ""),
                                                  str(body.get("target") or "")))
         apply = name != "rename_id" or bool(body.get("apply"))
@@ -1338,10 +1338,14 @@ class Handler(BaseHTTPRequestHandler):
             log(f"工坊：AI 地點 {world}/{rel}")
             return self.send_json({"ok": True, "world": world, "paths": made, "validation": workshop.validate(DATA, world)})
         elif name == "delete":
+            item = body.get("kind") == "item"   # 0.12.0：物品沒有自己的檔案，從物品清單拿掉那一筆
             if body.get("refs") in ("strip", "retarget"):
-                kind, eid = ws_refs.kind_of(rel)
+                kind, eid = ws_refs.kind_of(rel, body)
                 ws_refs.remove(DATA, world, kind, eid, body["refs"], str(body.get("target") or ""), apply=True)
-            workshop.delete(DATA, world, rel)
+            elif item:
+                ws_refs.delete_item(DATA, world, ws_refs.kind_of(rel, body)[1])
+            if not item:
+                workshop.delete(DATA, world, rel)
         elif name == "create_from_card":
             p = CARDS / str(body.get("file") or "")
             if not p.is_file() or p.resolve().parent != CARDS.resolve():

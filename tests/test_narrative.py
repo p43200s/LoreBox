@@ -638,13 +638,16 @@ class SectionTests(unittest.TestCase):
     def test_playtest_checks(self):
         import tool_playtest as pt
         info = {"person": "third", "cards": {"艾拉": "銀白長髮，紫色眼眸"}}
-        bad = {"narration": "艾拉那雙碧綠的眼眸看著他，「你呢？」}}_{你打算怎麼做？", "target_kind": "npc", "deltas": []}
+        bad = {"narration": "艾拉那雙碧綠的眼眸看著他，「你呢？」}}_{你打算怎麼做？", "target_kind": "npc", "target_name": "艾拉", "deltas": []}
         got = pt.check_turn(bad, info, [])
         for key in ("問玩家", "人稱", "亂碼", "外貌", "反問"):
             self.assertIn(key, got)
         good = {"narration": "艾拉撥開銀白長髮，低聲說：「橋斷了，往北繞。」", "target_kind": "npc", "deltas": []}
         self.assertEqual(pt.check_turn(good, info, []), {})
         self.assertIn("截斷", pt.check_turn({"narration": "她轉身走向"}, info, []))
+        mine = {"narration": "亞瑟問：「妳知道路嗎？」艾拉點頭說：「往北走，過了橋就是。」", "target_kind": "npc",
+                "target_name": "艾拉", "deltas": []}
+        self.assertNotIn("反問", pt.check_turn(mine, info, []))   # 主角的問句不算（0.12.0）
 
     def test_manual_relay_section(self):
         g = self.game
