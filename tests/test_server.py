@@ -59,6 +59,62 @@ class ServerTests(unittest.TestCase):
         cls.srv = AppServer("--offline", "--port", "8790", "--config", str(cls.cfg), env=env,
                             log=_paths.OUT / "test_server.log")
 
+    def test_api_garbage_input(self):
+        """0.11.2：每個遊戲 API 收到格式錯誤的內容（不是物件、型別錯、超長、不存在的對象、壞掉的 JSON）都回乾淨的
+        錯誤（4xx），不能是 500，伺服器之後照常運作、不卡鎖。會改玩家資料夾或開外部程式的 API 不列入。"""
+        import urllib.request
+        self.srv.api("/api/new", {"scenario": _paths.SID})
+        game = ["turn", "reroll", "undo", "redo", "summon", "summon_cancel", "send_off", "send_off_cancel", "order",
+                "order_cancel", "quest_accept", "quest_accept_cancel", "quest_abandon", "quest_abandon_cancel", "create",
+                "created_remove", "card", "card_blank", "card_import", "export", "suggest", "generate", "load", "new",
+                "relay", "relay_reset", "heartbeat", "debug"]
+        shop = ["workshop/refs_preview", "workshop/file", "workshop/create", "workshop/rename_id", "workshop/order",
+                "workshop/delete"]
+        long = "長" * 5000
+        bodies = [[], "字串", 123, None, {"action": 123, "target": []}, {"action": "不存在", "target": "npc:不存在"},
+                  {"npc": {"a": 1}, "reason": ["x"]}, {"npc": long, "reason": long}, {"qid": 5}, {"id": None},
+                  {"kind": "character", "fields": []}, {"kind": "character", "fields": {"name": 5}},
+                  {"kind": "不存在", "fields": {"name": "x"}}, {"scenario": 5}, {"scenario": "不存在.不存在"},
+                  {"name": "../../x"}, {"text": 5, "id": []}, {"world": "__不存在的世界__", "path": "../../x.json"},
+                  {"world": 5, "path": None, "data": "x"}, {"move": 5, "target": {}}, {"cid": [], "values": "x"}]
+        bad = []
+
+        def post(path, raw: bytes):
+            req = urllib.request.Request(self.srv.url.rstrip("/") + "/api/" + path, data=raw,
+                                         headers={"Content-Type": "application/json", "X-LoreBox": "1"})
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    r.read()
+                    return r.status, ""
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode("utf-8", errors="replace")[:200]
+        for path in game + shop:
+            for b in bodies:
+                code, text = post(path, json.dumps(b, ensure_ascii=False).encode("utf-8"))
+                if code >= 500:
+                    bad.append(f"{path} {json.dumps(b, ensure_ascii=False)[:60]} → {code} {text}")
+            code, text = post(path, b"{not json")
+            if code >= 500:
+                bad.append(f"{path} 壞掉的 JSON → {code} {text}")
+        q = urllib.parse.quote
+        for path in ["turns?before=abc", "turns?before=-5", "turns?before=99999", "card?id=", f"card?id={q('不存在')}",
+                     f"card?id={q('../x')}", f"card_blank?scenario={q('不存在.劇本')}", "card_blank",
+                     f"workshop/file?world={q('../..')}&path={q('../x.json')}", "workshop/file?world=&path=",
+                     f"workshop/files?world={q(_paths.WORLD)}&paths={q('../a,,b')}", "workshop/validate?world=",
+                     f"workshop/refs?world={q(_paths.WORLD)}&path={q('不存在.json')}", "workshop/names?world=",
+                     f"workshop/check_expr?src={q('(((')}&template=x", f"workshop/check_expr?src={q(long[:2000])}"]:
+            try:
+                with urllib.request.urlopen(urllib.request.Request(
+                        self.srv.url.rstrip("/") + "/api/" + path, headers={"X-LoreBox": "1"}), timeout=30) as r:
+                    r.read()
+            except urllib.error.HTTPError as e:
+                if e.code >= 500:
+                    bad.append(f"GET {path} → {e.code} {e.read().decode('utf-8', errors='replace')[:200]}")
+        self.assertEqual(bad, [], "\n".join(bad[:30]))
+        self.srv.api("/api/new", {"scenario": _paths.SID})                 # 沒有卡住鎖
+        self.assertTrue(self.srv.api("/api/turn", {"action": "等待", "target": "here"}))
+        self.assertTrue(self.srv.api(f"/api/workshop/validate?world={urllib.parse.quote(_paths.WORLD)}")["ok"])
+
     def test_story_pages(self):
         """故事很長時 /api/state 只帶最後 STORY_PAGE 回合，更早的用 /api/turns 往前載入。"""
         import app

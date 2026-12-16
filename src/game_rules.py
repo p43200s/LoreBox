@@ -294,9 +294,22 @@ def target_options(scen: Scenario, state: dict, action: dict) -> list[str]:
             if r not in refs:
                 refs.append(r)
     refs = [r for r in refs if _skill_ok(scen, state, action, r) and _requires_ok(scen, state, action, r)]
+    leaving = {s["npc"] for s in state.get("send_offs", [])}
+    if leaving:   # 已安排送走的人物下一回合一開始就離開，選了也會被拒絕（0.11.2 隨機測試找到）
+        refs = [r for r in refs if _ref_owner(r) not in leaving]
     if action.get("builtin") == "wait" and "here" in refs:
         refs += wait_slots(scen, state)   # 「等待」也可以一直等到某個時段（條件和等一下相同）
     return refs
+
+
+def _ref_owner(ref: str) -> str | None:
+    """對象指向的人物：npc:<id>、ware:/offer:<人物>.<物品>；其他種類回傳 None。"""
+    kind, _, rest = ref.partition(":")
+    if kind == "npc":
+        return rest
+    if kind in ("ware", "offer"):
+        return rest.partition(".")[0]
+    return None
 
 
 def wait_slots(scen: Scenario, state: dict) -> list[str]:

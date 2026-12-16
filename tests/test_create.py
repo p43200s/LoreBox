@@ -50,6 +50,22 @@ class CreateTests(unittest.TestCase):
     def opts(self, action):
         return target_options(self.scen, self.st, find_action(self.scen, self.st, action))
 
+    def test_remove_location_relinks_child(self):
+        """0.11.2（隨機測試找到）：移除 AI 地點時，接在它上面的 AI 地點立刻改接到它連著的地點，
+        不必等讀檔才修正（以前記憶體與讀檔後的狀態不同）。"""
+        start = self.st["location"]
+        a = self.g.create_entity("location", {"name": "林間空地", "desc": "樹林裡的一塊空地"})["id"]
+        self.play("前往", f"exit:{a}")
+        b = self.g.create_entity("location", {"name": "獵人小屋", "desc": "空地深處的小屋"})["id"]
+        self.assertEqual(create.find(self.st, b)["link"]["from"], a)
+        self.g.remove_created(a)
+        x = create.find(self.st, b)
+        self.assertEqual(x["link"]["from"], start)
+        self.assertEqual([e["to"] for e in x["def"]["exits"]], [start])
+        self.assertEqual(self.st["location"], start)
+        path = self.g.save(self.data / "saves" / "relink.json")
+        self.assertEqual(Game.load(path, self.data, None, appinfo.default_config()).state, self.st)
+
     def test_character(self):
         out = self.g.create_entity("character", {"name": "老漁夫", "brief": "在河邊補網的老人", "gender": "男",
                                                  "desc": {"身分性格": "沉默寡言", "不存在的欄位": "x"}, "attrs": {"武勇": 99}})

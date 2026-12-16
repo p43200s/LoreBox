@@ -29,7 +29,7 @@ from game_prompts import (build_intent_request, build_narrator_messages, build_t
                           present_cards_text, route_step, trim_to_sentence)
 from game_rules import InvalidAction, resolve
 from game_scenario import Scenario, effect_target, is_tag, load_scenario, narration_settings
-from game_state import build_ctx, new_state, time_text, update_ages
+from game_state import build_ctx, new_state, present_npcs, time_text, update_ages
 
 
 CHANGED_PREFIX = "世界設定在這局上次存檔後改過："
@@ -152,6 +152,9 @@ class Game:
             arrivals = rules.process_send_offs(self.scen, self.state) + rules.process_summons(self.scen, self.state)
             intent = dict(forced, source="command") if forced else self.parse_intent(text, mode)
             intent["target"] = intent.get("target") or "self"
+            kind, _, who = intent["target"].partition(":")
+            if kind == "absent" and who in present_npcs(self.state):   # 點選時還沒到、回合開始時剛被安排到場（0.11.2）
+                intent["target"] = f"npc:{who}"
             seed = random.randrange(2**31)
             result = resolve(self.scen, self.state, intent["action"], intent["target"], random.Random(seed),
                              player_input=text, arrivals=arrivals, item=intent.get("item"))

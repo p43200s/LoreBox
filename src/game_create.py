@@ -479,11 +479,24 @@ def _remove(scen: Scenario, state: dict, x: dict) -> None:
             pile.pop(eid, None)
         state["inv"].pop(eid, None)
     elif x["kind"] == "location":
+        parent = x["link"]["from"]
         for y in state["created"]:   # 放在那裡的生成物改到出口連著的地點
             if y.get("place") == eid:
-                y["place"] = x["link"]["from"]
+                y["place"] = parent
             if y["kind"] == "character" and y["def"].get("schedule", {}).get("default") == eid:
-                y["def"]["schedule"]["default"] = x["link"]["from"]
+                y["def"]["schedule"]["default"] = parent
+            if y["kind"] == "location":   # 接在它上面的 AI 地點改接到它連著的地點（0.11.2 隨機測試找到：以前讀檔才修正）
+                if y.get("link", {}).get("from") == eid:
+                    y["link"]["from"] = parent
+                exits, seen = [], set()
+                for e in y["def"].get("exits") or []:
+                    if isinstance(e, dict) and e.get("to") == eid:
+                        e = {**e, "to": parent}
+                    key = e.get("to") if isinstance(e, dict) else None
+                    if key not in seen:
+                        seen.add(key)
+                        exits.append(e)
+                y["def"]["exits"] = exits
         if state.get("location") == eid:   # 主角正在那裡：回到出口連著的地點
             state["location"] = x["link"]["from"]
         if state["player"].get("home") == eid:

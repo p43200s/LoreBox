@@ -229,6 +229,18 @@ class OverrideSummonTests(unittest.TestCase):
         self.assertEqual(self.game.state["summons"], [{"npc": "巴林", "reason": "趕來救援"}])
         self.assertNotIn("remote", self.game.state)
 
+    def test_queued_people_as_targets(self):
+        """0.11.2（隨機測試找到）：已安排出場、還沒到的人物，選單上的「檢視 absent:」在回合開始到場後照樣成立；
+        已安排送走的人物下一回合一開始就離開，不再列為行動對象（以前選了會被拒絕）。"""
+        self.game.summon("巴林", "趕來救援")
+        rec = self.game.play("x", lambda t: None, forced={"action": "檢視", "target": "absent:巴林"})
+        self.assertEqual(rec["intent"]["target"], "npc:巴林")
+        self.game.send_off("巴林")
+        for action, refs in available_actions(self.scen, self.game.state):
+            self.assertFalse([r for r in refs if "巴林" in r], f"{action['id']} 還列出要離開的巴林：{refs}")
+        self.game.cancel_send_off("巴林")
+        self.assertTrue(any("npc:巴林" in refs for _, refs in available_actions(self.scen, self.game.state)))
+
     def test_override_effect_until_time(self):
         data = _paths.copy_data(self)
         edit_json(data, "actions.json", lambda a: a + [{"id": "invite", "name": "邀約", "target": "self", "time": 0,

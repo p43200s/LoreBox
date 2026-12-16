@@ -19,7 +19,7 @@ import sys_appinfo as appinfo  # noqa: E402
 import ws_templates as tpl  # noqa: E402
 import ws_workshop as workshop  # noqa: E402
 from game_game import Game  # noqa: E402
-from game_rules import available_actions  # noqa: E402
+from game_rules import available_actions, with_item_options  # noqa: E402
 from game_scenario import list_scenarios, load_scenario, scenario_warnings  # noqa: E402
 from game_state import build_ctx  # noqa: E402
 
@@ -47,7 +47,10 @@ def pick(game, rng):
     acts = [(a, refs) for a, refs in available_actions(game.scen, game.state)
             if a.get("builtin") not in SKIP_BUILTINS and refs]
     act, refs = rng.choice(acts)
-    return {"action": act["id"], "target": rng.choice(refs)}
+    out = {"action": act["id"], "target": rng.choice(refs)}
+    if act.get("with_item"):   # 組合互動：畫面上會再選一件物品
+        out["item"] = rng.choice(with_item_options(game.state, act))
+    return out
 
 
 def play(game, rng, turns: int, view=None) -> int:
@@ -162,6 +165,40 @@ class ExampleWorldTests(unittest.TestCase):
                 self.assertTrue(workshop.validate(data, wid)["ok"])
                 sid = self.scenarios(data, wid)[0]
                 Game(load_scenario(data, sid), None, config())
+
+
+    def test_workshop_roundtrip(self):
+        """0.11.2：每個範本新增的世界都走一次工坊流程：改人物 ID → 刪除地點並把引用改指向起點 → 驗證 → 開局
+        → 匯出 zip → 匯入到另一個資料夾 → 驗證。三個世界的寫法不同，任一步壞掉都是工坊的 Bug。"""
+        import ws_refs
+        for world in _paths.EXAMPLES:
+            with self.subTest(world=world):
+                data = _paths.temp_dir(self)
+                (data / "worlds").mkdir()
+                wid = tpl.create_world(data, world)
+                sid = self.scenarios(data, wid)[0]
+                scen = load_scenario(data, sid)
+                hero = scen.playable[0]["id"]
+                npc = next(c for c in scen.characters if c != hero and not scen.characters[c].get("minor"))
+                ws_refs.rename(data, wid, "character", npc, f"{npc}改", apply=True)
+                v = workshop.validate(data, wid)
+                self.assertTrue(v["ok"], (npc, v["errors"]))
+                scen = load_scenario(data, sid)
+                start = scen.meta["start"]["location"]
+                homes = {p.get("home") or p.get("location") for p in scen.playable} | {start}
+                loc = next(x for x in sorted(scen.locations) if x not in homes)
+                ws_refs.remove(data, wid, "location", loc, "retarget", start, apply=True)
+                workshop.delete(data, wid, next(p.name for p in (data / "worlds" / wid).glob(f"loc_{loc}.json")))
+                v = workshop.validate(data, wid)
+                self.assertTrue(v["ok"], (loc, v["errors"]))
+                g = Game(load_scenario(data, sid), None, config())
+                play(g, random.Random(5), 5)
+                z = workshop.export_world(data, wid, _paths.temp_dir(self))
+                other = _paths.temp_dir(self)
+                (other / "worlds").mkdir()
+                got = workshop.import_world(other, z)
+                v = workshop.validate(other, got.get("id") or got.get("world"))
+                self.assertTrue(v["ok"], v["errors"])
 
 
 if __name__ == "__main__":

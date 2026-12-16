@@ -1105,7 +1105,12 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         if not n:
             return {}
-        return json.loads(self.rfile.read(n).decode("utf-8"))
+        body = json.loads(self.rfile.read(n).decode("utf-8"))
+        if body is None:
+            return {}
+        if not isinstance(body, dict):   # 所有 POST API 都收物件；其他型別回 400，不讓 body.get 變成伺服器錯誤（0.11.2）
+            raise ValueError("請求內容必須是 JSON 物件")
+        return body
 
     def start_stream(self):
         self.send_response(200)
@@ -1258,7 +1263,7 @@ class Handler(BaseHTTPRequestHandler):
         home = self.workshop_home_post(name, body)
         if home is not None:
             return self.send_json(home)
-        world, rel = body.get("world", ""), body.get("path", "")
+        world, rel = str(body.get("world") or ""), str(body.get("path") or "")   # 型別錯的一律當字串（0.11.2）
         if name == "refs_preview":
             kind, eid = ws_refs.kind_of(rel)
             return self.send_json(ws_refs.remove(DATA, world, kind, eid, str(body.get("mode") or ""),
