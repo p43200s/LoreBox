@@ -116,6 +116,24 @@ class WebUITests(unittest.TestCase):
     def test_1_home(self):
         p = self.go("menu")
         self.assertIn("V", p.js("document.title"))
+        # 按鈕符號用 data-ico＋::before 顯示，文字不變（0.11.2）
+        self.assertEqual(p.js("document.querySelector('#btn-env').dataset.ico"), "⚙")
+        self.assertEqual(p.js("document.querySelector('#btn-env').textContent"), "環境設定")
+        self.assertEqual(p.js("getComputedStyle(document.querySelector('#btn-env'), '::before').content"), '"⚙"')
+        # 說明收進 ⓘ：點一下固定顯示，再點一次關閉；點旁邊也會關閉（觸控螢幕用）
+        i = "[data-name=home] h2 .info"
+        tip = "document.querySelector('.lb-tip')"
+        p.click(i)
+        p.wait(f"{tip} && !{tip}.hidden && {tip}.textContent.includes('背景載入')", 5)
+        p.js("document.querySelector('[data-name=home] h2 .info').dispatchEvent(new MouseEvent('mouseleave'))")
+        self.assertFalse(p.js(f"{tip}.hidden"))            # 點開的不會因為滑鼠移開就關掉
+        p.click(i)
+        p.wait(f"{tip}.hidden", 5)
+        p.click(i)
+        p.wait(f"!{tip}.hidden", 5)
+        p.click("#mainnav .sub")
+        p.wait(f"{tip}.hidden", 5)
+        self.assertFalse(p.js("[...document.querySelectorAll('#scr-menu p.small')].some(x => x.textContent.includes('背景載入'))"))
         p.screenshot(SHOTS / "01_home.png")
         self.no_errors(p)
 

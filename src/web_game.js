@@ -307,10 +307,9 @@ function tradeOptions(cid) {
 function openTrade(cid) {
   const n = view.npcs.find((x) => x.id === cid);
   const groups = tradeOptions(cid);
-  $("#trade-title").textContent = `交易：${n ? n.name : cid}`;
+  $("#trade-title").replaceChildren(`交易：${n ? n.name : cid}`, " ", LB.info("選一項就當作這一回合的行動送出。"));
   const m = view.player.money;
-  $("#trade-money").textContent = m ? `你身上有 ${m.count} ${m.name}。選一項就當作這一回合的行動送出。`
-    : "這個世界沒有貨幣，只能贈送、索取或偷竊。選一項就當作這一回合的行動送出。";
+  $("#trade-money").textContent = m ? `你身上有 ${m.count} ${m.name}。` : "這個世界沒有貨幣，只能贈送、索取或偷竊。";
   const ready = ["ready", "offline"].includes(view.engine.state) && !busy && !view.ending;
   $("#trade-body").replaceChildren(...(groups.length ? groups.map(({ a, label, targets }) => {
     const sec = el("section", "trade-sec");
@@ -780,9 +779,9 @@ function showEnding() {
   const b = old || el("div", "ending");
   b.id = "ending-banner";
   const file = view.turns[view.turns.length - 1]?.legacy;   // 這一章剛保存的傳承包
-  b.replaceChildren(el("div", "ending-kind", kind), el("div", "ending-title", `── ${view.ending.name} ──`),
-    el("div", "small", file ? "故事到此結束，這一章的傳承已經保存（接續的章節開新局時可以帶入）。也可以撤回上一回合換個走向。"
-      : "故事到此結束。也可以撤回上一回合換個走向。"));
+  const end = el("div", "small", "故事到此結束。");
+  end.append(" ", LB.info((file ? "這一章的傳承已經保存（接續的章節開新局時可以帶入）。" : "") + "也可以撤回上一回合換個走向。"));
+  b.replaceChildren(el("div", "ending-kind", kind), el("div", "ending-title", `── ${view.ending.name} ──`), end);
   if (file && view.next_chapters.length) {
     const row = el("div", "ending-next");
     for (const n of view.next_chapters) {

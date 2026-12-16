@@ -34,15 +34,13 @@
     <section id="panel">
       <div data-name="home" class="pane">
         <section id="guide" class="card guide" hidden>
-          <h3>第一次使用：先完成三個步驟</h3>
-          <p class="small">遊戲需要「推論引擎」與「模型」才能說故事。下載前請先看看建議，選適合這台電腦的版本，避免跑不動。</p>
+          <h3 data-info="遊戲需要「推論引擎」與「模型」才能說故事。下載前請先看看建議，選適合這台電腦的版本，避免跑不動。">第一次使用：先完成三個步驟</h3>
           <div id="guide-hw" class="small"></div>
           <ol id="guide-steps"></ol>
           <div class="btns"><button type="button" id="btn-guide-skip" class="link">略過參數設定（沿用目前的數值）</button></div>
         </section>
-        <h2>歡迎</h2>
+        <h2 data-info="模型在背景載入，載入完成前也可以先選劇本。">歡迎</h2>
         <p>從左邊選擇要做的事。遊戲中與工坊編輯時，按左上角的「☰」打開這份主選單（存檔、讀取、設定都在裡面）；進度每回合都會自動存檔，關掉視窗後程式會自動結束。</p>
-        <p class="small">模型在背景載入，載入完成前也可以先選劇本。</p>
       </div>
 
       <div data-name="new" class="pane" hidden>
@@ -58,7 +56,7 @@
           <div id="new-worlds" class="pick-cards"></div>
         </div>
         <div class="step" data-step="scenario" hidden>
-          <p class="small">選一個劇本。標示「接續」的是後面的章節，可以帶入上一章的結局。</p>
+          <p class="small" data-info="標示「接續」的是後面的章節，可以帶入上一章的結局。">選一個劇本。</p>
           <div id="new-scens" class="pick-cards"></div>
         </div>
         <div class="step" data-step="hero" hidden>
@@ -87,7 +85,7 @@
               </div>
               <label id="new-name-row">主角的名字<input type="text" id="new-player-name" maxlength="20" placeholder="留空＝使用人物原本的名字"></label>
               <label id="new-legacy-row" hidden>上一章的傳承<select id="new-legacy"></select></label>
-              <p id="new-legacy-tools" class="small" hidden><button type="button" id="btn-legacy-export" class="link">匯出這份傳承</button>（複製到 data\exports，可以分享給別人放進他的 data\legacy 接續遊玩）<span id="legacy-export-result"></span></p>
+              <p id="new-legacy-tools" class="small" hidden><button type="button" id="btn-legacy-export" class="link">匯出這份傳承</button><span data-info="複製到 data\exports，可以分享給別人放進他的 data\legacy 接續遊玩。"></span><span id="legacy-export-result"></span></p>
               <p id="new-warn" class="small" hidden>自動存檔只有一份：開新局後玩了第一回合，目前進度的自動存檔就會被新局取代。想保留請先在遊戲中存檔。</p>
               <div class="btns"><button id="btn-new" class="primary">開始</button></div>
             </div>
@@ -223,16 +221,14 @@
 
   <!-- 儲存紀錄（主選單的「儲存紀錄」、Ctrl+S）：版面和「讀取紀錄」一樣，存完關掉就回到遊戲 -->
   <dialog id="dlg-saves" class="big">
-    <h2>儲存紀錄</h2>
-    <p class="small">每回合都會自動存檔（只有一份，玩別的局時會被換掉）；想保留目前的進度，在這裡另存一份有名字的存檔，或覆蓋下面的存檔。讀取請用主選單的「讀取紀錄」。</p>
+    <h2 data-info="每回合都會自動存檔（只有一份，玩別的局時會被換掉）；想保留目前的進度，在這裡另存一份有名字的存檔，或覆蓋下面的存檔。讀取請用主選單的「讀取紀錄」。">儲存紀錄</h2>
     <div class="row">
       <input id="save-name" placeholder="存檔名稱（留空則用目前時間）">
       <button type="button" id="btn-save" class="primary">另存新檔</button>
     </div>
     <div id="save-list"></div>
     <details id="export-box">
-      <summary>匯出目前的故事</summary>
-      <p class="small">把目前為止的故事存成文字檔，放在遊戲資料夾的 data\exports。</p>
+      <summary data-info="把目前為止的故事存成文字檔，放在遊戲資料夾的 data\exports。">匯出目前的故事</summary>
       <label><input type="radio" name="export-fmt" value="md" checked> Markdown（.md，有標題與分隔）</label>
       <label><input type="radio" name="export-fmt" value="txt"> 純文字（.txt）</label>
       <label><input type="checkbox" id="export-input" checked> 包含玩家輸入</label>
@@ -245,7 +241,7 @@
 
   <dialog id="dlg-summon">
     <h3 id="summon-title">安排出場</h3>
-    <p class="small">下一回合開始時，這個人物會來到你所在的地方，說書人把登場寫進那一回合。送出回合前都可以取消。</p>
+    <p class="small" data-info="說書人把登場寫進那一回合；送出回合前都可以取消。">下一回合開始時，這個人物會來到你所在的地方。</p>
     <label>出場方式（選填）<input id="summon-reason" maxlength="100" placeholder="例如：巧遇、找上門、緊急救援、暗中偷襲"></label>
     <div id="summon-quick" class="row small"><button type="button">巧遇</button><button type="button">找上門</button><button type="button">緊急救援</button><button type="button">暗中偷襲</button></div>
     <div class="dlg-btns"><button type="button" value="close">取消</button><button type="button" id="summon-ok" class="primary">安排</button></div>
@@ -265,8 +261,7 @@
 
   <!-- 另存為新世界：原世界不動，這一局保留下來的生成物寫進新世界 -->
   <dialog id="dlg-saveworld">
-    <h3>另存為新世界</h3>
-    <p class="small">把目前的世界複製一份，連同這一局 AI 新增的事物一起寫進新世界（原世界不會改動）。之後可以在工坊修改，或用新世界開新局。</p>
+    <h3 data-info="把目前的世界複製一份，連同這一局 AI 新增的事物一起寫進新世界（原世界不會改動）。之後可以在工坊修改，或用新世界開新局。">另存為新世界</h3>
     <div id="saveworld-list" class="small"></div>
     <label>新世界的名稱<input id="saveworld-name" maxlength="40"></label>
     <p id="saveworld-result" class="small"></p>
@@ -304,18 +299,16 @@
   <!-- 工坊首頁：世界管理（新增、編輯、重新命名、複製、匯出、匯入、刪除到回收桶）。按「編輯」進入下面的編輯畫面 -->
   <div id="home" hidden>
     <header>
-      <h1>自訂工坊</h1>
+      <h1 data-info="世界放「這個世界有什麼、規則是什麼」，劇本放「這次發生什麼故事」。進入編輯後第一次修改前，會自動備份一份到 data\backups（每個世界留最近 10 份）。">自訂工坊</h1>
       <span class="spacer"></span>
       <button type="button" id="btn-new-world" class="primary">＋ 新增世界</button>
       <button type="button" id="btn-from-template" title="用內建的範本世界開始（同名時自動改名，不會覆蓋現有世界）">從範本新增…</button>
       <button type="button" id="btn-import-world">匯入世界…</button>
     </header>
-    <p class="small">世界放「這個世界有什麼、規則是什麼」，劇本放「這次發生什麼故事」。進入編輯後第一次修改前，會自動備份一份到 data\backups（每個世界留最近 10 份）。</p>
     <div id="home-msg" class="notice" hidden></div>
     <div id="home-worlds"></div>
     <details id="home-trash" hidden>
-      <summary>回收桶 <small id="trash-count"></small></summary>
-      <p class="small">刪除的世界先放在這裡（data\trash），可以還原；永久刪除後就救不回來了。</p>
+      <summary data-info="刪除的世界先放在這裡（data\trash），可以還原；永久刪除後就救不回來了。">回收桶 <small id="trash-count"></small></summary>
       <div id="trash-list"></div>
     </details>
   </div>
@@ -333,10 +326,8 @@
 
     <main id="main">
       <div id="empty" class="pane">
-        <h2>編輯世界</h2>
-        <p>從上方分頁選擇要編輯的部分；角色、地點、劇本再從左邊的清單選一項。世界放「這個世界有什麼、規則是什麼」，劇本放「這次發生什麼故事」。</p>
-        <p class="small">修改後約 1 秒自動存檔（Ctrl+Z 撤銷、Ctrl+Y 重做），並用遊戲的載入器檢查所有劇本，有問題的欄位會標紅。修改不會影響正在進行的遊戲；開新局或讀檔時才會載入新的內容。</p>
-        <p class="small">新建劇本按「劇本」旁的「＋」，可以從空白範本開始，或複製現有的劇本。新增、複製、匯出或刪除整個世界，請按左上角的「☰」→「自訂工坊」回到世界清單。</p>
+        <h2 data-info="修改後約 1 秒自動存檔（Ctrl+Z 撤銷、Ctrl+Y 重做），並用遊戲的載入器檢查所有劇本，有問題的欄位會標紅。修改不會影響正在進行的遊戲；開新局或讀檔時才會載入新的內容。">編輯世界</h2>
+        <p data-info="新建劇本按「劇本」旁的「＋」，可以從空白範本開始，或複製現有的劇本。新增、複製、匯出或刪除整個世界，請按左上角的「☰」→「自訂工坊」回到世界清單。">從上方分頁選擇要編輯的部分；角色、地點、劇本再從左邊的清單選一項。世界放「這個世界有什麼、規則是什麼」，劇本放「這次發生什麼故事」。</p>
       </div>
 
       <div id="editor" hidden>
@@ -406,8 +397,7 @@
   </dialog>
 
   <dialog id="dlg-card">
-    <h3>從人物卡匯入</h3>
-    <p class="small">名稱與文字欄位一定會帶入；人物卡來自數值設定相同的世界時才帶入能力值、技能與狀態。</p>
+    <h3 data-info="名稱與文字欄位一定會帶入；人物卡來自數值設定相同的世界時才帶入能力值、技能與狀態。">從人物卡匯入</h3>
     <select id="card-pick"></select>
     <p id="card-result" class="error"></p>
     <div class="btns"><button type="button" id="card-close">取消</button><button type="button" id="card-ok" class="primary">匯入</button></div>

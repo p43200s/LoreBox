@@ -646,7 +646,9 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 .fold:hover { color: var(--accent); }
 .folded > :not(h3):not(legend):not(h4) { display: none !important; }
 fieldset.folded { padding-bottom: 2px !important; }
-.info { display: inline-block; color: var(--muted); font-size: 12px; cursor: help; margin-left: 2px; font-weight: normal; }
+button[data-ico]::before { content: attr(data-ico); margin-right: .3em; opacity: .85; font-weight: normal; }
+.map-legend { letter-spacing: .02em; }
+.info { display: inline-block; color: var(--muted); font-size: 12px; cursor: pointer; margin-left: 2px; font-weight: normal; }
 .info:hover, .info:focus { color: var(--accent); outline: none; }
 .lb-tip { position: fixed; z-index: 1000; max-width: 360px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 4px;
   background: var(--panel); color: inherit; font-size: 12px; font-weight: normal; line-height: 1.5; white-space: pre-wrap;

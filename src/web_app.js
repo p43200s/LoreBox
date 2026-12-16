@@ -157,11 +157,17 @@ const LB = (() => {
     head.append(b);
   }
 
-  // 「ⓘ」說明：滑鼠移上去（或鍵盤聚焦）才顯示，不攔截滑鼠。提示框放在最上層的對話框裡（否則會被對話框蓋住）。
-  let tip = null;
+  // 「ⓘ」說明：滑鼠移上去（或鍵盤聚焦）時顯示；點一下（觸控螢幕）固定顯示，再點一次或點旁邊就關閉。
+  // 提示框放在最上層的對話框裡（否則會被對話框蓋住）。
+  let tip = null, pinned = null;
+  const hideTip = () => { if (tip) tip.hidden = true; };
+  document.addEventListener("click", (e) => {
+    if (pinned && !pinned.contains(e.target)) { pinned = null; hideTip(); }
+  });
   function info(text) {
     const s = el("span", "info", "ⓘ");
     s.tabIndex = 0;
+    s.setAttribute("role", "button");
     s.setAttribute("aria-label", text);
     const show = () => {
       tip ||= el("div", "lb-tip");
@@ -170,21 +176,31 @@ const LB = (() => {
       tip.hidden = false;
       place(tip, s);
     };
-    const hide = () => { if (tip) tip.hidden = true; };
+    const hide = () => { if (pinned !== s) hideTip(); };
+    const toggle = (e) => {
+      e.preventDefault();      // ⓘ 在 label、summary 裡時不要連帶勾選或展開
+      e.stopPropagation();
+      if (pinned === s && tip && !tip.hidden) { pinned = null; hideTip(); } else { pinned = s; show(); }
+    };
     s.addEventListener("mouseenter", show);
     s.addEventListener("focus", show);
     s.addEventListener("mouseleave", hide);
-    s.addEventListener("blur", hide);
+    s.addEventListener("blur", () => { if (pinned === s) pinned = null; hideTip(); });
+    s.addEventListener("click", toggle);
+    s.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") toggle(e); });
     return s;
   }
 
-  // 把容器裡寫在 data-info 的說明換成標題旁的 ⓘ；有 data-fold 的標題加上折疊按鈕（key＝data-fold 的值）
+  // 把容器裡寫在 data-info 的說明換成標題旁的 ⓘ；有 data-fold 的標題加上折疊按鈕（key＝data-fold 的值）。可以重複呼叫。
   function decorate(rootEl) {
     for (const h of rootEl.querySelectorAll("[data-info]")) {
       h.append(" ", info(h.dataset.info));
       h.removeAttribute("data-info");
     }
-    for (const h of rootEl.querySelectorAll("[data-fold]")) foldable(h, h.dataset.fold);
+    for (const h of rootEl.querySelectorAll("[data-fold]")) {
+      foldable(h, h.dataset.fold);
+      h.removeAttribute("data-fold");   // 重複呼叫不會加第二個折疊按鈕
+    }
   }
 
   // 提示框放在 anchor 的左側或右側（side＝"left"／"right"），放不下時換到另一側；上下對齊 anchor 並留在視窗內。
@@ -243,10 +259,30 @@ const LB = (() => {
   const meta = (n) => document.querySelector(`meta[name="${n}"]`)?.content || "";
   const APP = { name: meta("app-name"), version: meta("app-version"), title: document.title };
 
+  // 按鈕符號：照按鈕文字加上 data-ico，由 CSS 的 ::before 顯示（textContent 不變，螢幕閱讀器與測試照舊讀文字）。
+  // 畫面內容常重畫，用 MutationObserver 在下一個畫格統一補上；文字改了會跟著換或拿掉。
+  const ICONS = { 撤回: "↶", 重做: "↷", 重寫敘事: "⟳", 給我建議: "✦", 送出: "➤", 開始新局: "▶", 儲存紀錄: "⬇",
+    讀取紀錄: "⬆", 匯出: "⇪", 修改: "✎", 編輯: "✎", 重新命名: "✎", 刪除: "✕", 移除: "✕", 永久刪除: "✕", 還原: "↺",
+    環境設定: "⚙", 自訂工坊: "⚒", 離開遊戲: "⏻" };
+  function icons(rootEl) {
+    for (const b of rootEl.querySelectorAll("button")) {
+      const ic = ICONS[b.textContent.trim()];
+      if (ic) { if (b.dataset.ico !== ic) b.dataset.ico = ic; } else if (b.dataset.ico) delete b.dataset.ico;
+    }
+  }
+  let icoQueued = false;
+  new MutationObserver(() => {
+    if (icoQueued) return;
+    icoQueued = true;
+    requestAnimationFrame(() => { icoQueued = false; icons(document.body); });
+  }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+
   function start() {
     window.addEventListener("hashchange", () => show(location.hash.slice(1)));
     window.addEventListener("beforeunload", (e) => { if (current && !screens()[current].canLeave(true)) e.preventDefault(); });
     lifecycle();
+    icons(document.body);
+    decorate(document.body);   // 各畫面先處理自己的；剩下的（主選單、工坊、共用對話框）在這裡換成 ⓘ
     show(location.hash.slice(1) || "menu");
   }
 

@@ -620,8 +620,10 @@ const Forms = (() => {
     done.onclick = () => dlg.close();
     const btns = el("div", "btns");
     btns.append(done);
-    dlg.append(el("h3", null, title));
-    if (note) dlg.append(el("p", "small", note));
+    const h = el("h3", null, title);
+    dlg.append(h);
+    if (note && note.length > 24) h.append(" ", LB.info(note));   // 長的說明收進 ⓘ（同表單欄位的 longNote）
+    else if (note) dlg.append(el("p", "small", note));
     dlg.append(form.node, btns);
     dlg.onclose = () => { dlg.remove(); onClose?.(); };
     root.append(dlg);
@@ -2910,7 +2912,7 @@ function renderSheet(d, body) {
   fromCard.id = "btn-from-card";
   fromCard.title = "把 data\\cards 裡的人物卡（遊戲中「匯出人物卡」存的）另存成這個世界的人物";
   fromCard.onclick = importCard;
-  bar.append(add, fromCard, el("span", "small", "一列是一個人物，左邊的 ↑↓ 調整順序（開新局與遊戲中照這個順序）；能力值、技能、狀態空白時用「規則」裡的預設值（淡色字）。"
+  bar.append(add, fromCard, LB.info("一列是一個人物，左邊的 ↑↓ 調整順序（開新局與遊戲中照這個順序）；能力值、技能、狀態空白時用「規則」裡的預設值（淡色字）。"
     + "陣營、描述、行程點按鈕在小視窗編輯，「詳細」打開這個人物的所有欄位。劇本專屬人物在「劇本」分頁。"));
   const pick = el("select");
   pick.id = "char-preset";
@@ -3023,7 +3025,8 @@ function renderMap(d, body) {
   const relayout = el("button", null, "重新自動排版");
   relayout.type = "button";
   relayout.onclick = () => { delete d.work.locations; touched(); render(); };
-  bar.append(add, relayout, el("span", "small", "拖曳地點調整位置（只影響這張圖）；點一下打開那個地點。實線＝雙向，箭頭＝單向，虛線＝有開放條件。"));
+  bar.append(add, relayout, el("span", "small map-legend", "━ 雙向　→ 單向　┅ 有條件"),
+    LB.info("拖曳地點調整位置（只影響這張圖）；點一下打開那個地點。實線是雙向通道，箭頭是單向，虛線要符合開放條件才能通行。"));
 
   const svg = svgEl("svg", { class: "locmap" });
   const defs = svgEl("defs");
@@ -3128,7 +3131,10 @@ function renderListSheet(d, body, def) {
   }, "list." + d.list);
   const wrap = el("div", "sheet-wrap list-sheet");
   wrap.append(S.form.node);
-  body.replaceChildren(el("p", "small", cfg.note || ""), wrap);
+  const note = cfg.note || "";   // 長的說明收進 ⓘ（同表單欄位的 longNote）
+  const p = el("p", "small", note.length > 24 ? "" : note);
+  if (note.length > 24) p.append(LB.info(note));
+  body.replaceChildren(p, wrap);
 }
 
 function renderList(d, body) {
