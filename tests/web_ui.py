@@ -148,7 +148,6 @@ class WebUITests(unittest.TestCase):
         p.js("document.querySelector('#scr-menu #gallery-tabs button:nth-child(2)').click()")
         p.wait("document.querySelector('#scr-menu #gallery-tabs button:nth-child(2)').classList.contains('on')", 5)
         p.screenshot(SHOTS / "01b_gallery.png")
-        p.click('#mainnav [data-panel="new"]')
         p.screenshot(SHOTS / "01_home.png")
         self.no_errors(p)
 
@@ -325,6 +324,18 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(p.js(f"getComputedStyle({g}.querySelector('#rel-tip')).pointerEvents"), "none")
         p.screenshot(SHOTS / "05_game_reltip.png")
         p.js(f"{g}.querySelector('#npcs .ccard').dispatchEvent(new MouseEvent('mouseleave'))")
+        # 人際關係圖（0.12.0）：主角在中間、人物圍一圈，點人物顯示關係；只看在場的人物
+        p.click("#scr-game #btn-relgraph")
+        p.wait(f"{g}.querySelector('#dlg-relgraph').open && {g}.querySelectorAll('#relgraph-box .rg-node').length > 1", 10)
+        n_all = p.js(f"{g}.querySelectorAll('#relgraph-box .rg-node').length")
+        p.js(f"{g}.querySelector('#relgraph-box .rg-node:not(.player)').dispatchEvent(new MouseEvent('click'))")
+        self.assertTrue(p.js(f"{g}.querySelector('#relgraph-info').textContent.length > 0"))
+        p.screenshot(SHOTS / "05_game_relgraph.png")
+        p.click("#scr-game #relgraph-here")
+        p.wait(f"{g}.querySelectorAll('#relgraph-box .rg-node').length <= {n_all}", 5)
+        p.js(f"{g}.querySelector('#dlg-relgraph').close()")
+        # 情境健康度（0.12.0）：玩過一回合後有容量長條（預設收合）
+        self.assertTrue(p.js(f"!!{g}.querySelector('#health .hbar')"))
         # 時段格子依天色上色（赤焰龍谷的清晨是黎明），依刻度數畫分隔線，滑鼠提示是時段與刻度
         self.assertTrue(p.js(f"{g}.querySelector('#clock .slots i').className.includes('sky-dawn')"))
         self.assertTrue(p.js(f"{g}.querySelector('#clock .slots').classList.contains('ticked')"))

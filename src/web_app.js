@@ -260,22 +260,19 @@ const LB = (() => {
   const APP = { name: meta("app-name"), version: meta("app-version"), title: document.title };
 
   // 按鈕符號：照按鈕文字加上 data-ico，由 CSS 的 ::before 顯示（textContent 不變，螢幕閱讀器與測試照舊讀文字）。
-  // 畫面內容常重畫，用 MutationObserver 在下一個畫格統一補上；文字改了會跟著換或拿掉。
+  // 畫面內容常重畫：MutationObserver 的回呼在畫面重繪之前執行，符號和按鈕同時出現，版面不會晚一步跳動。
+  // 文字改了會跟著換或拿掉（設定 data-ico 是屬性變更，不會再觸發回呼）。
   const ICONS = { 撤回: "↶", 重做: "↷", 重寫敘事: "⟳", 給我建議: "✦", 送出: "➤", 開始新局: "▶", 儲存紀錄: "⬇",
     讀取紀錄: "⬆", 匯出: "⇪", 修改: "✎", 編輯: "✎", 重新命名: "✎", 刪除: "✕", 移除: "✕", 永久刪除: "✕", 還原: "↺",
-    環境設定: "⚙", 自訂工坊: "⚒", 離開遊戲: "⏻" };
+    環境設定: "⚙", 自訂工坊: "⚒", 離開遊戲: "⏻", 圖鑑: "❖" };
   function icons(rootEl) {
     for (const b of rootEl.querySelectorAll("button")) {
       const ic = ICONS[b.textContent.trim()];
       if (ic) { if (b.dataset.ico !== ic) b.dataset.ico = ic; } else if (b.dataset.ico) delete b.dataset.ico;
     }
   }
-  let icoQueued = false;
-  new MutationObserver(() => {
-    if (icoQueued) return;
-    icoQueued = true;
-    requestAnimationFrame(() => { icoQueued = false; icons(document.body); });
-  }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  new MutationObserver(() => icons(document.body))
+    .observe(document.documentElement, { childList: true, subtree: true, characterData: true });
 
   function start() {
     window.addEventListener("hashchange", () => show(location.hash.slice(1)));

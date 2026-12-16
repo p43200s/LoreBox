@@ -167,6 +167,27 @@ class ExampleWorldTests(unittest.TestCase):
                     walked.append(world)
         self.assertTrue(walked)
 
+    def test_relations_graph_and_health(self):
+        """人際關係圖（0.12.0）：每個世界都畫得出來（mini 沒有陣營），隱藏的關係數值不送出；
+        情境健康度：玩一回合後回合資料有各部分的 token 與預算。"""
+        for data, world in self.worlds():
+            sid = self.scenarios(data, world)[0]
+            with self.subTest(sid=sid):
+                g = Game(load_scenario(data, sid), None, config())
+                a = app_for(g)
+                graph = a.relations_graph()
+                self.assertTrue(graph["nodes"][0]["player"])
+                ids = {n["id"] for n in graph["nodes"]}
+                self.assertTrue(all(e["from"] in ids and e["to"] in ids for e in graph["edges"]))
+                hidden = [sd.get("name", k) for k, sd in g.scen.relation_defs.items() if sd.get("hidden")]
+                for e in graph["edges"]:
+                    self.assertFalse(any(f"{h}：" in e["text"] for h in hidden), e)
+                g.play("", lambda t: None, forced=pick(g, random.Random(1)))
+                import app as appmod
+                t = appmod.turn_view(g.turns[-1])
+                self.assertTrue(t["budget"] and t["prompt_parts"])
+                self.assertGreater(t["prompt_parts"]["系統設定"], 0)
+
     def test_templates_match_worlds(self):
         """三個範例世界都有範本，內容和世界同步（世界改了要重新產生範本）。"""
         ids = {t["id"] for t in tpl.list_templates()}

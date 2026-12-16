@@ -379,6 +379,79 @@ async function jumpToTurn(n) {
   }
 }
 
+// 人際關係圖（0.12.0）
+let relGraph = null;
+async function openRelGraph() {
+  relGraph = await api("/api/relations_graph");
+  drawRelGraph();
+  openDialog("dlg-relgraph");
+}
+
+function drawRelGraph() {
+  const g = relGraph;
+  const onlyHere = $("#relgraph-here").checked;
+  const nodes = g.nodes.filter((n) => n.player || !onlyHere || n.present).filter((n) => n.player || !n.minor || n.present);
+  const ids = new Set(nodes.map((n) => n.id));
+  const W = 640, H = 460, cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - 50;
+  const pos = {};
+  const others = nodes.filter((n) => !n.player);
+  others.forEach((n, i) => {
+    const a = (i / Math.max(1, others.length)) * Math.PI * 2 - Math.PI / 2;
+    pos[n.id] = [cx + R * Math.cos(a), cy + R * Math.sin(a)];
+  });
+  nodes.filter((n) => n.player).forEach((n) => { pos[n.id] = [cx, cy]; });
+  const NS = "http://www.w3.org/2000/svg";
+  const mk = (tag, attrs) => { const x = document.createElementNS(NS, tag); for (const k in attrs) x.setAttribute(k, attrs[k]); return x; };
+  const svg = mk("svg", { viewBox: `0 0 ${W} ${H}`, class: "relgraph" });
+  const defs = mk("defs", {});
+  for (const k of ["good", "bad", "mid"]) {
+    const m = mk("marker", { id: `rg-arrow-${k}`, viewBox: "0 0 10 10", refX: "22", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto" });
+    m.append(mk("path", { d: "M0,0 L10,5 L0,10 z", class: `rg-${k}` }));
+    defs.append(m);
+  }
+  svg.append(defs);
+  const info = $("#relgraph-info");
+  const name = (id) => g.nodes.find((n) => n.id === id)?.name || id;
+  // 兩人之間只畫一條線（雙向的關係合在一起）：有一方敵對就是紅色，否則有盟友是綠色；點線看兩個方向的關係
+  const byPair = new Map();
+  for (const e of g.edges) {
+    if (!ids.has(e.from) || !ids.has(e.to)) continue;
+    const key = [e.from, e.to].sort().join(">");
+    if (!byPair.has(key)) byPair.set(key, []);
+    byPair.get(key).push(e);
+  }
+  for (const list of byPair.values()) {
+    const [x1, y1] = pos[list[0].from], [x2, y2] = pos[list[0].to];
+    const k = list.some((e) => e.stance === "敵對") ? "bad" : list.some((e) => e.stance === "盟友") ? "good" : "mid";
+    const attrs = { x1, y1, x2, y2, class: `rg-edge rg-${k}` };
+    if (list.length === 1) attrs["marker-end"] = `url(#rg-arrow-${k})`;   // 只有單向的關係才畫箭頭
+    const line = mk("line", attrs);
+    const text = list.map((e) => `${name(e.from)} → ${name(e.to)}：${e.text || "（沒有特別的關係）"}・${e.stance}${e.conflicted ? "（立場矛盾）" : ""}`).join("；");
+    line.append(mk("title", {}));
+    line.firstChild.textContent = text;
+    line.addEventListener("click", () => { info.textContent = text; });
+    svg.append(line);
+  }
+  for (const n of nodes) {
+    const [x, y] = pos[n.id];
+    const grp = mk("g", { class: "rg-node" + (n.player ? " player" : "") + (n.present ? "" : " away"), transform: `translate(${x},${y})`, "data-id": n.id });
+    grp.append(mk("circle", { r: n.player ? 24 : 18 }));
+    const t = mk("text", { y: n.player ? 40 : 34, "text-anchor": "middle" });
+    t.textContent = n.name;
+    grp.append(t);
+    grp.addEventListener("click", () => {
+      const lines = g.edges.filter((e) => e.from === n.id || e.to === n.id)
+        .map((e) => `${name(e.from)} → ${name(e.to)}：${e.text || e.stance}`);
+      info.textContent = `${n.name}${n.factions.length ? `（${n.factions.map((f) => f.name).join("、")}）` : ""}${n.present ? "" : "・不在場"}`
+        + (lines.length ? "　" + lines.join("；") : "　（沒有記錄的關係）");
+    });
+    svg.append(grp);
+  }
+  const fac = g.stances.map((s) => `${g.factions.find((f) => f.id === s.a)?.name}—${g.factions.find((f) => f.id === s.b)?.name}：${s.stance}`);
+  info.textContent = fac.length ? "陣營之間：" + fac.join("；") : "點一下人物或線看關係。";
+  $("#relgraph-box").replaceChildren(svg);
+}
+
 function openSaveWorld() {
   if (!view) return;
   const list = view.created || [];
@@ -930,6 +1003,59 @@ function renderClock(c) {
   }
 }
 
+// 情境健康度（0.12.0）：最新一回合送給說書人的資料各占多少容量、快取命中、裁掉了什麼、最近幾回合的秒數
+const PART_COLORS = ["var(--sky-night)", "var(--accent)", "var(--sky-day)", "var(--good)", "var(--sky-dusk)", "var(--speech)", "var(--muted)"];   // 只用 CSS 變數（深色模式也對）
+function renderHealth(v) {
+  const box = $("#health");
+  const turns = v.turns.filter((t) => t.prompt_parts && t.budget);
+  const t = turns[turns.length - 1];
+  if (!t) { box.replaceChildren(el("div", "small", "（還沒有資料：說書人寫過一回合後才有）")); return; }
+  const parts = Object.entries(t.prompt_parts);
+  const used = parts.reduce((a, [, n]) => a + n, 0);
+  const bar = el("div", "hbar");
+  parts.forEach(([name, n], i) => {
+    if (!n) return;
+    const seg = el("span", null);
+    seg.style.width = `${Math.min(100, (n / t.budget) * 100)}%`;
+    seg.style.background = PART_COLORS[i % PART_COLORS.length];
+    seg.title = `${name}：約 ${n} token`;
+    bar.append(seg);
+  });
+  const legend = el("div", "hlegend small");
+  parts.forEach(([name, n], i) => {
+    const k = el("span", null, `${name} ${n}`);
+    k.style.setProperty("--c", PART_COLORS[i % PART_COLORS.length]);
+    legend.append(k);
+  });
+  const free = Math.max(0, t.budget - used);
+  const warn = [];
+  if (free < t.budget * 0.1) warn.push("容量快滿了（剩不到 10%），會開始裁掉舊的內容");
+  const hits = turns.slice(-3).map((x) => x.stats && (x.stats.prompt_tokens + x.stats.cached_tokens)
+    ? x.stats.cached_tokens / (x.stats.prompt_tokens + x.stats.cached_tokens) : null).filter((x) => x !== null);
+  if (hits.length === 3 && hits.every((h) => h < 0.5)) warn.push("連續 3 回合快取命中不到一半，每回合會比較慢");
+  if (v.memory.busy) warn.push("記憶整理中");
+  const s = t.stats || {};
+  const hit = s.prompt_tokens + s.cached_tokens ? Math.round((s.cached_tokens / (s.prompt_tokens + s.cached_tokens)) * 100) : null;
+  const lines = [el("div", "small", `第 ${t.turn} 回合：約 ${used}／${t.budget} token，剩 ${free}`
+    + (hit !== null ? `・快取命中 ${hit}%` : "") + (s.seconds ? `・${s.seconds} 秒` : ""))];
+  const secs = turns.slice(-10).map((x) => x.stats?.seconds).filter((x) => x);
+  if (secs.length > 1) {
+    const max = Math.max(...secs), w = 120, h = 24;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    svg.classList.add("hspark");
+    const pl = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    pl.setAttribute("points", secs.map((x, i) => `${(i / (secs.length - 1)) * w},${h - (x / max) * (h - 2) - 1}`).join(" "));
+    svg.append(pl);
+    const row = el("div", "small", "最近幾回合的秒數 ");
+    row.append(svg);
+    lines.push(row);
+  }
+  if (t.trimmed?.length) lines.push(el("div", "small", "這回合裁掉：" + t.trimmed.join("、")));
+  for (const w of warn) lines.push(el("div", "small hwarn", "⚠ " + w));
+  box.replaceChildren(bar, legend, ...lines);
+}
+
 // 自動尋路（0.12.0）：不相鄰但到得了的地點，點了就一路走過去（途中有事會停下）
 function routesBox(routes) {
   const box = el("details", "routes");
@@ -994,6 +1120,7 @@ function renderSide() {
   if (v.routes?.length) parts.push(routesBox(v.routes));
   $("#here-things").replaceChildren(...parts);
   renderDrops(v);
+  renderHealth(v);
   renderQuests(v);
   renderCreated(v);
   const m = v.memory;
@@ -1773,6 +1900,8 @@ function bind() {
   $("#btn-stop").onclick = stopTurn;
   $("#btn-reroll").onclick = reroll;
   $("#btn-undo").onclick = () => simple("/api/undo");
+  $("#btn-relgraph").onclick = () => openRelGraph().catch((e) => alert(e.message));
+  $("#relgraph-here").onchange = () => { if (relGraph) drawRelGraph(); };
   $("#btn-redo").onclick = () => simple("/api/redo");
   $("#btn-suggest").onclick = suggestNow;
   $("#btn-pending-clear").onclick = () => setPending(null);

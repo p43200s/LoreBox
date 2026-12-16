@@ -834,3 +834,24 @@ html[data-theme="dark"] { --tone-love: #e07aa3; --tone-plot: #7ba6e6; --tone-lif
 #scr-menu .gallery-list { list-style: none; padding: 0; margin: 6px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; }
 #scr-menu .gallery-list li.locked { color: var(--muted); }
 #scr-game .routes summary { cursor: pointer; margin-top: 6px; }
+
+/* 情境健康度（0.12.0） */
+#scr-game .hbar { display: flex; height: 10px; border-radius: 4px; overflow: hidden; background: var(--track); margin: 4px 0; }
+#scr-game .hbar span { height: 100%; }
+#scr-game .hlegend { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+#scr-game .hlegend span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--c); margin-right: 3px; }
+#scr-game .hspark { width: 120px; height: 24px; vertical-align: middle; }
+#scr-game .hspark polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+#scr-game .hwarn { color: var(--bad); }
+
+/* 人際關係圖（0.12.0） */
+#scr-game #relgraph-box svg.relgraph { width: 100%; max-height: 60vh; }
+#scr-game .rg-edge { stroke-width: 2; cursor: pointer; }
+#scr-game .rg-good { stroke: var(--good); fill: var(--good); }
+#scr-game .rg-bad { stroke: var(--bad); fill: var(--bad); }
+#scr-game .rg-mid { stroke: var(--muted); fill: var(--muted); }
+#scr-game .rg-node { cursor: pointer; }
+#scr-game .rg-node circle { fill: var(--panel); stroke: var(--accent); stroke-width: 2; }
+#scr-game .rg-node.player circle { fill: var(--accent); }
+#scr-game .rg-node.away circle { stroke-dasharray: 4 3; opacity: .7; }
+#scr-game .rg-node text { fill: var(--text); font-size: 13px; }

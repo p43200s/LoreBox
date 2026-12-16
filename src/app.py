@@ -314,6 +314,7 @@ def turn_view(rec: dict) -> dict:
         "facts": r.get("facts", []), "intent": rec.get("intent"), "lore": rec.get("lore", []),
         "stats": rec.get("narrate_stats"), "revealed": r.get("revealed_names", []),
         "trimmed": rec.get("trimmed", []), "prompt_estimate": rec.get("prompt_estimate"),
+        "prompt_parts": rec.get("prompt_parts"), "budget": rec.get("budget"), "trimmed_tail": rec.get("trimmed_tail"),
         # 回合後整理時 AI 新增的事物（故事區那一回合底下的一行「新登場：…」）
         "created": [{"id": c["id"], "name": c["name"], "kind": c["kind"],
                      "kind_label": create.KIND_LABEL.get(c["kind"], "")} for c in rec.get("created", [])],
@@ -783,6 +784,34 @@ class App:
 
     # --- 狀態 ---
 
+    def relations_graph(self) -> dict:
+        """人際關係圖（0.12.0）：主角與活著的人物（在不在場、陣營），人物之間有記錄的關係與對主角的關係
+        （只送分級名稱與標籤，隱藏的數值不送），加上陣營之間的立場。"""
+        s, scen = self.game.state, self.game.scen
+        pid = s["player"]["id"]
+        here = set(present_npcs(s))
+        ids = [pid] + [c for c, n in s["npcs"].items() if n.get("alive", True)]
+        nodes = [{"id": pid, "name": s["player"]["name"], "player": True, "present": True,
+                  "factions": faction_list(scen, s["player"].get("factions"))}]
+        nodes += [{"id": c, "name": s["npcs"][c]["name"], "player": False, "present": c in here,
+                   "minor": bool(scen.characters.get(c, {}).get("minor")),
+                   "factions": faction_list(scen, s["npcs"][c].get("factions"))} for c in ids[1:]]
+        edges = []
+        stored = s.get("rel", {})
+        for a in ids:
+            for b in ids:
+                if a == b or b not in stored.get(a, {}):
+                    continue
+                text = relations.describe(scen, s, a, b)
+                st, torn = relations.stance_detail(scen, s, a, b)
+                if text or st != "中立":
+                    edges.append({"from": a, "to": b, "text": text, "stance": st, "conflicted": torn})
+        stances = [{"a": x["id"], "b": y["id"], "stance": relations.faction_stance(scen, x["id"], y["id"])}
+                   for i, x in enumerate(scen.factions.values()) for y in list(scen.factions.values())[i + 1:]]
+        return {"nodes": nodes, "edges": edges,
+                "factions": [{"id": f["id"], "name": f["name"]} for f in scen.factions.values()],
+                "stances": [x for x in stances if x["stance"] != "中立"]}
+
     def routes(self, actions: list[dict]) -> list[dict]:
         """自動尋路（0.12.0）：到得了但不相鄰的地點、路線的第一站與大約耗時；「前往」不能用時是空的。"""
         s, scen = self.game.state, self.game.scen
@@ -1161,6 +1190,9 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         app = self.app
         try:
+            if path == "/api/relations_graph":   # 人際關係圖（0.12.0）
+                with app.lock:
+                    return self.send_json(app.relations_graph())
             if path == "/api/state":
                 if not app.lock.acquire(blocking=False):
                     if app.frozen and app.last_view:   # 回合進行中：回傳回合開始前的畫面，不等生成結束

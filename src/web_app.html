@@ -157,6 +157,10 @@
           <div id="sections"></div>
           <h4 data-info="說書人埋下、還沒有收尾的伏筆（每次整理記憶時更新）。">未解伏筆</h4>
           <ul id="threads"></ul>
+          <div class="health-box">
+            <h4 data-fold="game.health" data-folded data-info="說書人每回合收到的資料各占多少容量、離上限還有多少、這回合沿用了多少快取（命中率低時，小顯示卡每回合會慢好幾秒），以及容量不夠時裁掉了什麼。調整參數時參考用。">情境健康度</h4>
+            <div id="health"></div>
+          </div>
         </section>
       </div>
     </aside>
@@ -201,6 +205,7 @@
         </section>
         <section class="panel" data-panel="people">
           <h3 class="phead">在場人物</h3>
+          <div class="row small"><button type="button" id="btn-relgraph" class="link">◎ 關係圖</button></div>
           <div id="npcs" class="cards"></div>
         </section>
         <section class="panel" data-panel="pool">
@@ -267,6 +272,15 @@
   </dialog>
 
   <!-- 另存為新世界：原世界不動，這一局保留下來的生成物寫進新世界 -->
+  <!-- 人際關係圖（0.12.0）：主角在中間，人物圍成一圈；線的顏色是立場，滑鼠移上去或點一下看關係 -->
+  <dialog id="dlg-relgraph" class="big">
+    <h3 data-info="線代表有記錄的關係（兩人互相都有關係時是一條沒有箭頭的線，只有單方面時箭頭指向對方）。綠色是盟友、紅色是敵對、灰色是中立；虛線框是不在場的人物。點一下人物或線看關係分級。">人際關係圖</h3>
+    <label class="inline"><input type="checkbox" id="relgraph-here"> 只看在場的人物</label>
+    <div id="relgraph-box"></div>
+    <div id="relgraph-info" class="small"></div>
+    <div class="dlg-btns"><button type="button" value="close">關閉</button></div>
+  </dialog>
+
   <dialog id="dlg-saveworld">
     <h3 data-info="把目前的世界複製一份，連同這一局 AI 新增的事物一起寫進新世界（原世界不會改動）。之後可以在工坊修改，或用新世界開新局。">另存為新世界</h3>
     <div id="saveworld-list" class="small"></div>

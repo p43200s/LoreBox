@@ -317,6 +317,17 @@ class Game:
                 break
         record["lore"] = [e.get("id", e["content"][:12]) for e in lore]
         record["prompt_estimate"] = mem.estimate_tokens(msgs)
+        # 情境健康度（0.12.0）：各部分的估計 token（乘上校正係數），和預算一起給畫面看占比
+        est = lambda text: round(mem.estimate_tokens([{"content": text}]) * self.tok_ratio) if text else 0   # noqa: E731
+        whole = round(record["prompt_estimate"] * self.tok_ratio)
+        parts = {"系統設定": est(msgs[0]["content"]), "前情摘要": est(self.summary),
+                 "近期原文": round(mem.estimate_tokens(msgs[1:-1]) * self.tok_ratio) - est(self.summary) if len(msgs) > 2 else 0,
+                 "大事記": est(mem.format_chronicle(st, n_chron)), "相關設定": est(mem.format_lore(lore)),
+                 "人物與地點": est(cards) + est(nearby)}
+        parts["近期原文"] = max(0, parts["近期原文"])
+        parts["本回合情境與裁定"] = max(0, whole - sum(parts.values()))
+        record["prompt_parts"] = parts
+        record["budget"] = budget
         if trimmed:
             record["trimmed"] = trimmed
         return msgs
