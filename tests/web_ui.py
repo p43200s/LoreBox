@@ -828,6 +828,31 @@ class WebUITests(unittest.TestCase):
         self.assertFalse((wdir / "loc_大神殿.json").exists())
         village = json.loads(appinfo.read_text(wdir / "loc_村莊廣場.json"))
         self.assertEqual([e["to"] for e in village["exits"]], ["北門哨站"])   # 指向北門哨站的出口原本就有：只留一個
+        # 0.11.1：物品表格改名稱時固定原本的 ID；「改 ID」一起改用到它的地方
+        p.click('#scr-workshop #tabs [data-tab="items"]')
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('items.json') && {w}.querySelector('.list-sheet tr[data-fp]')", 10)
+        row = p.js(f"""Array.from({w}.querySelectorAll('.list-sheet tr[data-fp]'))
+            .findIndex((tr) => tr.querySelector('td[data-fp$=".name"] input')?.value === '治療藥水')""")
+        self.assertGreaterEqual(row, 0)
+        p.set_value(f'#scr-workshop .list-sheet td[data-fp="list.{row}.name"] input', "紅色藥水")
+        self.assertEqual(p.js(f"{w}.querySelector('.list-sheet td[data-fp=\"list.{row}.id\"] input').value"), "治療藥水")
+
+        def item(pred):
+            return next((x for x in json.loads(appinfo.read_text(wdir / "items.json")) if pred(x)), None)
+        end = time.monotonic() + 8
+        while not item(lambda x: x.get("name") == "紅色藥水"):
+            if time.monotonic() > end:
+                self.fail("等待自動存檔逾時：物品改名")
+            time.sleep(0.1)
+        self.assertEqual(item(lambda x: x.get("name") == "紅色藥水").get("id"), "治療藥水")
+        p.click(f'#scr-workshop .list-sheet tr[data-fp="list.{row}"] td[data-fp="list.{row}.$rename"] button')
+        p.wait(f"{w}.querySelector('#dlg-refs').open", 5)
+        p.set_value("#scr-workshop #refs-new", "紅色藥水")
+        p.wait(f"{w}.querySelectorAll('#refs-list li').length >= 2 && !{w}.querySelector('#refs-ok').disabled", 10)
+        p.click("#scr-workshop #refs-ok")
+        p.wait(f"!{w}.querySelector('#dlg-refs').open", 10)
+        self.assertEqual(item(lambda x: x.get("name") == "紅色藥水").get("id"), "紅色藥水")
+        self.assertIn('"紅色藥水"', appinfo.read_text(wdir / "scn_集結啟程.json"))   # 開場物品跟著改
         self.nav(p, "workshop", "#btn-workshop")   # 「☰」→「自訂工坊」回到首頁
         p.wait(f"!{w}.querySelector('#home').hidden", 10)
         self.no_errors(p)

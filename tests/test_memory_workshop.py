@@ -1,5 +1,6 @@
 """長期記憶（token 估計、摘要視窗、世界書關鍵字）、劇情建議的事件進度，以及工坊後端（限定路徑讀寫、新增刪除、
 驗證、新建世界與劇本）。不需要模型。"""
+import json
 import os
 import sys
 import unittest
@@ -183,6 +184,10 @@ class WorkshopTests(unittest.TestCase):
         self.assertEqual([h for h in ws_refs.find(self.data, W, "金幣") if h["how"] != "text"], [])
         self.assertIn("巴林揮動戰鎚", (self.wdir / "actions.json").read_text(encoding="utf-8"))   # 敘述文字不改
         self.assertTrue(workshop.validate(self.data, W)["ok"])
+        # 0.11.1：顯示名稱不跟著改；沒寫 id 的物品寫上新 id、名稱照舊
+        self.assertEqual(workshop.read(self.data, W, "chr_老巴林.json")["data"]["name"], "巴林")
+        gold = next(x for x in workshop.read(self.data, W, "items.json")["data"] if x.get("id") == "金幣袋")
+        self.assertEqual(gold["name"], "金幣")
         for bad in ("莉莉絲", "老巴林", "1號", "a.b"):
             with self.assertRaises(workshop.WorkshopError):
                 ws_refs.rename(self.data, W, "character", "老巴林" if bad != "老巴林" else "莉莉絲", bad)
@@ -195,10 +200,29 @@ class WorkshopTests(unittest.TestCase):
         self.assertTrue(workshop.validate(self.data, W)["ok"])
         res = ws_refs.remove(self.data, W, "character", "巴林", "strip")
         self.assertEqual({h["file"] for h in res["manual"]}, {"actions.json", "scn_集結啟程__quests.json"})
+        qfile = "scn_集結啟程__quests.json"
+        names = [q["name"] for q in workshop.read(self.data, W, qfile)["data"]]
         ws_refs.remove(self.data, W, "character", "巴林", "strip", apply=True)
         workshop.delete(self.data, W, "chr_巴林.json")
         left = [h for h in ws_refs.find(self.data, W, "巴林") if h["how"] in ("key", "value")]
         self.assertEqual(left, [])
+        # 0.11.1：任務本身不會因為委託人是他就整個刪掉（只拿掉 giver；用到他的階段整列拿掉）
+        quests = workshop.read(self.data, W, qfile)["data"]
+        self.assertEqual([q["name"] for q in quests], names)
+        self.assertFalse(any(q.get("giver") == "巴林" for q in quests))
+        # 必填欄位（開場地點）不拿掉、留給創作者另外選；可選主角那一列只因為 location 指向它不會整列拿掉
+        scn = "scn_集結啟程.json"
+        before = workshop.read(self.data, W, scn)["data"]
+        res = ws_refs.remove(self.data, W, "location", "橡木酒館", "strip")
+        req = [h for h in res["manual"] if "必填" in (h.get("text") or "")]
+        self.assertTrue(any(h["file"] == scn and "start" in h["where"] for h in req), res["manual"])
+        ws_refs.remove(self.data, W, "location", "橡木酒館", "strip", apply=True)
+        after = workshop.read(self.data, W, scn)["data"]
+        self.assertEqual(after["start"]["location"], "橡木酒館")
+        self.assertEqual([p["id"] for p in after["playable"]], [p["id"] for p in before["playable"]])
+        # 刪除人物：可選主角那一列（id 是他）整列拿掉
+        ws_refs.remove(self.data, W, "character", "莉莉絲", "strip", apply=True)
+        self.assertNotIn("莉莉絲", [p["id"] for p in workshop.read(self.data, W, scn)["data"]["playable"]])
         with self.assertRaises(workshop.WorkshopError):
             ws_refs.remove(self.data, W, "character", "莉莉絲", "retarget", "沒有這個人")
 
@@ -351,6 +375,8 @@ class WorkshopTests(unittest.TestCase):
         wd = self.data / "worlds" / "龍谷副本"
         workshop.create_scenario(self.data, "龍谷副本", "集結啟程2", copy_from="集結啟程")
         self.assertEqual(workshop.delete_scenario(self.data, "龍谷副本", "集結啟程"), ["屠龍遠征"])
+        self.assertNotIn("集結啟程", json.dumps(workshop.read(self.data, "龍谷副本", "scn_屠龍遠征.json")["data"].get("continues"),
+                                             ensure_ascii=False))   # 0.11.1：失效的接續一起拿掉
         self.assertEqual(sorted(p.name for p in wd.glob("scn_集結啟程_*.json")) + sorted(p.name for p in wd.glob("scn_集結啟程.json")), [])
         self.assertTrue((wd / "scn_集結啟程2__relations.json").is_file())
         self.assertTrue((wd / "scn_屠龍遠征.json").is_file())
@@ -369,13 +395,17 @@ class WorkshopTests(unittest.TestCase):
         self.assertTrue((self.data / "worlds" / W).is_dir())
         with self.assertRaises(workshop.WorkshopError):
             workshop.rename_world(self.data, W, "  ")
+        workshop.backup_world(self.data, W)
         entry = workshop.delete_world(self.data, W)
         self.assertEqual(workshop.world_list(self.data), [])
         self.assertEqual([t["entry"] for t in workshop.trash_list(self.data)], [entry])
         self.assertEqual(workshop.trash_list(self.data)[0]["name"], "新名字")
-        workshop.create_world(self.data, "佔位", wid=W)                 # 原本的 ID 被新的世界用掉了
+        self.assertFalse(workshop.backups_dir(self.data, W).exists())   # 0.11.1：備份跟著進回收桶
+        workshop.create_world(self.data, "新名字", wid=W)               # 原本的 ID 與名稱被新的世界用掉了
         self.assertEqual(workshop.restore_world(self.data, entry), f"{W}_2")
         self.assertTrue(workshop.validate(self.data, f"{W}_2")["ok"])
+        self.assertEqual({w["id"]: w["name"] for w in workshop.world_list(self.data)}[f"{W}_2"], "新名字（2）")
+        self.assertEqual(len(list(workshop.backups_dir(self.data, f"{W}_2").glob("*.zip"))), 1)
         self.assertEqual(workshop.trash_list(self.data), [])
         entry = workshop.delete_world(self.data, f"{W}_2")
         for bad in ("", "..", "../worlds", "不存在"):
@@ -383,6 +413,7 @@ class WorkshopTests(unittest.TestCase):
                 workshop.restore_world(self.data, bad)
         workshop.purge_trash(self.data, entry)
         self.assertEqual(workshop.trash_list(self.data), [])
+        self.assertFalse(workshop.backups_dir(self.data, entry).exists())   # 永久刪除時備份一起刪
 
     def test_backup_export_import(self):
         """備份只留最新 10 份；匯出的 zip 匯入回來時 ID 與名稱自動改，不認得的檔案略過；壞掉的 zip 有清楚的錯誤。"""

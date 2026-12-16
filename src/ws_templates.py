@@ -4,7 +4,7 @@
     {"name": 範本名稱, "description": 一句說明, "files": {檔名: 檔案內容（JSON 能表示的資料）}}
 檔名只能是世界資料夾認得的檔案（ws_workshop.known_file）。範本由 tool_make_template.py 從現有世界產生。
 
-從範本新增世界時同名自動改名（名稱加「（2）」、ID 加「_2」），絕不覆蓋現有世界。
+從範本新增世界時同名自動改名（名稱加「（2）」，ID 從新名稱產生、仍撞到時再加「_2」），絕不覆蓋現有世界。
 「空白世界」範本也是工坊「新建世界」的空白起點。
 """
 from __future__ import annotations

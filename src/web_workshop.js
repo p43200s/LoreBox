@@ -28,6 +28,9 @@ const $ = (sel) => root.querySelector(sel);
 //          欄位 type button：格子裡是按鈕（text、title、onClick(row)）；
 //          fixed: true：列數固定（沒有刪除、上下移、新增；例如角色表，每一列是一個檔案）
 
+// 這次在工坊裡按「新增」或「複製」加的清單項目：改名稱時 ID 照樣跟著名稱（還沒有地方用到它），見 table 的 origName
+const freshRows = new WeakSet();
+
 const Forms = (() => {
   const el = LB.el;
   // 外部掛上的輔助：expr(input, kind) 運算式自動完成與即時檢查、names(getInput, kind) 「{…}」可用名稱按鈕、
@@ -452,6 +455,11 @@ const Forms = (() => {
       rows = (raw || []).map((item) => (f.array ? Object.assign({}, item) : toRow(item)));
     }
     const checks = [];
+    // 清單項目沒寫 id 時 ID 從名稱產生（物品、任務、招式、敵人、陣營……）：已經存在的項目改名稱時，
+    // 先把原本的 ID 寫進 id 欄，用到它的地方（inv.X、quests.X、招式清單）才不會悄悄失效。
+    // 「已經存在」＝開啟表格時就有的列（這次按「新增」加的列不算，ID 照樣跟著名稱，見 freshRows）
+    const hasIdCol = !keyed && !f.array && cols.some((c) => c.key === "id" && !c.readonly) && cols.some((c) => c.key === "name");
+    const origName = new WeakMap();
 
     function commit() {
       let v;
@@ -490,6 +498,7 @@ const Forms = (() => {
       }
       tbl.append(head);
       rows.forEach((row, i) => {
+        if (hasIdCol && !row.id && row.name && !origName.has(row) && !freshRows.has(row)) origName.set(row, row.name);
         const tr = el("tr");
         tr.dataset.fp = `${f.key}.${keyed ? row.$key ?? "" : i}`;
         const ops = el("td", "ops");
@@ -528,6 +537,12 @@ const Forms = (() => {
           const dotted = typeof c.key === "string" && c.key.includes(".");
           const ctl = control({ rows: 1, ...c, label: `${f.label} 第 ${i + 1} 列的${c.label}`, inline: true },
             dotted ? getPath(row, c.key) : row[c.key], (v) => {
+              if (c.key === "name" && hasIdCol && !row.id && origName.has(row) && v !== origName.get(row)
+                  && makeId(origName.get(row))) {
+                row.id = makeId(origName.get(row));   // 固定原本的 ID（見 origName）
+                const idInput = tr.querySelector(`td[data-fp="${tr.dataset.fp}.id"] input`);
+                if (idInput) idInput.value = row.id;
+              }
               if (dotted) setPath(row, c.key, v);
               else if (v === undefined) delete row[c.key]; else row[c.key] = v;
               commit();
@@ -544,6 +559,7 @@ const Forms = (() => {
         const r = f.blank ? f.blank(rows) : {};
         for (const c of cols) if (c.init !== undefined) setPath(r, String(c.key), c.init);
         if (keyed && keyed.init !== undefined) r.$key = keyed.init;
+        freshRows.add(r);
         rows.push(r);
         commit();
         render();
@@ -1318,7 +1334,8 @@ const Editors = (() => {
       return { addText: "＋ 新增物品", blank: uniqueName("新物品"), note: "運算式用 inv.<ID> 讀取持有數量；同 ID 的劇本物品會取代世界物品。",
         columns: [
           { key: "name", label: "名稱", width: "16%", optional: false },
-          { key: "id", label: "ID（選填）", width: "13%", placeholder: "從名稱產生", title: "空白時從名稱產生" },
+          { key: "id", label: "ID（選填）", width: "13%", placeholder: "從名稱產生", title: "空白時從名稱產生；改已經在用的 ID 請按「改 ID」，才會一起改用到它的地方" },
+          ...(ctx.renameItem ? [{ key: "$rename", type: "button", label: "", text: "改 ID", title: "改這個物品的 ID，並一起改用到它的地方（背包、商店、條件……）", onClick: ctx.renameItem }] : []),
           { key: "desc", label: "描述", type: "textarea" },
           { key: "hidden", label: "不告訴說書人", type: "bool", width: "64px" },
           { key: "value", label: "價值", type: "int", width: "64px", title: "商店沒寫售價時用它，收購價也從它算" },
@@ -3101,6 +3118,7 @@ function renderMap(d, body) {
 // 用表格編輯的清單（物品、關鍵字）：檔案是陣列，包成 {list: […]} 給表格
 function renderListSheet(d, body, def) {
   const ctx = context(d);
+  if (d.list === "items") ctx.renameItem = renameItem;
   Editors.setNames(ctx);
   const cfg = def.sheet(ctx);
   const holder = { list: d.work };
@@ -3149,6 +3167,7 @@ function renderList(d, body) {
       for (let i = 2; a.some((x) => x && x.name === n); i++) n = `${item.name}${i}`;
       item.name = n;
     }
+    freshRows.add(item);
     a.push(item);
     d.sel = a.length - 1;
   })).dataset.op = "add";
@@ -3158,6 +3177,7 @@ function renderList(d, body) {
     const copy = structuredClone(a[d.sel]);
     delete copy.id;
     if (copy.name) copy.name += "（複製）";
+    freshRows.add(copy);
     a.splice(d.sel + 1, 0, copy);
     d.sel += 1;
   })).dataset.op = "copy";
@@ -3201,7 +3221,16 @@ function renderList(d, body) {
     }
     count.textContent = text || pred ? `顯示 ${shown}／${a.length} 筆` : `共 ${a.length} 筆`;
     if (a[d.sel] && typeof a[d.sel] === "object") {
-      itemForm = Forms.build(def.item(ctx), a[d.sel], () => {
+      const item = a[d.sel];
+      const schema = def.item(ctx);
+      // 沒寫 id 的項目改名稱時先固定原本的 ID（同表格的 origName；這次新增或複製的項目不固定）
+      const orig = !item.id && !freshRows.has(item) && schema.some((f) => f.key === "id" && !f.readonly) ? item.name : null;
+      itemForm = Forms.build(schema, item, () => {
+        if (orig && !item.id && item.name !== orig && makeId(orig)) {
+          item.id = makeId(orig);
+          const inp = pane.querySelector('input[name="id"]');
+          if (inp) inp.value = item.id;
+        }
         const cur = ul.querySelector(".litem.active");
         if (cur) cur.textContent = def.label(a[d.sel]);
         touched();
@@ -3538,6 +3567,20 @@ async function importCard() {
   $("#dlg-card").showModal();
 }
 
+// 物品表格的「改 ID」：先存檔，改好後重新讀取這份清單
+async function renameItem(row) {
+  const d = S.doc;
+  const id = row.id || makeId(row.name);
+  if (!id) return alert("這一列還沒有名稱或 ID");
+  await saver.flush();
+  const r = await Refs.rename(null, row.name || id, { kind: "item", id });
+  if (!r) return;
+  S.hist.delete(histKey(d));
+  await loadWorlds();
+  await openDoc({ ...d, work: null });
+  showValidation(r.validation);
+}
+
 // 改目前人物或地點的 ID；改好後打開改名後的檔案
 async function renameId() {
   const d = S.doc;
@@ -3556,7 +3599,7 @@ async function renameId() {
 const Refs = (() => {
   const HOW = { key: "鍵", value: "值", expr: "運算式" };
   const kindOf = (path) => (/(?:^|__)chr_/.test(path) ? "character" : "location");
-  const label = (kind) => (kind === "character" ? "人物" : "地點");
+  const label = (kind) => ({ character: "人物", location: "地點", item: "物品" })[kind] || kind;
   let done = null;
   let seq = 0;   // 預覽的序號：較早送出、較晚回來的結果不顯示
 
@@ -3566,7 +3609,7 @@ const Refs = (() => {
     for (const m of res.moves || []) ul.append(el("li", "", `檔案改名：${m[0]} → ${m[1]}`));
     for (const h of res.changes || []) {
       const li = el("li", "", `${h.file} › ${h.where}`);
-      li.append(el("span", "how", HOW[h.how] || h.how));
+      li.append(el("span", "how", h.drop ? "整列移除" : HOW[h.how] || h.how));   // drop：出口、商店的一列、任務階段
       ul.append(li);
     }
     for (const h of res.manual || []) {
@@ -3576,7 +3619,7 @@ const Refs = (() => {
     }
     const n = (res.changes || []).length, t = (res.text || []).length;
     $("#refs-summary").textContent = (extra || "") + (n ? `會修改 ${n} 個地方。` : "沒有其他地方用到它。")
-      + ((res.manual || []).length ? `另有 ${res.manual.length} 個運算式需要手動修改。` : "")
+      + ((res.manual || []).length ? `另有 ${res.manual.length} 個地方需要手動修改。` : "")
       + (t ? `敘述文字裡提到 ${t} 次，不會自動修改。` : "");
   }
 
@@ -3641,9 +3684,10 @@ const Refs = (() => {
     return p;
   }
 
-  // 改 ID：回傳 rename_id 的結果（含 moves、validation），取消時 null
-  async function rename(path, name) {
-    const kind = kindOf(path), id = entityId(path);
+  // 改 ID：回傳 rename_id 的結果（含 moves、validation），取消時 null。
+  // ent：沒有自己檔案的對象（物品）直接給 {kind, id}
+  async function rename(path, name, ent) {
+    const kind = ent ? ent.kind : kindOf(path), id = ent ? ent.id : entityId(path);
     const inp = $("#refs-new");
     inp.value = id;
     let timer = 0;

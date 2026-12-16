@@ -79,6 +79,21 @@ def _path_text(path: list) -> str:
     return " › ".join(f"[{p + 1}]" if isinstance(p, int) else str(p) for p in path) or "（整個檔案）"
 
 
+# 顯示用的名稱，不是引用：改 ID、改指向時不動（人物的 name 剛好等於 ID 時，改 ID 不會連顯示名稱一起改）
+LABEL_KEYS = ("name",)
+# 刪除時「一併移除引用」不能拿掉的欄位：拿掉了劇本就不能開始，留給創作者另外選（驗證會標出來）
+REQUIRED_KEYS = ("protagonist", "location")
+# 清單裡的一列「指的就是它」的欄位：出口的 to、商店與掉落的 item、階段的 npc／enemy、可選主角的 id……
+# 這些欄位指向被刪的對象時整列拿掉；同一列的其他欄位（例如可選主角的 location）只拿掉欄位或留給創作者
+ROW_KEYS = ("id", "to", "item", "npc", "enemy", "target", "character")
+
+
+def _is_row(path: list) -> bool:
+    """path 指到的欄位是「清單裡的一列」的主要欄位（見 ROW_KEYS）：一併移除引用時整列拿掉。
+    檔案最上層清單的項目（items.json 的一個物品、quests.json 的一個任務）不算，只拿掉那個欄位。"""
+    return len(path) >= 3 and isinstance(path[-2], int) and path[-1] in ROW_KEYS
+
+
 def _walk(obj, eid: str, path: list, hits: list):
     if isinstance(obj, dict):
         for k, v in obj.items():
@@ -89,8 +104,12 @@ def _walk(obj, eid: str, path: list, hits: list):
         for i, v in enumerate(obj):
             _walk(v, eid, path + [i], hits)
     elif isinstance(obj, str):
+        key = path[-1] if path and isinstance(path[-1], str) else None
         if obj == eid:
-            hits.append({"where": _path_text(path), "how": "value"})
+            if key in LABEL_KEYS:
+                hits.append({"where": _path_text(path), "how": "text"})
+            else:
+                hits.append({"where": _path_text(path), "how": "value", "key": key, "row": _is_row(path)})
         elif _expr_spans(obj, eid):
             hits.append({"where": _path_text(path), "how": "expr", "text": obj})
         elif eid in obj:
@@ -107,7 +126,7 @@ def _rewrite(obj, eid: str, new: str):
                 if isinstance(out[nk], int) and isinstance(v, int) and not isinstance(v, bool):
                     out[nk] += v
                 continue
-            out[nk] = _rewrite(v, eid, new)
+            out[nk] = v if k in LABEL_KEYS and isinstance(v, str) else _rewrite(v, eid, new)
         return out
     if isinstance(obj, list):
         return [_rewrite(v, eid, new) for v in obj]
@@ -122,15 +141,19 @@ def _rewrite(obj, eid: str, new: str):
 _DROP = object()
 
 
-def _strip(obj, eid: str, in_list: bool = False):
+def _strip(obj, eid: str, row: bool = False):
     """一併移除引用：鍵等於 id 的項目拿掉；清單裡等於 id 的字串拿掉；
-    清單裡的物件有欄位值等於 id（例如出口、商店的一列、任務階段的對象）整個物件拿掉；
-    不在清單裡的物件欄位值等於 id 時只拿掉那個欄位。運算式不改（回報給畫面，需要手動處理）。"""
+    清單裡的一列（出口、商店的一列、任務階段，見 _is_row）有欄位值等於 id 時整列拿掉；
+    其他物件（含檔案最上層清單的項目，例如任務本身）只拿掉那個欄位，但必填欄位（REQUIRED_KEYS）與顯示名稱不動。
+    運算式不改（回報給畫面，需要手動處理）。"""
+    def ref(k, v):
+        return isinstance(v, str) and v == eid and k not in LABEL_KEYS
+
     if isinstance(obj, dict):
-        if in_list and any(isinstance(v, str) and v == eid for v in obj.values()):
+        if row and any(ref(k, v) and k in ROW_KEYS for k, v in obj.items()):
             return _DROP
         return {k: _strip(v, eid) for k, v in obj.items()
-                if k != eid and not _expr_spans(k, eid) and not (isinstance(v, str) and v == eid)}
+                if k != eid and not _expr_spans(k, eid) and not (ref(k, v) and k not in REQUIRED_KEYS)}
     if isinstance(obj, list):
         out = [_strip(v, eid, True) for v in obj if not (isinstance(v, str) and v == eid)]
         return [v for v in out if v is not _DROP]
@@ -213,11 +236,29 @@ def rename(data_dir: Path, world: str, kind: str, old: str, new: str, apply: boo
             raise ws.WorkshopError(f"檔案已經存在：{dst}")
     res = {"changes": [h for h in hits if h["how"] != "text"], "moves": moves,
            "text": [h for h in hits if h["how"] == "text"]}
+    if kind == "item":   # 物品自己的那一筆（沒寫 id 時 ID 就是名稱）：寫上新的 id、名稱不變
+        res["changes"] += [{"file": p.name, "where": f"[{i + 1}] › id", "how": "value"} for p, i in _item_entries(wd, old)
+                           if not any(h["file"] == p.name and h["where"] == f"[{i + 1}] › id" for h in res["changes"])]
     if apply:
+        if kind == "item":
+            for p, i in _item_entries(wd, old):
+                data = ws._read_quiet(p)
+                data[i]["id"] = new
+                ws.write_json(p, data)
         _apply(wd, old, new, {h["file"] for h in res["changes"]})
         for src, dst in moves:
             (wd / src).rename(wd / dst)
     return res
+
+
+def _item_entries(wd: Path, eid: str) -> list[tuple[Path, int]]:
+    """物品清單（世界與各劇本）裡 ID 是 eid 的那幾筆：[(檔案, 第幾筆)]。"""
+    out = []
+    for p in [wd / "items.json", *sorted(wd.glob("scn_*__items.json"))]:
+        data = ws._read_quiet(p)
+        if isinstance(data, list):
+            out += [(p, i) for i, x in enumerate(data) if isinstance(x, dict) and str(x.get("id") or x.get("name")) == eid]
+    return out
 
 
 def _apply(wd: Path, old: str, new: str, files: set) -> None:
@@ -247,8 +288,11 @@ def remove(data_dir: Path, world: str, kind: str, eid: str, mode: str, target: s
         return res
     if mode != "strip":
         raise ws.WorkshopError(f"不支援的處理方式：{mode}")
-    res = {"changes": [h for h in hits if h["how"] in ("key", "value")],
-           "manual": [h for h in hits if h["how"] == "expr"],
+    required = [h for h in hits if h["how"] == "value" and not h.get("row") and h.get("key") in REQUIRED_KEYS]
+    res = {"changes": [{**h, **({"drop": True} if h.get("row") else {})}
+                       for h in hits if h["how"] in ("key", "value") and h not in required],
+           "manual": [h for h in hits if h["how"] == "expr"]
+                     + [{**h, "text": f"{eid}（必填，刪除後要另外選）"} for h in required],
            "text": [h for h in hits if h["how"] == "text"]}
     if apply:
         for name in sorted({h["file"] for h in res["changes"]}):
@@ -279,6 +323,9 @@ def _tidy_exits(wd: Path) -> None:
 
 
 def _strip_top(data, eid):
+    """檔案最上層是清單時（items.json、quests.json），裡面的項目是實體本身：只拿掉欄位，不整項刪除。"""
+    if isinstance(data, list):
+        return [_strip(v, eid) for v in data if not (isinstance(v, str) and v == eid)]
     r = _strip(data, eid)
     return data if r is _DROP else r
 

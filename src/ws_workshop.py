@@ -328,8 +328,15 @@ def delete_scenario(data_dir: Path, world: str, sid: str) -> list[str]:
         if info and info["kind"] == "scenario":
             sc = _read_json_safe(p)
             cont = sc.get("continues") or []
-            if sid in (cont if isinstance(cont, list) else [cont]):
+            listed = cont if isinstance(cont, list) else [cont]
+            if sid in listed:   # 接在它後面的劇本：拿掉這個失效的接續（畫面提醒）
                 after.append(sc.get("name") or info["scenario"])
+                left = [c for c in listed if c != sid]
+                if left:
+                    sc["continues"] = left if isinstance(cont, list) else left[0]
+                else:
+                    sc.pop("continues", None)
+                write_json(p, sc)
     return after
 
 
@@ -803,7 +810,18 @@ def delete_world(data_dir: Path, world: str) -> str:
     dst = _unused(trash_dir(data_dir), f"{world}__{_stamp()}")
     trash_dir(data_dir).mkdir(parents=True, exist_ok=True)
     shutil.move(str(src), str(dst))
+    _move_backups(data_dir, world, dst.name)   # 備份跟著世界走：同 ID 的新世界不會和它共用、輪替掉它的備份
     return dst.name
+
+
+def _move_backups(data_dir: Path, old: str, new: str) -> None:
+    """data\\backups\\<old> 改名成 <new>（世界進出回收桶時）；目標已經存在時不動。"""
+    src, dst = backups_dir(data_dir, old), backups_dir(data_dir, new)
+    if src.is_dir() and not dst.exists():
+        try:
+            src.rename(dst)
+        except OSError:   # 備份只是保險：搬不動不影響刪除或還原
+            pass
 
 
 def _trash_entry(data_dir: Path, entry: str) -> Path:
@@ -831,12 +849,18 @@ def restore_world(data_dir: Path, entry: str) -> str:
     src = _trash_entry(data_dir, entry)
     wid = src.name.rpartition("__")[0] or src.name
     wid = _free_id(data_dir, wid if is_id(wid) else "world")
+    name = _name_of(src / "world.json", wid)
+    new_name = _free_name(data_dir, name)   # 刪除後又建了同名的世界：還原的改成「名稱（2）」
     shutil.move(str(src), str(worlds_dir(data_dir) / wid))
+    if new_name != name:
+        _rename(worlds_dir(data_dir) / wid / "world.json", new_name)
+    _move_backups(data_dir, src.name, wid)
     return wid
 
 
 def purge_trash(data_dir: Path, entry: str) -> None:
     shutil.rmtree(_trash_entry(data_dir, entry))
+    shutil.rmtree(backups_dir(data_dir, entry), ignore_errors=True)   # 永久刪除：它的備份一起刪
 
 
 def _zip_world(wd: Path, out: Path, folder: str) -> None:
