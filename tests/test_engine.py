@@ -13,6 +13,7 @@ from eng_llm import LLMError
 from game_chrono import cn_number
 from game_expr import ExprError, Flags, evaluate, parse_dice, render, sum_distribution
 from game_game import CHANGED_PREFIX, Game
+from game_prompts import build_narrator_system
 from game_rules import (InvalidAction, available_actions, check_text, classify, resolve, run_check, success_chance,
                         target_options)
 from game_scenario import list_scenarios, load_scenario
@@ -346,16 +347,13 @@ class GameTests(unittest.TestCase):
         g2 = Game.load(path, _paths.DATA, None, config())
         self.assertEqual(g2.state, self.game.state)
         self.assertEqual(len(g2.turns), len(self.game.turns))
-        self.assertNotIn("nsfw", data)   # 遊戲設定不跟著存檔
+        self.assertNotIn("show_numbers", data)   # 遊戲設定不跟著存檔
 
     def test_settings_follow_config(self):
-        """成人內容、記憶設定直接讀環境設定：改了 cfg 立即作用在目前的遊戲。"""
-        self.game.cfg["game"]["nsfw"] = True
+        """記憶設定直接讀環境設定：改了 cfg 立即作用在目前的遊戲。說書人的系統 Prompt 沒有內容分級（0.13.0）。"""
         self.game.cfg["game"].setdefault("memory", {})["recent_turns"] = 3
-        self.assertTrue(self.game.nsfw)
         self.assertEqual(self.game.mem_cfg["recent_turns"], 3)
-        self.game.cfg["game"]["nsfw"] = False
-        self.assertFalse(self.game.nsfw)
+        self.assertNotIn("內容分級", build_narrator_system(self.game.scen, self.game.state))
 
     def test_save_version_check(self):
         for v in (0, None, "1", 2):

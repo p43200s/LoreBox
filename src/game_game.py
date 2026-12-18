@@ -1,6 +1,6 @@
 """回合控制器：意圖解析 → 規則裁定 → 說書人敘事，並負責長期記憶、撤回、重寫敘事與存讀檔。
 
-不依賴任何 UI：終端機版與之後的網頁版都只呼叫這裡的方法。
+不依賴任何 UI：網頁版與開發者主控台（main.py）都只呼叫這裡的方法。
 """
 import copy
 import json
@@ -17,7 +17,6 @@ import game_cards as cards
 import game_combat as combat
 import game_create as create
 import game_export
-import game_gallery as gallery
 import game_generate as gen
 import game_memory as mem
 import game_quests as quests
@@ -47,7 +46,6 @@ class Game:
         self.cfg = cfg
         self.initial_state = state or new_state(scen, player_name, protagonist, legacy, custom=custom)
         self.legacy_dir: Path = appinfo.LEGACY   # 結局時傳承包寫到這裡（測試可改）
-        self.gallery_dir: Path | None = appinfo.GALLERY   # 結局與人物圖鑑（None＝不記錄）
         self.state = copy.deepcopy(self.initial_state)
         self.upgraded_from: int | None = None   # 讀檔時從哪個舊版本升級上來（UI 可提示）
         # 開局或讀檔時要提示玩家的事（UI 提示一次）：世界有錯而停用的項目（scen.disabled）、讀檔時因為世界改過而做的調整
@@ -183,10 +181,6 @@ class Game:
         self._relay_section(record)
         if result.get("ending"):
             self.save_legacy(record)
-        if self.gallery_dir:   # 圖鑑：這一回合新遇到的結局、人物、秘密（撤回時拿掉）
-            added = gallery.note(self.gallery_dir, self.scen, self.state, intent.get("target") or "")
-            if added:
-                record["gallery_new"] = added
         if not defer_memory:
             self.start_memory()
         return record
@@ -289,7 +283,7 @@ class Game:
                 chronicle=mem.format_chronicle(st, n_chron), lore=mem.format_lore(lore),
                 cards=cards, absent_only=absent_only, foreshadow=foreshadow, nearby=nearby, corrections=corrections,
                 last_said=last_said)
-            return build_narrator_messages(scen, st, self.nsfw, window, self.summary, turn_msg, layer, loc_layer)
+            return build_narrator_messages(scen, st, window, self.summary, turn_msg, layer, loc_layer)
 
         while True:
             msgs = build()
@@ -378,8 +372,6 @@ class Game:
                 (self.legacy_dir / removed["legacy"]).unlink(missing_ok=True)
             except OSError:
                 pass
-        if self.gallery_dir:
-            gallery.forget(self.gallery_dir, self.scen.world_id, removed.get("gallery_new"))
         overrides = self.state.get("overrides")   # 玩家改的人物卡文字屬於這一局的設定，不跟著撤回
         self.state = copy.deepcopy(self._snapshot())
         self.state["overrides"] = overrides
@@ -409,8 +401,6 @@ class Game:
         if rec.get("legacy"):
             rec.pop("legacy")
             self.save_legacy(rec)
-        if self.gallery_dir:
-            gallery.add(self.gallery_dir, self.scen.world_id, rec.get("gallery_new"))
         return rec
 
     # === 回合之間的修改（安排出場、送客、修改人物） ===
@@ -788,12 +778,24 @@ class Game:
 
     # 遊戲設定直接讀環境設定（config.json）：設定視窗寫入後立即作用在目前的遊戲，存檔不另外記
     @property
-    def nsfw(self) -> bool:
-        return bool(self.cfg.get("game", {}).get("nsfw", False))
-
-    @property
     def mem_cfg(self) -> dict:
         return {**mem.DEFAULT_MEMORY_CFG, **self.cfg.get("game", {}).get("memory", {})}
+
+    def debug_state(self, rec: dict | None = None) -> dict:
+        """開發者主控台 --json 用的狀態摘要（目前狀態，加上 rec 這一回合的意圖與裁定）。"""
+        st, scen = self.state, self.scen
+        out = {"turn": st["turn"], "time": time_text(scen, st), "location": st["location"],
+               "present": present_npcs(st), "party": list(st.get("party", [])),
+               "mode": (st.get("mode") or {}).get("id"), "ending": (st.get("ending") or {}).get("name"),
+               "quests": {q: v["status"] for q, v in st.get("quests", {}).items() if v.get("status") != "pending"}}
+        if rec:
+            r = rec["result"]
+            out.update(input=rec["input"], intent=rec["intent"], action=r["action_name"], target=r["target_name"],
+                       outcome=(r.get("check") or {}).get("outcome"), facts=r["facts"],
+                       deltas=[{"who": d["who"], "label": d["label"], "before": d["before"], "after": d["after"]}
+                               for d in r["deltas"]],
+                       chars=len(rec.get("narration") or ""), created=[c["name"] for c in rec.get("created", [])])
+        return out
 
     # === 存讀檔 ===
 

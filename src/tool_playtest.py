@@ -6,9 +6,15 @@ r"""長局實測：用本機模型（預設 Gemma 4 E2B、「4G」檔次的參�
     bin\python\python.exe -I -B src\tool_playtest.py --worlds 星見學園 --turns 10
     bin\python\python.exe -I -B src\tool_playtest.py --port 8099 --tag 改前   已經有 llama-server 在跑時直接沿用
     bin\python\python.exe -I -B src\tool_playtest.py --rescan _logs\playtest\<資料夾>   只重跑檢查（不呼叫模型）
+    bin\python\python.exe -I -B src\tool_playtest.py --judge                 跑完再請模型評分（AI 評審，0.13.0）
+    bin\python\python.exe -I -B src\tool_playtest.py --rescan <資料夾> --judge  只替既有的紀錄評分
+    --model-path D:\models\x.gguf：模型不在 bin\models 時直接指定檔案
 
 報告在 _logs\playtest\<時間>_<tag>\：每個世界一份 <世界>.jsonl（逐回合紀錄）與 <世界>.txt（逐回合摘要與檢查），
-加上 summary.txt（三個世界的檢查數字）。
+加上 summary.txt（三個世界的檢查數字）；有評審時另有 <世界>.judge.json。
+
+AI 評審：每 7 回合一段請模型打 1～5 分（劇情推進、意外感、伏筆回收、人物主動性），各段平均。
+分段是為了讓 8K context 的小模型也讀得完；比較改前改後時要用同一個模型、同樣的分段。
 """
 from __future__ import annotations
 
@@ -201,6 +207,75 @@ def write_report(folder: Path, name: str, recs: list[dict]) -> dict:
     return s
 
 
+# === AI 評審 ===
+
+JUDGE_KEYS = {"progress": "劇情推進", "surprise": "意外感", "payoff": "伏筆回收", "agency": "人物主動性"}
+JUDGE_SEGMENT = 7
+JUDGE_SYSTEM = """你是嚴格的小說編輯，替一段互動小說（玩家輸入＋說書人寫的正文）打分數，每項 1～5 分：
+- progress 劇情推進：故事有沒有往前走（新情報、新局面、離目標更近），還是原地打轉、重複同樣的對話。
+- surprise 意外感：有沒有出乎意料但合理的發展（突發事件、反轉、新人物帶來的變化）。全部照玩家預期發展給 1～2 分。
+- payoff 伏筆回收：有沒有埋下具體的懸念，並在之後的回合回應、推進或揭曉。只有含糊的氣氛描寫不算伏筆。
+- agency 人物主動性：配角有沒有自己的目的並主動行動、提出要求或隱瞞，而不是只回答主角的問題。
+3 分是普通，5 分要真的像好看的小說才給。reason 用一句話說明扣分的地方（40 字內）。"""
+
+
+def judge_schema() -> dict:
+    item = {"type": "object", "properties": {"score": {"type": "integer", "minimum": 1, "maximum": 5},
+                                             "reason": {"type": "string", "maxLength": 80}},
+            "required": ["score", "reason"]}
+    return {"type": "object", "properties": {k: item for k in JUDGE_KEYS}, "required": list(JUDGE_KEYS)}
+
+
+def judge_world(llm, sid: str, recs: list[dict]) -> dict:
+    """每 JUDGE_SEGMENT 回合一段請模型評分；回傳 {"segments": [{from, to, scores, reasons}], "avg": {鍵: 分}, "overall"}。"""
+    from game_scenario import load_scenario
+    scen = load_scenario(appinfo.DATA, sid)
+    about = f"世界：{scen.world.get('name', '')}。{str(scen.world.get('description') or '')[:200]}"
+    good = [r for r in recs if r.get("narration")]
+    segs = []
+    for i in range(0, len(good), JUDGE_SEGMENT):
+        part = good[i:i + JUDGE_SEGMENT]
+        if len(part) < 3:   # 太短的尾巴不評
+            break
+        text = "\n\n".join(f"▸ 玩家：{r['input']}\n{r['narration']}" for r in part)
+        msgs = [{"role": "system", "content": JUDGE_SYSTEM},
+                {"role": "user", "content": f"{about}\n\n【第 {part[0]['turn']}～{part[-1]['turn']} 回合】\n{text}"}]
+        try:
+            raw = llm.complete_json(msgs, judge_schema(), {"temperature": 0.2, "max_tokens": 600, "seed": 42})
+        except Exception as e:   # noqa: BLE001  記下來繼續
+            segs.append({"from": part[0]["turn"], "to": part[-1]["turn"], "error": str(e)})
+            continue
+        scores = {k: max(1, min(5, int((raw.get(k) or {}).get("score", 0) or 1))) for k in JUDGE_KEYS}
+        segs.append({"from": part[0]["turn"], "to": part[-1]["turn"], "scores": scores,
+                     "reasons": {k: str((raw.get(k) or {}).get("reason", ""))[:80] for k in JUDGE_KEYS}})
+    ok = [s for s in segs if "scores" in s]
+    avg = {k: round(statistics.mean(s["scores"][k] for s in ok), 2) for k in JUDGE_KEYS} if ok else {}
+    return {"segments": segs, "avg": avg, "overall": round(statistics.mean(avg.values()), 2) if avg else None}
+
+
+def judge_folder(folder: Path, llm, worlds: list[str]) -> None:
+    for sid in SCRIPTS:
+        name = sid.split(".")[0]
+        p = folder / f"{name}.jsonl"
+        if not p.is_file() or (worlds and name not in worlds):
+            continue
+        recs = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
+        res = judge_world(llm, sid, recs)
+        (folder / f"{name}.judge.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"  評審 {name}：" + "、".join(f"{JUDGE_KEYS[k]} {v}" for k, v in res["avg"].items())
+              + f"，平均 {res['overall']}", flush=True)
+
+
+def judge_lines(folder: Path) -> list[str]:
+    out = []
+    for p in sorted(folder.glob("*.judge.json")):
+        res = json.loads(p.read_text(encoding="utf-8"))
+        if res.get("avg"):
+            out.append(f"評審 {p.name.split('.')[0]}：" + "、".join(f"{JUDGE_KEYS[k]} {v}" for k, v in res["avg"].items())
+                       + f"，平均 {res['overall']}")
+    return out
+
+
 # === 執行 ===
 
 def make_config(model: str) -> dict:
@@ -218,7 +293,6 @@ def run_world(sid: str, llm, cfg: dict, folder: Path, turns: int) -> list[dict]:
     from game_scenario import load_scenario
     g = Game(load_scenario(appinfo.DATA, sid), llm, cfg)
     g.legacy_dir = folder / "legacy"
-    g.gallery_dir = None   # 實測不寫進玩家的圖鑑
     info = scen_info(g.scen)
     recs: list[dict] = []
     name = sid.split(".")[0]
@@ -315,6 +389,7 @@ def write_summary(folder: Path, sums: list[dict]) -> None:
                      f"反問比例 {s['deflect_rate']:.0%}、重複中位 {s['repeat8_median']:.1%}、"
                      f"秒數中位 {s['seconds_median']}、字數中位 {s['chars_median']}")
         lines.append("  " + "、".join(f"{k} {v}" for k, v in s["counts"].items()))
+    lines += judge_lines(folder)
     (folder / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (folder / "summary.json").write_text(json.dumps(sums, ensure_ascii=False, indent=1), encoding="utf-8")
     print("\n".join(lines))
@@ -330,19 +405,29 @@ def main() -> int:
     ap.add_argument("--tag", default="", help="報告資料夾名稱的後綴")
     ap.add_argument("--rescan", default="", help="只對既有的報告資料夾重跑檢查")
     ap.add_argument("--repeat", type=int, default=1, help="每個世界跑幾次（放在 run1、run2…，summary 取平均）")
+    ap.add_argument("--judge", action="store_true", help="跑完（或 --rescan 的紀錄）請模型評分")
+    ap.add_argument("--model-path", default="", help="模型檔的完整路徑（不在 bin\\models 時）")
     a = ap.parse_args()
-    if a.rescan:
+    if a.rescan and not a.judge:
         rescan(Path(a.rescan))
         return 0
     from eng_llm import LLMClient
     from eng_server import LlamaServer
-    cfg = make_config(a.model)
-    folder = appinfo.LOGS / "playtest" / (time.strftime("%Y%m%d_%H%M%S") + (f"_{a.tag}" if a.tag else ""))
+    cfg = make_config(Path(a.model_path).name if a.model_path else a.model)
+    folder = Path(a.rescan) if a.rescan else \
+        appinfo.LOGS / "playtest" / (time.strftime("%Y%m%d_%H%M%S") + (f"_{a.tag}" if a.tag else ""))
     folder.mkdir(parents=True, exist_ok=True)
     srv = LlamaServer(appinfo.ROOT / "bin", {**cfg["server"], "port": a.port}, folder)
+    if a.model_path:
+        type(srv).model_path = property(lambda self: Path(a.model_path))
     srv.start()
     try:
         llm = LLMClient(a.port)
+        if a.rescan:
+            for sub in runs_of(folder):
+                judge_folder(sub, llm, a.worlds)
+            rescan(folder)
+            return 0
         runs = []
         for i in range(max(1, a.repeat)):
             sub = folder / f"run{i + 1}" if a.repeat > 1 else folder
@@ -354,6 +439,8 @@ def main() -> int:
                 print(f"== {sid}" + (f"（第 {i + 1} 次）" if a.repeat > 1 else ""), flush=True)
                 recs = run_world(sid, llm, cfg, sub, a.turns)
                 sums.append(write_report(sub, sid.split(".")[0], recs))
+                if a.judge:
+                    judge_folder(sub, llm, [sid.split(".")[0]])
             write_summary(sub, sums)
             runs.append(sums)
         if a.repeat > 1:

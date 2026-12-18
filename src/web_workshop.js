@@ -508,11 +508,11 @@ const Forms = (() => {
           b.type = "button";
           b.title = title;
           b.disabled = disabled;
-          b.onclick = () => { fn(); commit(); render(); };
+          b.onclick = () => { if (fn() === false) return; commit(); render(); };   // false：交給別人處理，表格不動
           ops.append(b);
         };
         // onDelete（物品表，0.12.0）：回傳 true 表示交給它處理（刪除前選擇怎麼處理引用），否則直接刪掉這一列
-        if (!f.fixed) mkOp("✕", "del", "刪除這一列", false, () => { if (!f.onDelete?.(row)) rows.splice(i, 1); });
+        if (!f.fixed) mkOp("✕", "del", "刪除這一列", false, () => { if (f.onDelete?.(row)) return false; rows.splice(i, 1); });
         mkOp("↑", "", "上移", i === 0, () => { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; });
         mkOp("↓", "", "下移", i === rows.length - 1, () => { [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]]; });
         if (ops0) tr.append(ops);
@@ -907,8 +907,6 @@ const Editors = (() => {
       { key: "narration.length.max", label: "每回合最多字數", type: "int", placeholder: 350 },
       { key: "narration.rules", label: "額外的寫作規則（每行一條）", type: "lines", rows: 3,
         note: "接在內建的寫作規則後面，例如「人物說話帶點古風」「不要描寫血腥細節」" },
-      { key: "narration.away_text", label: "人物不在任何地點時的說法", placeholder: "不在附近",
-        note: "告訴說書人某人不在場、也不在任何地點時用的說法，例如「不在城裡」「出海了」" },
 
       { type: "section", label: "曆法", tab: "calendar", note: "有月份時一年天數＝各月天數相加。" },
       { key: "calendar.era", label: "紀元名稱", placeholder: "例如：永寧" },
@@ -2709,6 +2707,7 @@ function touched() {
 
 function commit(d) {
   const h = S.hist.get(histKey(d));
+  if (!h) return;   // 撤銷紀錄已經重設（改 ID、刪除後重新讀取）：這份舊的不再記
   const text = JSON.stringify(d.work);
   if (text === h.stack[h.pos]) return;
   h.stack.splice(h.pos + 1);
@@ -3579,13 +3578,23 @@ async function renameItem(row) {
   const d = S.doc;
   const id = row.id || makeId(row.name);
   if (!id) return alert("這一列還沒有名稱或 ID");
+  const seq = openSeq;
   await saver.flush();
   const r = await Refs.rename(null, row.name || id, { kind: "item", id });
   if (!r) return;
   S.hist.delete(histKey(d));
-  await loadWorlds();
-  await openDoc({ ...d, work: null });
+  await reopen(d, seq);
   showValidation(r.validation);
+}
+
+// 改 ID、刪除之後重新讀取世界與這份檔案。讀世界的期間使用者切到別的分頁或檔案時不重開，
+// 免得晚回來的舊檔案蓋掉新分頁的內容
+// seq：操作開始時的 openSeq（對話框開著的期間也可能切換）
+async function reopen(d, seq, patch = {}) {
+  const here = () => seq === openSeq && S.view === "edit" && S.world === d.world && S.tab === d.tab;
+  if (!here()) return;   // 已經回到首頁或換了世界
+  await loadWorlds();
+  if (here()) await openDoc({ ...d, ...patch, work: null });
 }
 
 // 物品表格的 ✕（0.12.0）：有名稱或 ID 的物品先存檔，再選擇怎麼處理用到它的地方；刪好後重新讀取這份清單。
@@ -3594,14 +3603,14 @@ function deleteItem(row) {
   const d = S.doc;
   const id = row.id || makeId(row.name);
   if (!id) return false;
+  const seq = openSeq;
   (async () => {
     await saver.flush();
     const others = (d.work || []).map((x) => ({ id: x.id || makeId(x.name), name: x.name })).filter((x) => x.id && x.id !== id);
     const r = await Refs.remove(d.path, row.name || id, { kind: "item", id, others });
     if (!r) return;
     S.hist.delete(histKey(d));
-    await loadWorlds();
-    await openDoc({ ...d, work: null });
+    await reopen(d, seq);
     showValidation(r.validation);
   })().catch((e) => alert(e.message));
   return true;
@@ -3611,13 +3620,13 @@ function deleteItem(row) {
 async function renameId() {
   const d = S.doc;
   if (!d?.entity) return;
+  const seq = openSeq;
   await saver.flush();
   const r = await Refs.rename(d.path, d.title);
   if (!r) return;
   S.hist.delete(histKey(d));
-  await loadWorlds();
   const moved = r.moves.find((m) => m[0] === d.path);
-  await openDoc({ ...d, path: moved ? moved[1] : d.path, work: null });
+  await reopen(d, seq, { path: moved ? moved[1] : d.path });
   showValidation(r.validation);
 }
 

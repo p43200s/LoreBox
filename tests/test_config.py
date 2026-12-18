@@ -102,9 +102,9 @@ class FieldTests(unittest.TestCase):
 
     def test_coerce(self):
         self.assertEqual(configfile.coerce("server.ctx_size", "8192", self.bin), 8192)
-        self.assertIs(configfile.coerce("game.nsfw", True, self.bin), True)
+        self.assertIs(configfile.coerce("game.show_chance", True, self.bin), True)
         bad = [("server.ctx_size", 10), ("server.ctx_size", "abc"), ("server.ctx_size", 2048.5),
-               ("game.nsfw", "yes"), ("server.kv_cache_quant", "q3"), ("no.such.key", 1),
+               ("game.show_chance", "yes"), ("game.nsfw", True), ("server.kv_cache_quant", "q3"), ("no.such.key", 1),
                ("server.model", "missing.gguf")]
         for k, v in bad:
             with self.subTest(k=k, v=v), self.assertRaises(ValueError):
@@ -126,7 +126,7 @@ class FieldTests(unittest.TestCase):
             configfile.apply(self.cfg, {"server.kv_cache_quant": "q8_0", "server.flash_attn": False}, self.bin)
         before = json.dumps(self.cfg, sort_keys=True)
         with self.assertRaises(ValueError):   # 一項不合法就全部不改
-            configfile.apply(self.cfg, {"server.ctx_size": 8192, "game.nsfw": "x"}, self.bin)
+            configfile.apply(self.cfg, {"server.ctx_size": 8192, "game.show_chance": "x"}, self.bin)
         self.assertEqual(json.dumps(self.cfg, sort_keys=True), before)
         changed = configfile.apply(self.cfg, {"server.ctx_size": 8192}, self.bin)
         self.assertEqual(self.cfg["server"]["ctx_size"], 8192)
@@ -178,7 +178,7 @@ class BatchTests(unittest.TestCase):
 
     def test_batch_file_format(self):
         """批次檔必須 CRLF、UTF-8 無 BOM，REM 註解只用英文。"""
-        for p in [_paths.ROOT / "start.bat", _paths.ROOT / "play.bat", *_paths.SRC.glob("*.bat")]:
+        for p in [_paths.ROOT / "start.bat", *_paths.SRC.glob("*.bat")]:
             with self.subTest(file=p.name):
                 raw = p.read_bytes()
                 self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))

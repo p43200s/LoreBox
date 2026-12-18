@@ -19,7 +19,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 用 -I 執行時也找得到 _paths
 import _paths  # noqa: E402
 
-UNIT = ["test_format", "test_rules", "test_engine", "test_combat", "test_trade_quests", "test_create", "test_narrative", "test_custom", "test_sheet", "test_examples", "test_fuzz", "test_gallery", "test_memory_workshop", "test_config", "test_models", "test_server"]
+UNIT = ["test_format", "test_rules", "test_engine", "test_combat", "test_trade_quests", "test_create", "test_narrative", "test_custom", "test_sheet", "test_examples", "test_fuzz", "test_memory_workshop", "test_config", "test_models", "test_server"]
 
 
 def run_unittests(names: list[str], failfast: bool = False) -> bool:
@@ -42,16 +42,16 @@ def check_world() -> bool:
 
 
 def run_offline_script() -> bool:
-    """終端機版的離線腳本：要能跑完、沒有 Python 例外。"""
+    """開發者主控台的離線腳本：要能跑完、沒有 Python 例外，--json 每回合輸出狀態。"""
     out = _paths.OUT / "offline_script.txt"
     r = subprocess.run([str(_paths.PYTHON), "-I", "-B", str(_paths.SRC / "main.py"), "--offline",
-                        "--scenario", _paths.SID, "--new",
+                        "--scenario", _paths.SID, "--json",
                         "--script", str(_paths.TESTS / "offline_script.txt")],
                        capture_output=True, timeout=120,
                        env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     text = (r.stdout + r.stderr).decode("utf-8", errors="replace")
     out.write_text(text, encoding="utf-8")
-    ok = r.returncode == 0 and "Traceback" not in text and "未知指令" in text   # 最後一行故意打錯指令
+    ok = r.returncode == 0 and "Traceback" not in text and "未知指令" in text and "\nJSON {" in text   # 最後一行故意打錯指令
     print(f"離線命令列腳本：{'通過' if ok else '失敗'}（輸出：{appinfo_short(out)}）")
     if not ok:
         print(text[-2000:])

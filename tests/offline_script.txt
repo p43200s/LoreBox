@@ -1,4 +1,4 @@
-# 離線命令列腳本：python -I -B src\main.py --offline --script tests\offline_script.txt
+# 開發者主控台的離線腳本：python -I -B src\main.py --offline --json --script tests\offline_script.txt
 # 不需要模型；用 /do 指令直接執行行動，檢查數值、時間、撤回與存檔指令能跑完。
 /help
 /s
@@ -8,7 +8,7 @@
 /do 撿起 補給箱
 /do 前往
 /do 前往 黑鐵鍛造坊
-/num
+/state
 /do 等待
 /u
 /s

@@ -140,14 +140,6 @@ class WebUITests(unittest.TestCase):
         p.click("#mainnav .sub")
         p.wait(f"{tip}.hidden", 5)
         self.assertFalse(p.js("[...document.querySelectorAll('#scr-menu p.small')].some(x => x.textContent.includes('背景載入'))"))
-        # 圖鑑（0.12.0）：每個世界一個分頁，結局、人物、秘密三區；沒達成的顯示 ？？？
-        p.click('#mainnav [data-panel="gallery"]')
-        p.wait("document.querySelectorAll('#scr-menu #gallery-tabs button').length >= 3", 10)
-        p.wait("document.querySelectorAll('#scr-menu #gallery-body .gallery-sec').length === 3", 10)
-        self.assertIn("？？？", p.js("document.querySelector('#scr-menu #gallery-body').textContent"))
-        p.js("document.querySelector('#scr-menu #gallery-tabs button:nth-child(2)').click()")
-        p.wait("document.querySelector('#scr-menu #gallery-tabs button:nth-child(2)').classList.contains('on')", 5)
-        p.screenshot(SHOTS / "01b_gallery.png")
         p.screenshot(SHOTS / "01_home.png")
         self.no_errors(p)
 
@@ -1354,7 +1346,7 @@ class WebUITests(unittest.TestCase):
             p.wait(f"{g}.querySelector('#relay-kind').textContent.includes('完整版')", 10)
             p.click("#scr-game #relay-cancel")                                    # 取消＝整回合取消
             p.wait(f"!{g}.querySelector('#dlg-relay').open && !{g}.querySelector('#btn-send').hidden", 15)
-            self.assertEqual(p.js(f"{g}.querySelector('#input').value"), "那我去看看")
+            p.wait(f"{g}.querySelector('#input').value === '那我去看看'", 10)   # 重新整理之後才放回輸入框
             p.js("localStorage.removeItem('lorebox.inputMode')")
             self.no_errors(p)
         finally:

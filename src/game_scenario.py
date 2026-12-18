@@ -84,9 +84,9 @@ GROW_FACTOR = {None: 1, "crit": 2, "success": 1, "failure": 1, "fumble": 0}
 # === 各種格式可用的欄位（不認得的欄位一律報錯，避免拼錯或用到舊格式卻沒發現） ===
 
 # 說書的設定（narration）：world.json 與劇本都可以寫，劇本寫了的欄位蓋過世界的（見 narration_settings）
-NARRATION_KEYS = ("style", "person", "length", "rules", "away_text")
+NARRATION_KEYS = ("style", "person", "length", "rules")
 NARRATION_DEFAULTS = {"style": "生動的小說筆法", "person": "third", "length": {"min": 150, "max": 350},
-                      "rules": [], "away_text": "不在附近"}
+                      "rules": []}
 WORLD_KEYS = ("name", "description", "setting", "narration", "calendar", "dice", "default_action_time",
               "default_action_ticks", "sheet", "fields", "modes", "factions", "faction_categories", "order", "combat",
               "trade", "generate")
@@ -1135,8 +1135,6 @@ def _check_narration(obj: dict, where: str, e: list[str]) -> None:
     rules = n.get("rules")
     if rules is not None and not (isinstance(rules, list) and all(isinstance(x, str) and x.strip() for x in rules)):
         e.append(f"{where} 的 rules 必須是文字清單（每條一個規則）")
-    if "away_text" in n and not (isinstance(n["away_text"], str) and n["away_text"].strip()):
-        e.append(f"{where} 的 away_text 必須是文字（例如「不在附近」「不在城裡」）")
 
 
 def _check_order(scen: Scenario, e: list[str]) -> None:

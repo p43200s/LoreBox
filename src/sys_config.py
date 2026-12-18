@@ -56,7 +56,6 @@ FIELDS = [
     {"key": "web.open_browser", "group": "程式", "label": "啟動時自動開啟視窗", "type": "bool", "default": True,
      "next_start": True},
     # 遊戲設定（遊戲中也能開；改了立即生效，不必重開局）
-    {"key": "game.nsfw", "group": "遊戲", "label": "成人內容", "type": "bool", "default": False, "tab": "game"},
     {"key": "game.show_numbers", "group": "遊戲", "label": "顯示數值", "type": "bool", "default": True, "tab": "game"},
     {"key": "game.show_chance", "group": "遊戲", "label": "顯示行動成功率", "type": "bool", "default": True,
      "tab": "game"},

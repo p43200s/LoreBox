@@ -550,7 +550,7 @@ class App:
         """遊戲畫面用的設定：遊戲設定直接取自環境設定（寫入後下一次 /api/state 就是新值），加上除錯開關。"""
         gc = self.cfg["game"]
         return {"show_numbers": bool(gc.get("show_numbers", True)), "show_chance": bool(gc.get("show_chance", True)),
-                "suggestions": gc.get("suggestions", "auto"), "nsfw": bool(gc.get("nsfw", False)), "debug": self.debug}
+                "suggestions": gc.get("suggestions", "auto"), "debug": self.debug}
 
     def save_config(self, values: dict) -> list[str]:
         """寫回設定檔，並套用到執行中的設定（self.cfg 與遊戲共用同一份，遊戲設定、記憶設定立即生效）；
@@ -1206,9 +1206,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(self.list_saves())
             if path == "/api/scenarios":
                 return self.send_json(scenario_catalog())
-            if path == "/api/gallery":   # 結局與人物圖鑑（0.12.0）
-                import game_gallery
-                return self.send_json(game_gallery.overview(appinfo.GALLERY, DATA))
             if path == "/api/current":
                 return self.send_json({**app.current(), "engine": app.engine})
             if path == "/api/debug/prompt":

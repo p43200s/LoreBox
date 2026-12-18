@@ -796,7 +796,7 @@ def _roll_text(dice: str, rolls: list, bonus, adv: int, dropped) -> str:
 
 
 def check_text(c: dict) -> str:
-    """擲骰紀錄的一行文字（終端機版與匯出共用；網頁版在 web_game.js 有對應寫法）：
+    """擲骰紀錄的一行文字（開發者主控台與匯出共用；網頁版在 web_game.js 有對應寫法）：
     「2d6[3, 6]+1 = 10 vs 9」、優勢時加「（優勢，捨棄[1, 2]）」、對抗時「vs 對方 2d6[4, 4]+2 = 10」。"""
     head = f"{_roll_text(c['dice'], c['rolls'], c['bonus'], c.get('adv', 0), c.get('dropped'))} = {c['total']}"
     v = c.get("vs")

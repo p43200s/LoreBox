@@ -135,7 +135,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(second.proc.wait(30), 0)
         self.assertEqual(second.url, self.srv.url)
         self.assertTrue(any("已經在執行" in x for x in second.lines), second.lines)
-        # 終端機版也不能同時執行
+        # 開發者主控台也不能同時執行
         r = subprocess.run([str(_paths.PYTHON), "-I", "-B", str(_paths.SRC / "main.py"), "--offline",
                             "--config", str(self.cfg)], capture_output=True, timeout=60,
                            env={**os.environ, "PYTHONIOENCODING": "utf-8"}, stdin=subprocess.DEVNULL)
@@ -290,13 +290,14 @@ class ServerTests(unittest.TestCase):
         self.assertIn("legacy", nxt)
         self.assertTrue({"brief", "desc", "location", "opening"} <= set(sc["playable"][0]))
         # 遊戲設定寫入 config.json 後立即作用在目前的遊戲（不必開新局）；/api/settings 只剩除錯開關
-        self.api("/api/config", {"values": {"game.show_chance": False, "game.nsfw": True}})
+        self.api("/api/config", {"values": {"game.show_chance": False, "game.show_numbers": False}})
         self.assertFalse(self.disk_cfg()["game"]["show_chance"])
         st = self.api("/api/state")["settings"]
-        self.assertEqual((st["show_chance"], st["nsfw"]), (False, True))
-        self.assertEqual(self.api("/api/settings", {"debug": True, "nsfw": False}),
+        self.assertEqual((st["show_chance"], st["show_numbers"]), (False, False))
+        self.assertNotIn("nsfw", st)
+        self.assertEqual(self.api("/api/settings", {"debug": True, "show_numbers": True}),
                          {**st, "debug": True})
-        self.api("/api/config", {"values": {"game.show_chance": True, "game.nsfw": False}})
+        self.api("/api/config", {"values": {"game.show_chance": True, "game.show_numbers": True}})
         self.api("/api/settings", {"debug": False})
         self.api("/api/new", {})
 
@@ -450,7 +451,7 @@ class ServerTests(unittest.TestCase):
         for path in ("/web_app.js", "/web_app.css", "/web_settings.js", "/web_menu.js", "/web_game.js", "/web_workshop.js"):
             with self.subTest(path=path):
                 self.assertEqual(get(path)[0], 200)
-        for path in ("/app.py", "/sys_appinfo.py", "/app.json", "/default_config.py", "/doc_HANDOFF.md",
+        for path in ("/app.py", "/sys_appinfo.py", "/app.json", "/default_config.py", "/HANDOFF.md", "/main.py",
                      "/tool_ensure_python.bat", "/web_nope.js", "/../data/config.json", "/%2e%2e/src/app.py",
                      "/web_app.js/../app.py", "/game/", "/workshop/", "/web_launcher.js", "/web_common.js"):
             with self.subTest(path=path):

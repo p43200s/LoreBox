@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-REM Ensure bin\python exists (called by start.bat and play.bat).
+REM Ensure bin\python exists (called by start.bat).
 REM If missing or broken, download the official embeddable Python from python.org into bin\python.
 REM Everything stays inside the game folder: no registry, no PATH changes, no system install.
 REM On failure the previous state is kept and no partial files are left.

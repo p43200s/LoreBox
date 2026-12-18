@@ -21,8 +21,8 @@ import sys_appinfo as appinfo  # noqa: E402
 OUT_DIR = appinfo.LOGS / "context"
 # 簡版附的文件（依閱讀順序）：交接筆記裡有核心原則與已定案決策，放最前面
 DOCS = [
-    (appinfo.SRC / "doc_HANDOFF.md", "交接筆記（核心原則、已定案決策、技術地雷）"),
-    (appinfo.SRC / "doc_ROADMAP.md", "開發路線圖"),
+    (appinfo.ROOT / "HANDOFF.md", "交接筆記（核心原則、已定案決策、技術地雷）"),
+    (appinfo.ROOT / "ROADMAP.md", "開發路線圖"),
     (appinfo.ROOT / "README.md", "使用說明"),
     (appinfo.ROOT / "CREATOR_GUIDE.md", "世界與劇本格式說明"),
     (appinfo.ROOT / "CHANGELOG.md", "更新日誌"),

@@ -830,10 +830,6 @@ html[data-theme="dark"] { --tone-love: #e07aa3; --tone-plot: #7ba6e6; --tone-lif
 .refs-list code { font-size: 0.9em; }
 
 /* 圖鑑（0.12.0） */
-#scr-menu #gallery-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
-#scr-menu #gallery-tabs button.on { background: var(--accent); color: var(--on-accent); }
-#scr-menu .gallery-list { list-style: none; padding: 0; margin: 6px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; }
-#scr-menu .gallery-list li.locked { color: var(--muted); }
 #scr-game .routes summary { cursor: pointer; margin-top: 6px; }
 
 /* 情境健康度（0.12.0） */

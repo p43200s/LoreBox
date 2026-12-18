@@ -97,48 +97,6 @@ function showPanel(name) {
   if (name === "home") fillHome().catch(() => {});
   if (name === "new") fillNew();
   if (name === "saves") fillSaves();
-  if (name === "gallery") fillGallery().catch((e) => { $("#gallery-body").textContent = e.message; });
-}
-
-// === 圖鑑（0.12.0）：每個世界一個分頁，結局、人物、秘密各一區 ===
-const KIND_NAME = { good: "好結局", bad: "壞結局", normal: "一般結局", neutral: "一般結局", true: "真結局" };
-let galleryWorld = "";
-async function fillGallery() {
-  const list = await api("/api/gallery");
-  const tabs = $("#gallery-tabs");
-  if (!list.some((w) => w.world === galleryWorld)) galleryWorld = list[0]?.world || "";
-  tabs.replaceChildren(...list.map((w) => {
-    const b = el("button", w.world === galleryWorld ? "on" : "", w.name);
-    b.type = "button";
-    b.dataset.world = w.world;
-    b.onclick = () => { galleryWorld = w.world; fillGallery(); };
-    return b;
-  }));
-  const w = list.find((x) => x.world === galleryWorld);
-  const body = $("#gallery-body");
-  if (!w) { body.replaceChildren(el("p", "small", "（沒有世界）")); return; }
-  const sec = (title, items, row) => {
-    const done = items.filter((x) => x.done).length;
-    const s = el("section", "card gallery-sec");
-    s.append(el("h3", null, `${title}　${done}／${items.length}`));
-    const ul = el("ul", "gallery-list");
-    for (const x of items) ul.append(row(x));
-    if (!items.length) ul.append(el("li", "small", "（這個世界沒有）"));
-    s.append(ul);
-    return s;
-  };
-  body.replaceChildren(
-    sec("結局", w.endings, (e) => {
-      const li = el("li", e.done ? "done" : "locked", e.done ? `★ ${e.name}` : "？？？");
-      li.append(el("span", "small", `　${e.scenario}・${KIND_NAME[e.kind] || e.kind || "結局"}${e.done ? `・${e.player}（${e.at}）` : ""}`));
-      return li;
-    }),
-    sec("人物", w.characters, (c) => {
-      const li = el("li", c.done ? "done" : "locked", c.done ? c.name : "？？？");
-      if (c.done && c.brief) li.append(el("span", "small", `　${c.brief}`));
-      return li;
-    }),
-    sec("秘密", w.secrets, (s) => el("li", s.done ? "done" : "locked", s.done ? `🔓 ${s.name}` : "🔒 ？？？")));
 }
 
 let engineState = "";   // 模型狀態（AI 人設要模型就緒）

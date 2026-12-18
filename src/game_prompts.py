@@ -373,7 +373,7 @@ def nearby_text(scen: Scenario, state: dict) -> str:
     return "\n".join(_location_text(scen, lid) for lid in ids if lid in scen.locations)
 
 
-def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool = False,
+def build_narrator_system(scen: Scenario, state: dict, layer: bool = False,
                           loc_layer: bool = False) -> str:
     m = scen.meta
     pname = state["player"]["name"]
@@ -400,9 +400,6 @@ def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool =
             if leg.get("summary") or left else "")   # 整局不變，放在系統 Prompt 不影響快取
     fac = factions_text(scen)
     fac = f"【陣營】\n{fac}\n\n" if fac else ""
-    rating = ("【內容分級】本作為虛構的成人向作品。劇情發展到親密情節時，可以直接而細膩地描寫，不需迴避、淡化或說教。"
-              if nsfw else
-              "【內容分級】一般向。親密情節點到為止，以含蓄筆法帶過。")
     ns = narration_settings(scen)
     person = (f"以第二人稱敘事，用「你」稱呼主角（{pname}），不要寫出主角的名字。" if ns["person"] == "second"
               else f"以第三人稱敘事，主角稱為「{pname}」。")
@@ -438,9 +435,7 @@ def build_narrator_system(scen: Scenario, state: dict, nsfw: bool, layer: bool =
 6. 接著上一段的結尾寫下去：不重新進場、不回顧之前的經過，也不要複述玩家輸入，而是把它改寫成故事。
 7. 主角的言行以玩家輸入為準：不替主角做玩家沒寫的後續動作或重要決定，也不要讓主角說太多話。主角不知道還沒得知的秘密，最多只能推測。
 8. 每回合約 {length} 字，以人物台詞（用「」）與動作神態為主；結尾停在玩家可以介入的時刻，並寫出對方的初步反應；不要直接問玩家接下來要做什麼（例如「你打算如何行動？」）。
-9. 只輸出故事正文，不要標題、不要列點、不要任何說明或後記。{extra}
-
-{rating}"""
+9. 只輸出故事正文，不要標題、不要列點、不要任何說明或後記。{extra}"""
 
 
 def _faction_part(scen: Scenario, state: dict, cid: str) -> str:
@@ -498,7 +493,6 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
     party = "、".join(state["npcs"][c]["name"] for c in state.get("party", []) if c in state["npcs"])
     pfac = relations.faction_names(scen, relations.factions_of(state, state["player"]["id"]))
     absent, dead = [], []
-    away = narration_settings(scen)["away_text"]
     for cid, npc in state["npcs"].items():
         if not npc.get("alive", True):
             dead.append(npc["name"])
@@ -508,7 +502,7 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
         if cid not in present and (absent_only is None or cid in absent_only):
             loc = scen.locations.get(npc["location"])
             ident = _identity(scen, state, cid)
-            where = f"在{loc['name']}" if loc else away
+            where = f"在{loc['name']}" if loc else "不在附近"
             absent.append(f"{npc['name']}（{ident + '，' if ident else ''}{where}）")
     between = relations.scene_lines(scen, state, present)
     crowd = _crowd_hint(scen, state, present, between)
@@ -592,12 +586,12 @@ def _ending_instruction(ending: dict) -> str:
             "可以比平常長一些（約 300～600 字），結尾不再留下懸念，也不要等待主角回應。")
 
 
-def build_narrator_messages(scen: Scenario, state: dict, nsfw: bool, window: list[dict],
+def build_narrator_messages(scen: Scenario, state: dict, window: list[dict],
                             summary: str, turn_message: str, layer: bool = False,
                             loc_layer: bool = False) -> list[dict]:
     """window：以原文送出的回合 [{turn, input, narration}]。window[0] 為開場白時從故事開頭送起；
     否則把前情摘要併入第一則 user 訊息。過去回合只保留玩家輸入與正文以節省 context。"""
-    msgs = [{"role": "system", "content": build_narrator_system(scen, state, nsfw, layer, loc_layer)}]
+    msgs = [{"role": "system", "content": build_narrator_system(scen, state, layer, loc_layer)}]
     for i, h in enumerate(window):
         if h.get("turn", 0) == 0 and not h.get("input"):
             user = "（故事開始）"

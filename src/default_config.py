@@ -69,7 +69,6 @@ DATA = {
             "full_locations_max": 8,
             "review": "ai",
         },
-        "nsfw": False,
         "show_numbers": True,
         "show_chance": True,
     },

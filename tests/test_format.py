@@ -208,20 +208,19 @@ class NarrationSettingsTest(unittest.TestCase):
 
     def test_world_and_scenario_override(self):
         edit(self.data, "world.json", lambda w: {**w, "narration": {"person": "second", "rules": ["人物說話帶古風"],
-                                                 "length": {"min": 80}, "away_text": "不在城裡"}})
+                                                 "length": {"min": 80}}})
         edit(self.data, SCN, lambda m: {**m, "narration": {"length": {"max": 200}}})
         system, turn = self.prompts()
         self.assertIn("用「你」稱呼主角", system)
         self.assertIn("80～200 字", system)
         self.assertIn("10. 人物說話帶古風", system)
-        self.assertIn("不在城裡", turn)
 
     def test_invalid(self):
         edit(self.data, "world.json", lambda w: {**w, "narration": {"person": "first", "rules": "x",
-                                                 "length": {"min": 500, "max": 100}, "away_text": ""}})
+                                                 "length": {"min": 500, "max": 100}, "away_text": "不在城裡"}})
         with self.assertRaises(ValueError) as cm:
             load_scenario(self.data, SID)
-        for key in ("person", "rules", "length", "away_text"):
+        for key in ("person", "rules", "length", "away_text"):   # away_text 在 0.13.0 移除：不認得的欄位
             self.assertIn(key, str(cm.exception))
 
 

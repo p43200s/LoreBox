@@ -74,7 +74,7 @@ def masked(value: str) -> str:
 
 _REFUSAL = re.compile(r"^\s*(?:抱歉|很抱歉|對不起|我無法|我不能|I'?m sorry|I am sorry|I can(?:'|no)t|I cannot|Sorry)", re.I)
 _FILTER_REASONS = {"content_filter", "safety", "prohibited_content", "blocklist", "spii", "recitation"}
-REFUSED_TEXT = ("連線 API 拒絕產生這段內容（可能是成人或敏感內容）。這一回合已取消，"
+REFUSED_TEXT = ("連線 API 拒絕產生這段內容（服務商的內容政策）。這一回合已取消，"
                 "可以改寫輸入再送出，或到「環境設定」改用本機模型")
 
 
