@@ -32,8 +32,8 @@ state = {
     "hooks": [{"id": "H1", "text", "truth"?, "stage", "created", "progress", "act"?, "archived", "seen"}],   # 伏筆池（game_hooks）
     "director": {"quiet", "last_event", "recent", "seed"?},   # 敘事導演（game_director）：連續停滯回合、上次事件的回合、最近的事件、亂數種子
     "skeleton": {conflict, goal, acts, twists} 或 None, "act": 1,   # 劇情骨架與目前幕次（game_skeleton；None＝還沒規劃）
-    "agendas": {"<人物id>": {"want", "hide", "next"}},
-    "narration": {"preset", "view", "backstage"},   # 玩家在遊戲裡改的說書設定（沒改是空的）   # AI 補的動機（創作者在人物卡寫的 agenda 不複製到這裡）
+    "agendas": {"<人物id>": {"want", "hide", "next"}},   # AI 補的動機（創作者在人物卡寫的 agenda 不複製到這裡）
+    "narration": {"preset", "view", "backstage"},   # 玩家在遊戲裡改的說書設定（沒改是空的）
 }
 主角與 NPC 都來自人物卡；主角不在 npcs 中。每個人物都有全部的技能與狀態（沒寫的是 init）。
 """
