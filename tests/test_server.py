@@ -67,7 +67,7 @@ class ServerTests(unittest.TestCase):
         game = ["turn", "reroll", "undo", "redo", "summon", "summon_cancel", "send_off", "send_off_cancel", "order",
                 "order_cancel", "quest_accept", "quest_accept_cancel", "quest_abandon", "quest_abandon_cancel", "create",
                 "created_remove", "card", "card_blank", "card_import", "export", "suggest", "generate", "load", "new",
-                "relay", "relay_reset", "heartbeat", "debug"]
+                "relay", "relay_reset", "heartbeat", "debug", "narration"]
         shop = ["workshop/refs_preview", "workshop/file", "workshop/create", "workshop/rename_id", "workshop/order",
                 "workshop/delete"]
         long = "長" * 5000
@@ -224,6 +224,20 @@ class ServerTests(unittest.TestCase):
         self.assertEqual([x["name"] for x in c["shop"]], ["精鋼長劍", "矮人圓盾", "治療藥水"])
         self.assertTrue(all(isinstance(x["price"], int) for x in c["shop"]))
         self.assertIsInstance(c["inv"], list)
+        # 0.13.0：路線圖只有去過的與相鄰的地點；這裡接得到的委託；這一局的說書人設定
+        m = self.api("/api/map")
+        here = st["location"]["id"]
+        self.assertEqual(m["here"], here)
+        self.assertTrue(any(n["here"] and n["visited"] for n in m["nodes"]))
+        self.assertTrue(any(not n["visited"] for n in m["nodes"]))
+        self.assertIsInstance(st["offers"], list)
+        self.assertEqual(st["narration"]["current"], st["narration"]["base"])
+        v = self.api("/api/narration", {"values": {"view": "omniscient", "preset": "wuxia"}})
+        self.assertEqual(v["narration"]["current"]["view"], "omniscient")
+        with self.assertRaises(ApiError):
+            self.api("/api/narration", {"values": {"person": "second"}})
+        v = self.api("/api/narration", {"values": dict(st["narration"]["base"])})
+        self.assertEqual(v["narration"]["current"], v["narration"]["base"])
 
     def test_a4_custom_protagonist_and_created(self):
         """自創主角開新局、人物卡匯出入；建立與移除 AI 新增事物。"""

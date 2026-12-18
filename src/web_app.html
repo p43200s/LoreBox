@@ -109,6 +109,7 @@
     <span id="clock" class="clock"></span>
     <button type="button" id="mode-badge" class="mode-badge" data-ref="self" hidden></button>
     <span class="spacer"></span>
+    <button type="button" id="btn-narration" class="link" title="這一局的說書風格、視角與幕後場景（下一回合生效）">✎ 說書人</button>
     <span id="engine" class="engine"></span>
   </header>
 
@@ -133,7 +134,7 @@
           <div id="here-drops" class="small" hidden></div>
         </section>
         <section class="panel" data-panel="quests" hidden>
-          <h3 class="phead" data-info="可以接的委託、進行中的任務（目前階段與期限）、已經完成或失敗的任務。接下與放棄都在下一回合開始時生效，送出前可以取消。">任務 <small id="quest-info"></small></h3>
+          <h3 class="phead" data-info="接下的任務（目前階段與期限）、已經完成或失敗的任務。委託要在布告欄或委託人那裡接（點地點、環境物或人物的「查看委託」）；接下與放棄都在下一回合開始時生效，送出前可以取消。">任務 <small id="quest-info"></small></h3>
           <div id="quests"></div>
         </section>
         <section class="panel" data-panel="created" hidden>
@@ -148,8 +149,8 @@
           <ul id="chronicle"></ul>
           <h4 data-info="每次整理長期記憶，就把那一段回合寫成一節。點節的標題看那一節的摘要；「跳到正文」捲到那一節的第一回合。節檢查會決定說書人新增、卻沒有互動過的事物要不要留下。">節 <small id="sections-info"></small></h4>
           <div id="sections"></div>
-          <h4 data-info="說書人埋下、還沒有收尾的伏筆（每次整理記憶時更新）。">未解伏筆</h4>
-          <ul id="threads"></ul>
+          <h4 data-info="故事裡出現過的謎團與懸念：還沒解開的在上面，已經收尾的劃線。由敘事導演追蹤，只列已經寫進故事的。">線索簿 <small id="hooks-info"></small></h4>
+          <ul id="hooks"></ul>
           <div class="health-box">
             <h4 data-fold="game.health" data-folded data-info="說書人每回合收到的資料各占多少容量、離上限還有多少、這回合沿用了多少快取（命中率低時，小顯示卡每回合會慢好幾秒），以及容量不夠時裁掉了什麼。調整參數時參考用。">情境健康度</h4>
             <div id="health"></div>
@@ -172,6 +173,7 @@
           <textarea id="input" rows="2" placeholder="輸入你的行動或台詞（Enter 送出，Shift+Enter 換行）"></textarea>
           <div class="btns">
             <button type="button" id="btn-send" class="primary">送出</button>
+            <button type="button" id="btn-map" title="打開路線圖，選擇要去的地方">移動</button>
             <button type="button" id="btn-stop" hidden title="取消這一回合（不保留已經寫出的部分；Esc）">取消</button>
           </div>
         </div>
@@ -270,6 +272,32 @@
     <label>AI 的回應<textarea id="relay-reply" rows="8" placeholder="把網頁版 AI 的回應整段貼在這裡"></textarea></label>
     <p id="relay-error" class="error small"></p>
     <div class="dlg-btns"><button type="button" id="relay-cancel">取消這一回合</button><button type="button" id="relay-send" class="primary">送出</button></div>
+  </dialog>
+
+  <!-- 路線圖（0.13.0）：去過的地點與相鄰的地點；點地點選擇前往（不相鄰的會沿最快的路線走過去） -->
+  <dialog id="dlg-map" class="big">
+    <h3 data-info="只畫出去過的地點，和與它們相連、還沒去過的地點（虛線框）。箭頭是單向的路；灰色虛線是現在走不通的路。點一下地點選擇前往：相鄰的地點直接過去，比較遠的地點一回合沿最快的路線走過去（最多 6 站，路上有事會停下）。">路線圖</h3>
+    <div id="map-box"></div>
+    <div id="map-info" class="small"></div>
+    <div id="map-acts" class="row"></div>
+    <div class="dlg-btns"><button type="button" value="close">關閉</button></div>
+  </dialog>
+
+  <!-- 委託（0.13.0）：布告欄、委託人那裡可以接的委託 -->
+  <dialog id="dlg-board">
+    <h3 data-info="接下的委託在下一回合開始時生效，送出前可以取消；接下後列在左欄的「任務」。"><span id="board-title">委託</span></h3>
+    <div id="board-list"></div>
+    <div class="dlg-btns"><button type="button" value="close">關閉</button></div>
+  </dialog>
+
+  <!-- 說書人設定（0.13.0）：只影響這一局，下一回合生效 -->
+  <dialog id="dlg-narration">
+    <h3 data-info="只影響這一局，下一回合開始生效；世界與劇本的設定不會改動。選「世界原本的設定」就回到創作者寫的值。">說書人</h3>
+    <label>風格<select id="nar-preset"></select></label>
+    <label>視角<select id="nar-view"><option value="limited">限知：只寫主角看得到、聽得到的</option><option value="omniscient">全知：可以寫人物的內心與遠處發生的事</option></select></label>
+    <label class="inline"><input type="checkbox" id="nar-backstage"> 幕後場景（全知時，每幾回合寫一段主角不在場的場景，顯示在正文下方）</label>
+    <p id="nar-note" class="small"></p>
+    <div class="dlg-btns"><button type="button" value="close">取消</button><button type="button" id="nar-ok" class="primary">套用</button></div>
   </dialog>
 
   <!-- 另存為新世界：原世界不動，這一局保留下來的生成物寫進新世界 -->

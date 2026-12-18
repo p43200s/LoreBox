@@ -142,7 +142,15 @@ function openMenu(ref, anchor) {
       b.onclick = () => { closeMenu(); setPending({ action: other.id, ref, name: t.name }); };
       pop.append(b);
     }
-    if (!list.length && !other) pop.append(el("div", "pop-desc", "現在沒有能做的事"));
+    const offers = (view.offers || []).filter((o) => o.where.includes(ref));
+    if (offers.length) {   // 布告欄（地點、環境物）與委託人：查看可以接的委託，不占回合
+      const b = el("button", "pop-item extra", `${ref.startsWith("npc:") ? "委託" : "查看委託"}（${offers.length}）…`);
+      b.type = "button";
+      b.title = "看看這裡可以接的委託；接下不占回合，下一回合開始時生效";
+      b.onclick = () => { closeMenu(); openBoard(ref, t.name); };
+      pop.append(b);
+    }
+    if (!list.length && !other && !offers.length) pop.append(el("div", "pop-desc", "現在沒有能做的事"));
     if (ref === "self" && view.locked.length) pop.append(el("div", "pop-desc", "尚未解鎖：" + view.locked.join("、")));
     const cid = cardId(ref);
     const mate = cid && combatUnit(cid);
@@ -231,9 +239,10 @@ function renderQuests(v) {
       b.onclick = fn;
       box.append(b);
     };
-    if (q.offer) btn(q.accepting ? "取消接下" : "接下", "下一回合開始時接下這個任務，不占回合",
-      () => simple(q.accepting ? "/api/quest_accept_cancel" : "/api/quest_accept", { quest: q.id }));
-    else if (q.status === "active") btn(q.abandoning ? "取消放棄" : "放棄", "下一回合開始時放棄這個任務",
+    if (q.accepting) {
+      box.append(el("div", "small", "下一回合開始時接下"));
+      btn("取消接下", "不接這個委託了", () => simple("/api/quest_accept_cancel", { quest: q.id }));
+    } else if (q.status === "active") btn(q.abandoning ? "取消放棄" : "放棄", "下一回合開始時放棄這個任務",
       () => simple(q.abandoning ? "/api/quest_abandon_cancel" : "/api/quest_abandon", { quest: q.id }));
     return box;
   }));
@@ -359,7 +368,20 @@ function renderSections(m) {
     d.append(b);
     return d;
   }) : [el("div", "small", "（尚無，回合數還沒超過原文視窗）")]));
-  $("#threads").replaceChildren(...(m.threads?.length ? m.threads : ["（尚無）"]).map((t) => el("li", null, t)));
+}
+
+// 線索簿（0.13.0）：故事裡出現過的伏筆；還沒解開的在上面，收尾的劃線
+const HOOK_STAGE = { planted: "", growing: "漸漸明朗", reveal: "即將揭曉" };
+function renderHooks(v) {
+  const list = [...(v.hooks || [])].sort((a, b) => (a.done - b.done) || (b.turn - a.turn));
+  const open = list.filter((h) => !h.done).length;
+  $("#hooks-info").textContent = list.length ? `未解 ${open}` : "";
+  $("#hooks").replaceChildren(...(list.length ? list.map((h) => {
+    const li = el("li", h.done ? "done" : null, h.text);
+    if (!h.done && HOOK_STAGE[h.stage]) li.append(el("small", null, `　${HOOK_STAGE[h.stage]}`));
+    li.title = `第 ${h.turn} 回合出現`;
+    return li;
+  }) : [el("li", "small", "（尚無）")]));
 }
 
 // 捲到某一回合；還沒載入時先往前載入
@@ -377,6 +399,165 @@ async function jumpToTurn(n) {
     if (!older || older.disabled) return;
     if (!(await loadOlder(older, Number(older.dataset.before)))) return;
   }
+}
+
+// 委託（0.13.0）：ref 是布告欄（here、object:…）或委託人（npc:…）；null 是這裡所有接得到的委託
+let boardRef = null, boardName = "";
+function openBoard(ref, name) {
+  boardRef = ref;
+  boardName = name || "";
+  drawBoard();
+  openDialog("dlg-board");
+}
+
+function drawBoard() {
+  const list = (view.offers || []).filter((o) => !boardRef || o.where.includes(boardRef));
+  $("#board-title").textContent = boardRef ? `委託：${boardName}` : "這裡可以接的委託";
+  const off = busy || !!view.ending;
+  $("#board-list").replaceChildren(...(list.length ? list.map((o) => {
+    const box = el("div", "quest pending");
+    const head = el("div", "qhead");
+    head.append(el("b", null, o.name));
+    if (o.accepting) head.append(el("span", "badge", "接下中"));
+    box.append(head);
+    if (o.giver) box.append(el("div", "small", "委託人：" + o.giver));
+    if (o.desc) box.append(el("div", "small", o.desc));
+    const b = el("button", "mini", o.accepting ? "取消接下" : "接下");
+    b.type = "button";
+    b.title = o.accepting ? "不接這個委託了" : "下一回合開始時接下，不占回合";
+    b.disabled = off;
+    b.onclick = async () => {
+      await simple(o.accepting ? "/api/quest_accept_cancel" : "/api/quest_accept", { quest: o.id });
+      if ($("#dlg-board").open) drawBoard();
+    };
+    box.append(b);
+    return box;
+  }) : [el("div", "small", "（現在沒有可以接的委託）")]));
+}
+
+// 路線圖（0.13.0）：和工坊的連接圖用同一套排版（web_layout.js 的 autoLayout），只畫去過的與相鄰的地點
+let mapData = null;
+async function openMap() {
+  mapData = await api("/api/map");
+  drawMap();
+  openDialog("dlg-map");
+}
+
+function mapActions(n) {
+  const acts = $("#map-acts");
+  acts.replaceChildren();
+  const ready = ["ready", "offline"].includes(view.engine.state) && !busy && !view.ending;
+  const add = (label, title, fn, cls) => {
+    const b = el("button", cls || "", label);
+    b.type = "button";
+    b.title = title || "";
+    b.disabled = !ready;
+    b.onclick = () => { $("#dlg-map").close(); fn(); };
+    acts.append(b);
+  };
+  if (n.here) { $("#map-info").textContent = `你在「${n.name}」。`; return; }
+  const ref = `exit:${n.id}`;
+  const direct = actionsFor(ref);
+  const route = (view.routes || []).find((r) => r.id === n.id);
+  if (direct.length) {
+    $("#map-info").textContent = `「${n.name}」就在旁邊。`;
+    for (const { a, t, label } of direct) add(label, a.hint, () => act(a, t, label), "primary");
+    const other = view.actions.find((a) => a.builtin === "other" && a.targets.some((x) => x.ref === ref));
+    if (other && view.engine.state === "ready")
+      add("其他……", "自己寫想做的事", () => setPending({ action: other.id, ref, name: n.name }));
+  } else if (route) {
+    $("#map-info").textContent = `「${n.name}」：${route.hops} 站` + (route.via.length ? `，經過 ${route.via.join("→")}` : "")
+      + (route.took ? `，${route.took}` : "") + "。路上發生事情、遇到敵人就會停在那一站。";
+    add("前往", "一回合沿最快的路線走過去", () => submit({ action: route.action, target: route.first, goal: route.id, label: `前往：${route.name}` }), "primary");
+  } else {
+    $("#map-info").textContent = `「${n.name}」現在到不了${n.visited ? "" : "（還沒去過）"}。`;
+  }
+}
+
+function drawMap() {
+  const m = mapData;
+  const ids = Array.from({ length: m.graph.n }, (_, i) => i);
+  const full = autoLayout(ids, m.graph.edges.map(([a, b]) => ({ a, b })), { ...m.graph.pos });
+  const byId = Object.fromEntries(m.nodes.map((n) => [n.id, n]));
+  // 只畫一部分地點時位置撐開（最多 2.5 倍），字的大小不變
+  const raw = m.nodes.map((n) => full[n.i]);
+  const sx = Math.max(Math.max(...raw.map((p) => p[0])) - Math.min(...raw.map((p) => p[0])), 1);
+  const sy = Math.max(Math.max(...raw.map((p) => p[1])) - Math.min(...raw.map((p) => p[1])), 1);
+  const k = Math.min(2.5, Math.max(1, Math.min(480 / sx, 260 / sy)));
+  const pos = {};
+  for (const n of m.nodes) pos[n.i] = [full[n.i][0] * k, full[n.i][1] * k];
+  const pts = m.nodes.map((n) => pos[n.i]);
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  // 地點少時不要放大到字很大：畫布至少 640×380，圖放在中間
+  const pad = 80, W = Math.max(Math.max(...xs) - Math.min(...xs) + 2 * pad, 640);
+  const H = Math.max(Math.max(...ys) - Math.min(...ys) + 2 * pad, 380);
+  const x0 = (Math.max(...xs) + Math.min(...xs)) / 2 - W / 2, y0 = (Math.max(...ys) + Math.min(...ys)) / 2 - H / 2;
+  const NS = "http://www.w3.org/2000/svg";
+  const mk = (tag, attrs) => { const x = document.createElementNS(NS, tag); for (const k in attrs) x.setAttribute(k, attrs[k]); return x; };
+  const svg = mk("svg", { viewBox: `${x0} ${y0} ${W} ${H}`, class: "routemap" });
+  const defs = mk("defs", {});
+  const mark = mk("marker", { id: "rm-arrow", viewBox: "0 0 10 10", refX: "24", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto" });
+  mark.append(mk("path", { d: "M0,0 L10,5 L0,10 z", class: "rm-head" }));
+  defs.append(mark);
+  svg.append(defs);
+  const at = (id) => pos[byId[id].i];
+  for (const e of m.edges) {
+    const [x1, y1] = at(e.a), [x2, y2] = at(e.b);
+    const attrs = { x1, y1, x2, y2, class: "rm-edge" + (e.open || e.back_open ? "" : " closed") };
+    if (e.oneway) attrs["marker-end"] = "url(#rm-arrow)";
+    const line = mk("line", attrs);
+    line.append(mk("title", {}));
+    line.firstChild.textContent = `${byId[e.a].name} ${e.oneway ? "→" : "↔"} ${byId[e.b].name}${e.label ? "：" + e.label : ""}`
+      + (e.open || e.back_open ? "" : "（現在走不通）");
+    svg.append(line);
+    if (e.label) {
+      const t = mk("text", { x: (x1 + x2) / 2, y: (y1 + y2) / 2 - 4, "text-anchor": "middle", class: "rm-cost" });
+      t.textContent = e.label;
+      svg.append(t);
+    }
+  }
+  for (const n of m.nodes) {
+    const [x, y] = pos[n.i];
+    const reach = n.here || actionsFor(`exit:${n.id}`).length || (view.routes || []).some((r) => r.id === n.id);
+    const grp = mk("g", { class: "rm-node" + (n.here ? " here" : "") + (n.visited ? "" : " unknown") + (reach ? "" : " far"),
+                          transform: `translate(${x},${y})`, "data-loc": n.id, tabindex: "0" });
+    grp.append(mk("circle", { r: n.here ? 16 : 12 }));
+    const t = mk("text", { y: n.here ? 32 : 28, "text-anchor": "middle" });
+    t.textContent = n.name;
+    grp.append(t);
+    const pick = () => {
+      for (const g of svg.querySelectorAll(".rm-node.sel")) g.classList.remove("sel");
+      grp.classList.add("sel");
+      mapActions(n);
+    };
+    grp.addEventListener("click", pick);
+    grp.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+    svg.append(grp);
+  }
+  $("#map-box").replaceChildren(svg);
+  $("#map-acts").replaceChildren();
+  $("#map-info").textContent = "點一下地點選擇前往。";
+}
+
+// 說書人設定（0.13.0）：只影響這一局
+function openNarration() {
+  const n = view.narration;
+  const sel = $("#nar-preset");
+  const base = n.presets.find((p) => p.id === n.base.preset);
+  sel.replaceChildren(new Option(`世界原本的設定${base ? `（${base.label}）` : ""}`, n.base.preset),
+    ...n.presets.filter((p) => p.id !== n.base.preset).map((p) => new Option(p.label, p.id)));
+  sel.value = n.current.preset;
+  $("#nar-view").value = n.current.view;
+  $("#nar-backstage").checked = !!n.current.backstage;
+  $("#nar-backstage").disabled = !n.novel;
+  $("#nar-note").textContent = n.novel ? "" : "幕後場景要有 AI 說書人（目前是無 AI 模式或手動轉貼）。";
+  openDialog("dlg-narration");
+}
+
+async function saveNarration() {
+  const values = { preset: $("#nar-preset").value, view: $("#nar-view").value, backstage: $("#nar-backstage").checked };
+  await simple("/api/narration", { values });
+  $("#dlg-narration").close();
 }
 
 // 人際關係圖（0.12.0）
@@ -1064,25 +1245,6 @@ function renderHealth(v) {
   box.replaceChildren(bar, legend, ...lines);
 }
 
-// 自動尋路（0.12.0）：不相鄰但到得了的地點，點了就一路走過去（途中有事會停下）
-function routesBox(routes) {
-  const box = el("details", "routes");
-  box.open = LB.store.get("routes-open", false);
-  box.ontoggle = () => LB.store.set("routes-open", box.open);
-  const sum = el("summary", "small", `更遠的地方（${routes.length}）`);
-  sum.append(" ", LB.info("一回合沿最快的路線走過去，最多 6 站；路上發生事情、遇到敵人就會停在那一站。"));
-  box.append(sum);
-  for (const r of routes) {
-    const b = el("button", "chip-btn far", `${r.name}`);
-    b.type = "button";
-    b.dataset.goal = r.id;
-    b.title = [r.via.length ? `經過：${r.via.join("→")}` : "", `${r.hops} 站`, r.took].filter(Boolean).join("・");
-    b.onclick = () => { if (!busy) submit({ action: r.action, target: r.first, goal: r.id, label: `前往：${r.name}` }); };
-    box.append(b);
-  }
-  return box;
-}
-
 function thingsList(kinds, empty) {
   const list = view.things.filter((t) => kinds.includes(t.kind));
   if (!list.length) return empty ? [el("span", "small", empty)] : [];
@@ -1121,11 +1283,16 @@ function renderSide() {
   $("#here-meta").textContent = [v.location.area, io].filter(Boolean).join("・");
   $("#here-desc").textContent = v.location.desc;
   const parts = [];
-  for (const [kinds, title] of [[["object"], "看得到的東西"], [["exit"], "可以前往"]]) {
-    const list = thingsList(kinds);
-    if (list.length) parts.push(el("div", "small", title), ...list);
+  const objs = thingsList(["object"]);
+  if (objs.length) parts.push(el("div", "small", "看得到的東西"), ...objs);
+  if (v.offers?.length) {   // 這裡接得到的委託（布告欄、委託人）
+    const b = el("button", "chip-btn offer", `委託（${v.offers.length}）`);
+    b.type = "button";
+    b.id = "btn-offers";
+    b.title = "看看這裡可以接的委託";
+    b.onclick = () => openBoard(null);
+    parts.push(el("div", "small", "這裡有委託可以接"), b);
   }
-  if (v.routes?.length) parts.push(routesBox(v.routes));
   $("#here-things").replaceChildren(...parts);
   renderDrops(v);
   renderHealth(v);
@@ -1140,6 +1307,7 @@ function renderSide() {
   lastMemoryError = m.error;
   $("#memory-summary").textContent = m.summary || "（尚無，回合數還沒超過原文視窗）";
   renderSections(m);
+  renderHooks(v);
   $("#chronicle").replaceChildren(...(m.chronicle.length ? m.chronicle : [{ when: "", text: "（尚無）" }])
     .map((c) => el("li", null, `${c.when ? c.when + "　" : ""}${c.text}`)));
 
@@ -1221,6 +1389,7 @@ function updateButtons() {
   $("#btn-redo").disabled = busy || !view?.can_redo;
   $("#btn-redo").hidden = !view?.can_redo;   // 只有撤回後才出現
   $("#btn-suggest").disabled = busy || !llm || ended;
+  $("#btn-map").disabled = busy || !ready || ended;
   $("#btn-suggest").hidden = view?.settings.suggestions === "off";
   for (const b of root.querySelectorAll("#suggestions button")) b.disabled = busy || !ready || ended;
   for (const b of root.querySelectorAll("#pool button, #summons button, #quests button")) b.disabled = busy || ended;
@@ -1938,6 +2107,9 @@ function bind() {
   $("#btn-reroll").onclick = reroll;
   $("#btn-undo").onclick = () => simple("/api/undo");
   $("#btn-relgraph").onclick = () => openRelGraph().catch((e) => alert(e.message));
+  $("#btn-map").onclick = () => openMap().catch((e) => notice(e.message));
+  $("#btn-narration").onclick = () => { if (view) openNarration(); };
+  $("#nar-ok").onclick = () => saveNarration().catch((e) => notice(e.message));
   $("#relgraph-here").onchange = () => { if (relGraph) drawRelGraph(); };
   $("#btn-redo").onclick = () => simple("/api/redo");
   $("#btn-suggest").onclick = suggestNow;

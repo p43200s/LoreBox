@@ -335,7 +335,7 @@ class WebUITests(unittest.TestCase):
         self.assertRegex(p.js(f"{g}.querySelector('#clock .slots i').title"), r"^清晨・(第 \d+／)?4 刻$")
         self.assertRegex(p.js(f"{g}.querySelector('#clock .slots i.now').title"), r"第 \d+／4 刻$")
         # 右上角不再有存檔、設定、主選單（都在「☰」裡）；「☰」展開主選單：第一項是「返回遊戲」，「儲存紀錄」可以按，Esc 收回
-        self.assertEqual(p.js(f"{g}.querySelectorAll('#topbar button:not(.nav-btn):not(.mode-badge)').length"), 0)
+        self.assertEqual(p.js(f"{g}.querySelectorAll('#topbar button:not(.nav-btn):not(.mode-badge):not(#btn-narration)').length"), 0)
         self.assertFalse(p.js("document.querySelector('#mainnav').checkVisibility()"))
         p.click("#scr-game .nav-btn")
         p.wait("document.querySelector('#mainnav').checkVisibility()", 5)
@@ -363,6 +363,44 @@ class WebUITests(unittest.TestCase):
         p.js("document.body.click()")
         p.click("#scr-game #btn-undo")
         p.wait(f"{g}.querySelector('#story').children.length === {n}", 10)
+        self.no_errors(p)
+
+    def test_4c_map_and_narrator(self):
+        """0.13.0：左欄不再列出口；「移動」打開路線圖，點相鄰的地點前往；說書人設定只影響這一局；線索簿。"""
+        p = self.go("game")
+        g = "document.querySelector('#scr-game')"
+        p.wait(f"{g}.querySelector('#player-name').textContent && {g}.querySelector('#hooks li')"
+               f" && !{g}.querySelector('#btn-map').disabled", 20)
+        self.assertEqual(p.js(f"{g}.querySelectorAll('#here-things .exit, #here-things .routes').length"), 0)
+        here = p.js(f"{g}.querySelector('#here-name').textContent")
+        p.click("#scr-game #btn-map")
+        p.wait(f"{g}.querySelector('#dlg-map').open && {g}.querySelectorAll('#map-box .rm-node').length > 1", 10)
+        self.assertEqual(p.js(f"{g}.querySelectorAll('#map-box .rm-node.here').length"), 1)
+        p.js(f"{g}.querySelector('#map-box .rm-node:not(.here):not(.far)').dispatchEvent(new MouseEvent('click'))")
+        p.wait(f"{g}.querySelectorAll('#map-acts button:not(:disabled)').length > 0", 5)
+        p.screenshot(SHOTS / "05_game_map.png")
+        p.click("#scr-game #map-acts button.primary")
+        p.wait(f"{g}.querySelector('#here-name').textContent !== {here!r} && !{g}.querySelector('#btn-undo').disabled", 15)
+        self.assertFalse(p.js(f"{g}.querySelector('#dlg-map').open"))
+        # 說書人設定：換成全知、選一個預設風格，套用後畫面狀態是新的值；改回世界原本的設定
+        p.click("#scr-game #btn-narration")
+        p.wait(f"{g}.querySelector('#dlg-narration').open", 5)
+        p.js(f"(() => {{ const d = {g}; d.querySelector('#nar-view').value = 'omniscient';"
+             f" d.querySelector('#nar-preset').value = 'noir'; }})()")
+        p.screenshot(SHOTS / "05_game_narrator.png")
+        p.click("#scr-game #nar-ok")
+        p.wait(f"!{g}.querySelector('#dlg-narration').open", 5)
+        cur = p.js("LB.api('/api/state').then(v => v.narration.current)")
+        self.assertEqual((cur["view"], cur["preset"]), ("omniscient", "noir"))
+        p.click("#scr-game #btn-narration")
+        p.wait(f"{g}.querySelector('#dlg-narration').open", 5)
+        p.js(f"(() => {{ const d = {g}; d.querySelector('#nar-view').value = 'limited';"
+             f" d.querySelector('#nar-preset').selectedIndex = 0; }})()")
+        p.click("#scr-game #nar-ok")
+        p.wait(f"!{g}.querySelector('#dlg-narration').open", 5)
+        self.assertTrue(p.js("LB.api('/api/state').then(v => JSON.stringify(v.narration.current) === JSON.stringify(v.narration.base))"))
+        p.click("#scr-game #btn-undo")
+        p.wait(f"{g}.querySelector('#here-name').textContent === {here!r}", 10)
         self.no_errors(p)
 
     def test_4b_game_features(self):
@@ -528,15 +566,23 @@ class WebUITests(unittest.TestCase):
         self.go("menu")
         p = self.go("game")
         p.wait(f"{ready} && {g}.querySelector('#npcs [data-ref=\"npc:巴林\"]')", 20)
-        # 任務：可接的委託有「接下」，按了變成「取消接下」
+        # 委託（0.13.0）：任務面板只列接下的；委託人巴林的選單有「委託（1）…」，在委託視窗接下後面板列出「取消接下」
         quests = f"{g}.querySelector('[data-panel=\"quests\"]')"
         self.assertFalse(p.js(f"{quests}.hidden"))
-        self.assertIn("巴林的酒", p.js(f"{g}.querySelector('#quests').textContent"))
-        accept = f"[...{g}.querySelectorAll('#quests button')].find(b => b.textContent === '接下')"
+        self.assertNotIn("巴林的酒", p.js(f"{g}.querySelector('#quests').textContent"))
+        self.assertTrue(p.js(f"!!{g}.querySelector('#here-things #btn-offers')"))
+        p.click('#scr-game #npcs [data-ref="npc:巴林"]')
+        p.wait(f"!{g}.querySelector('#menu-pop').hidden")
+        p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item')].find(b => b.textContent.startsWith('委託（1）')).click()")
+        p.wait(f"{g}.querySelector('#dlg-board').open && {g}.querySelector('#board-list').textContent.includes('巴林的酒')", 5)
+        accept = f"[...{g}.querySelectorAll('#board-list button')].find(b => b.textContent === '接下')"
         p.wait(f"{accept} && !{accept}.disabled", 10)
         p.js(f"{accept}.click()")
-        p.wait(f"[...{g}.querySelectorAll('#quests button')].some(b => b.textContent === '取消接下')", 10)
+        p.wait(f"[...{g}.querySelectorAll('#board-list button')].some(b => b.textContent === '取消接下')", 10)
         p.screenshot(SHOTS / "15_quests.png")
+        p.js(f"{g}.querySelector('#dlg-board').close()")
+        self.assertIn("巴林的酒", p.js(f"{g}.querySelector('#quests').textContent"))
+        self.assertTrue(p.js(f"[...{g}.querySelectorAll('#quests button')].some(b => b.textContent === '取消接下')"))
         # 本局新增：面板列出、名稱帶「新」標記、可以移除
         self.assertFalse(p.js(f"{g}.querySelector('[data-panel=\"created\"]').hidden"))
         self.assertIn("流浪詩人卡洛", p.js(f"{g}.querySelector('#created').textContent"))

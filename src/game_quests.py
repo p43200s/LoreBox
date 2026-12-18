@@ -394,14 +394,6 @@ def offers_at(scen: Scenario, state: dict, ref: str) -> list[dict]:
     return [q for q in scen.quests if ref in where_offered(scen, state, q)]
 
 
-def boards_here(scen: Scenario, state: dict) -> list[str]:
-    """目前地點有委託可接的地方（給畫面標示）：["here", "object:<id>", "npc:<id>"]，不重複。"""
-    out: list[str] = []
-    for q in scen.quests:
-        out += [r for r in where_offered(scen, state, q) if r not in out]
-    return out
-
-
 def board_for_ai(scen: Scenario, state: dict) -> str:
     """AI 新增的任務沒有委託人時掛在哪裡：目前地點的布告欄（有任務用它當 board 的環境物），沒有就是這個地點。"""
     boards = {q.get("board") for q in scen.quests}
@@ -448,15 +440,15 @@ def process_abandons(scen: Scenario, state: dict, rng, deltas: list[dict]) -> No
 # === 給畫面、說書人、運算式 ===
 
 def visible(scen: Scenario, state: dict) -> list[dict]:
-    """玩家看得到的任務：[{id, name, desc, giver, status, status_label, stages: [{text, done}], deadline, abandoning}]。
-    隱藏的任務接下之前不列；階段只列已完成的與目前的。"""
+    """任務面板：接下的任務 [{id, name, desc, giver, status, status_label, stages: [{text, done}], deadline, abandoning,
+    accepting}]。還沒接下的委託只列「已按了接下、下一回合生效」的（可以取消）；可接的委託在布告欄、委託人那裡看（offers）。
+    階段只列已完成的與目前的。"""
     out = []
     now = now_ticks(scen, state)
     for q in scen.quests:
         st = state.get("quests", {}).get(q["id"])
-        if st is None or (st["status"] == "pending" and not (where_offered(scen, state, q) or
-                                                              q["id"] in state.get("accepts", []))):
-            continue   # 還沒接下的只列這裡接得到的委託（0.13.0：畫面改成查看委託後拿掉）
+        if st is None or (st["status"] == "pending" and q["id"] not in state.get("accepts", [])):
+            continue
         shown = [] if st["status"] == "pending" else q["stages"][:st["stage"] + 1]
         stages = [{"text": stage_text(scen, state, s), "done": i < st["stage"]} for i, s in enumerate(shown)]
         dl = st["deadline"]
@@ -466,8 +458,20 @@ def visible(scen: Scenario, state: dict) -> list[dict]:
                     "deadline": remaining_text(scen, dl - now) if dl is not None and st["status"] == "active" and dl > now
                     else "",
                     "abandoning": q["id"] in state.get("abandons", []),
-                    "offer": st["status"] == "pending",
                     "accepting": q["id"] in state.get("accepts", [])})
+    return out
+
+
+def offers(scen: Scenario, state: dict) -> list[dict]:
+    """這裡接得到的委託（0.13.0，給「查看委託」）：[{id, name, desc, giver, where: [ref], accepting}]；
+    where 是可以接的地方（"here"、"object:<id>"、"npc:<id>"）。"""
+    out = []
+    for q in scen.quests:
+        where = where_offered(scen, state, q)
+        if where:
+            out.append({"id": q["id"], "name": q["name"], "desc": q.get("desc", ""),
+                        "giver": _name_of(scen, state, q["giver"]) if q.get("giver") else "",
+                        "where": where, "accepting": q["id"] in state.get("accepts", [])})
     return out
 
 

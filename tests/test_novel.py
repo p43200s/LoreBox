@@ -415,6 +415,24 @@ class NarrationQualityTests(unittest.TestCase):
         a = next(a for a in g.scen.actions if a.get("builtin") == "look")
         return {"action": a["id"], "target": "self"}
 
+    def test_player_narration_override(self):
+        """0.13.0：玩家在遊戲裡改說書設定，只存和世界不同的欄位，系統 Prompt 下一回合就換；不能改的欄位與壞值被拒絕。"""
+        from game_prompts import build_narrator_system
+        from game_rules import InvalidAction
+        from game_scenario import narration_settings
+        g = Game(self.scen, None, self.cfg)
+        ns = g.set_narration({"view": "omniscient", "preset": "noir", "backstage": True})
+        self.assertEqual((ns["view"], ns["preset"]), ("omniscient", "noir"))
+        self.assertIn("全知視角", build_narrator_system(g.scen, g.state))
+        self.assertIn("冷硬派", build_narrator_system(g.scen, g.state))
+        self.assertEqual(narration_settings(g.scen)["view"], "limited")   # 世界本身不變
+        base = narration_settings(g.scen)
+        g.set_narration({"view": base["view"]})
+        self.assertNotIn("view", g.state["narration"])                     # 改回世界的值就不存
+        for bad in ({"person": "second"}, {"view": "x"}, {"preset": "沒有"}, {"backstage": "yes"}, []):
+            with self.assertRaises(InvalidAction):
+                g.set_narration(bad)
+
     def test_rewrite_when_repetitive(self):
         g = Game(self.scen, FakeLLM(), self.cfg)
         same = "壁爐的火光映照著莉莉絲的臉龐，她輕輕放下酒杯，望向窗外的濃煙，沒有說話。"

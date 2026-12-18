@@ -29,7 +29,9 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/send_off {npc, reason} | /api/send_off_cancel {npc}   送走臨時出場的人物（下一回合開始時離開）
   POST /api/order    {npc, move, target} | /api/order_cancel {npc}   戰鬥中指揮同行者下一回合的招式與對象
   POST /api/quest_abandon {quest} | /api/quest_abandon_cancel {quest}   放棄進行中的任務（下一回合開始時生效，等同失敗）
-  POST /api/quest_accept {quest} | /api/quest_accept_cancel {quest}     接下可接（offer）的任務（下一回合開始時生效）
+  POST /api/quest_accept {quest} | /api/quest_accept_cancel {quest}     接下這裡接得到的委託（view.offers；下一回合開始時生效）
+  GET  /api/map                       路線圖：去過的地點與相鄰的地點 {here, nodes, edges, graph}（game_geo.map_view）
+  POST /api/narration {values}        這一局的說書人設定 {preset, view, backstage}（下一回合生效；view.narration 是目前的值）
   POST /api/save_as_world {name}      原世界＋這一局保留下來的 AI 新增事物另存成新世界 {world}（原世界不動）
   POST /api/create {kind, fields}     建立 AI 新增事物（character／item／location／quest）→ {created: {id, fact…}, view}
   POST /api/created_remove {id}       移除一項 AI 新增事物（依賴它的 AI 任務一起移除）→ {removed: [名稱], view}
@@ -134,7 +136,8 @@ import game_relations as relations  # noqa: E402
 import ws_workshop as workshop  # noqa: E402
 import ws_refs  # noqa: E402
 import ws_templates  # noqa: E402
-from game_scenario import is_tag, list_scenarios, load_scenario  # noqa: E402
+from game_scenario import is_tag, list_scenarios, load_scenario, narration_settings, styles  # noqa: E402
+import game_hooks as hooks  # noqa: E402
 from game_state import (absent_npcs, build_ctx, card, clock, current_weather, present_npcs, season_info,  # noqa: E402
                         slot_name, time_text)
 from eng_llm import Cancelled, LLMClient, LLMError  # noqa: E402
@@ -816,6 +819,26 @@ class App:
                 "factions": [{"id": f["id"], "name": f["name"]} for f in scen.factions.values()],
                 "stances": [x for x in stances if x["stance"] != "中立"]}
 
+    def narration_view(self) -> dict:
+        """遊戲裡的說書人設定（0.13.0）：目前的 preset、view、backstage，世界原本的值，與可選的預設風格。"""
+        g = self.game
+        cur, base = narration_settings(g.scen, g.state), narration_settings(g.scen)
+        keys = ("preset", "view", "backstage")
+        return {"current": {k: cur[k] for k in keys}, "base": {k: base[k] for k in keys},
+                "presets": [{"id": k, "label": v["label"]} for k, v in styles().items()], "novel": g.novel}
+
+    def map_view(self) -> dict:
+        """路線圖（0.13.0）：去過的地點與相鄰的地點；排版位置優先用工坊的連接圖（workshop_layout.json）。"""
+        s, scen = self.game.state, self.game.scen
+        layout = {}
+        p = DATA / "worlds" / scen.world_id / workshop.LAYOUT_FILE
+        if scen.world_id and p.is_file():
+            try:
+                layout = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                layout = {}
+        return geo.map_view(scen, s, build_ctx(scen, s), layout if isinstance(layout, dict) else {})
+
     def routes(self, actions: list[dict]) -> list[dict]:
         """自動尋路（0.12.0）：到得了但不相鄰的地點、路線的第一站與大約耗時；「前往」不能用時是空的。"""
         s, scen = self.game.state, self.game.scen
@@ -975,7 +998,10 @@ class App:
             "mode": {"id": mode["id"], "name": mode_name(scen, s),
                      "with": [s["npcs"][w["id"]]["name"] for w in mode["with"] if w["id"] in s["npcs"]]} if mode else None,
             "npcs": npcs, "actions": actions, "locked": locked, "ending": s.get("ending"),
-            "quests": quests.visible(scen, s),   # 任務：可接、進行中（只列目前階段）、已完成、失敗
+            "quests": quests.visible(scen, s),   # 任務面板：接下的任務（只列目前階段）、已完成、失敗
+            "offers": quests.offers(scen, s),    # 這裡接得到的委託（布告欄、委託人的「查看委託」）
+            "hooks": hooks.for_player(s) if g.novel else [],   # 線索簿：故事裡出現過的伏筆
+            "narration": self.narration_view(),
             "created": create.visible(s),        # AI 新增的事物（只存在這一局）
             "combat": self.combat_view(),
             "graveyard": [{"id": d["id"], "name": d["name"], "cause": d["cause"], "when": d["when"], "location": d["location"]}
@@ -993,7 +1019,7 @@ class App:
             "can_redo": len(g.redo_stack),   # 撤回後可以重做的回合數
             "memory": {"window": ms["window"], "summary": ms["summary"], "summary_count": ms["summary_count"],
                        "busy": ms["busy"], "chronicle": ms["chronicle"], "log": ms["log"], "error": ms["error"],
-                       "sections": [section_view(scen, x) for x in ms["sections"]], "threads": [h["text"] for h in ms["hooks"] if not h["done"]]},
+                       "sections": [section_view(scen, x) for x in ms["sections"]]},
             "suggestions": g.suggestions,
             "settings": self.settings_view(),
             "engine": self.engine,
@@ -1197,6 +1223,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/relations_graph":   # 人際關係圖（0.12.0）
                 with app.lock:
                     return self.send_json(app.relations_graph())
+            if path == "/api/map":   # 路線圖（0.13.0）
+                with app.lock:
+                    return self.send_json(app.map_view())
             if path == "/api/state":
                 if not app.lock.acquire(blocking=False):
                     if app.frozen and app.last_view:   # 回合進行中：回傳回合開始前的畫面，不等生成結束
@@ -1612,6 +1641,10 @@ class Handler(BaseHTTPRequestHandler):
                 g.accept_quest(qid)
             else:
                 g.cancel_accept_quest(qid)
+            app.autosave()
+            return self.send_json(app.view())
+        if path == "/api/narration":   # 遊戲裡改說書人設定（0.13.0）：只影響這一局
+            g.set_narration(body.get("values"))
             app.autosave()
             return self.send_json(app.view())
         if path == "/api/save_as_world":

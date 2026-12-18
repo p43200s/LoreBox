@@ -346,7 +346,7 @@ class Game:
         base = int(self.cfg.get("sampling", {}).get("narrate", {}).get("max_tokens", 1024))
         if ending:
             return max(base, 2048)
-        return min(base, int(narration_settings(self.scen)["length"]["max"] * 1.5) + 80)
+        return min(base, int(narration_settings(self.scen, self.state)["length"]["max"] * 1.5) + 80)
 
     def prompt_budget(self, ending: bool = False) -> int:
         """說書人 prompt 可用的 token 數：context 大小扣掉這回合回應的上限與安全餘量。"""
@@ -558,6 +558,25 @@ class Game:
         self._commit()
         return self.state["accepts"]
 
+    def set_narration(self, values: dict) -> dict:
+        """玩家在遊戲裡改說書設定（0.13.0）：preset（"" 是世界原本的風格）、view、backstage，只影響這一局，
+        下一回合生效。值和世界／劇本的設定一樣時不存（之後世界改了也跟著改）。回傳合併後的設定。"""
+        from game_scenario import PLAYER_NARRATION, VIEWS, styles
+        if not isinstance(values, dict):
+            raise InvalidAction("說書設定必須是物件")
+        cur = dict(self.state.get("narration") or {})
+        for k, v in values.items():
+            if k not in PLAYER_NARRATION:
+                raise InvalidAction(f"遊戲裡不能改說書設定的「{k}」")
+            if (k == "preset" and v != "" and v not in styles()) or (k == "view" and v not in VIEWS) \
+                    or (k == "backstage" and not isinstance(v, bool)):
+                raise InvalidAction(f"說書設定的「{k}」不能是 {v!r}")
+            cur[k] = v
+        base = narration_settings(self.scen)
+        self.state["narration"] = {k: v for k, v in cur.items() if base.get(k) != v}
+        self._commit()
+        return narration_settings(self.scen, self.state)
+
     def cancel_accept_quest(self, qid: str) -> list[str]:
         quests.cancel_accept(self.state, qid)
         self._commit()
@@ -720,7 +739,7 @@ class Game:
         """全知視角（narration.view = omniscient、backstage 開著）每 3 回合寫一段主角不在場的幕後場景，
         存在最後一回合的 backstage（顯示在正文下方，不寫進正文：節摘要、意圖解析、新事物偵測都只讀正文）。
         對象優先是有動機、不在場的人物。"""
-        ns = narration_settings(self.scen)
+        ns = narration_settings(self.scen, self.state)
         st = self.state
         if not (self.novel and nar.can_json(self.llm) and ns["view"] == "omniscient" and ns["backstage"]) \
                 or st.get("ending") or len(self.turns) < 2 or st["turn"] % self.BACKSTAGE_EVERY \

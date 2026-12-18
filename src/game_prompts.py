@@ -404,7 +404,7 @@ def build_narrator_system(scen: Scenario, state: dict, layer: bool = False,
             if leg.get("summary") or left else "")   # 整局不變，放在系統 Prompt 不影響快取
     fac = factions_text(scen)
     fac = f"【陣營】\n{fac}\n\n" if fac else ""
-    ns = narration_settings(scen)
+    ns = narration_settings(scen, state)
     person = (f"以第二人稱敘事，用「你」稱呼主角（{pname}），不要寫出主角的名字。" if ns["person"] == "second"
               else f"以第三人稱敘事，主角稱為「{pname}」。")
     person += ("採全知視角：可以寫出旁人的心思與主角不知道的動靜，但主角本人只知道他親眼所見、親耳所聞的事。"
@@ -564,7 +564,7 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
 def _continue_instruction(scen: Scenario, state: dict) -> str:
     """每回合 user 訊息的最後一句：字數與時間緊貼在模型開始寫之前再提醒一次（只寫在系統 Prompt 的寫作規則裡，
     0.7.1 實測小模型常寫超過上限，也會照玩家說的「休息到晚上」自己把時間寫到深夜）。"""
-    n = narration_settings(scen)["length"]
+    n = narration_settings(scen, state)["length"]
     return (f"請接續故事，約 {n['min']}～{n['max']} 字，寫到字數就收尾，不要超過 {n['max']} 字。"
             f"此刻是{time_text(scen, state)}：時間只推進到這裡，"
             "玩家想跳過的時間若沒有出現在裁定裡就還沒過去，天色與作息照此刻描寫。"
@@ -681,7 +681,7 @@ def foreshadow_text(scen: Scenario, state: dict, hints: list[dict]) -> str:
 def build_backstage_request(scen: Scenario, state: dict, cid: str, last_narration: str) -> list[dict]:
     """全知視角的幕後場景（0.13.0）：主角不在場時，某個人物在他所在的地方做什麼（60～120 字）。"""
     import game_hooks as hooks
-    ns = narration_settings(scen)
+    ns = narration_settings(scen, state)
     npc = state["npcs"][cid]
     loc = scen.locations.get(npc.get("location"), {})
     ag = agenda_of(scen, state, cid) or {}

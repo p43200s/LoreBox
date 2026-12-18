@@ -1124,12 +1124,19 @@ def _check_outcome(scen: Scenario, block: dict, where: str, errors: list[str]) -
     _check_template(block.get("fact", ""), f"{where} 的 fact", errors)
 
 
-def narration_settings(scen: "Scenario") -> dict:
-    """說書設定：預設值 ← world.json 的 narration ← 劇本的 narration（劇本寫了的欄位蓋過世界；字數的 min、max 各自覆蓋）。"""
+# 玩家在遊戲裡可以改的說書設定（0.13.0；存在 state["narration"]，只影響這一局）
+PLAYER_NARRATION = ("preset", "view", "backstage")
+
+
+def narration_settings(scen: "Scenario", state: dict | None = None) -> dict:
+    """說書設定：預設值 ← world.json 的 narration ← 劇本的 narration（劇本寫了的欄位蓋過世界；字數的 min、max 各自覆蓋）
+    ← 玩家在這一局改的（state["narration"]，只有 PLAYER_NARRATION 的欄位）。"""
     w = scen.world.get("narration") if isinstance(scen.world.get("narration"), dict) else {}
     s = scen.meta.get("scenario_narration") or {}
+    p = (state or {}).get("narration") or {}
     out = {**NARRATION_DEFAULTS, **{k: v for k, v in w.items() if k in NARRATION_KEYS},
-           **{k: v for k, v in s.items() if k in NARRATION_KEYS}}
+           **{k: v for k, v in s.items() if k in NARRATION_KEYS},
+           **{k: v for k, v in p.items() if k in PLAYER_NARRATION}}
     out["length"] = {**NARRATION_DEFAULTS["length"], **(w.get("length") or {}), **(s.get("length") or {})}
     preset = styles().get(out["preset"]) or {}
     out["style"] = "；".join(x for x in (preset.get("text", ""), out["style"].strip()) if x) or DEFAULT_STYLE
