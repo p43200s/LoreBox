@@ -142,20 +142,7 @@
         }
     ],
     "trade": {"currency": "金幣", "sell_ratio": 0.5},
-    "generate": {
-        "character": {"cap": 6, "template": {"attrs": {"武勇": 30, "魔導": 15}, "factions": ["王國"]}},
-        "item": {"archetypes": [
-            {"name": "草藥", "desc": "林間採來的止血草藥，嚼碎敷在傷口上能止痛", "value": 4,
-             "use": {"effects": {"player.status.生命": 10}, "fact": "{player.name}把草藥嚼碎敷在傷口上，疼痛緩和了些"}},
-            {"name": "飾物", "desc": "做工不錯的小飾品，可以拿去換點錢", "value": 10}
-        ]},
-        "location": {"template": {"indoor": false, "time": 1}},
-        "quest": {"enabled": true, "cap": 2, "deadline": {"time": 12}, "rewards": [
-            {"name": "小額酬金", "effects": {"inv.金幣": 15}},
-            {"name": "豐厚酬金", "effects": {"inv.金幣": 40}},
-            {"name": "一瓶治療藥水", "effects": {"inv.治療藥水": 1}}
-        ]}
-    },
+    "generate": {"character": true, "item": true, "location": true, "quest": true},
     "combat": {
         "mode": "龍巢決戰",
         "hp": "生命",

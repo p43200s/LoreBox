@@ -269,7 +269,7 @@ class MiniWorldTests(unittest.TestCase):
             act, targets = acts[i % len(acts)]
             g.play("x", lambda t: None, forced={"action": act["id"], "target": targets[-1]})
         self.assertEqual(g.state["ending"]["name"], "Dawn")
-        system = gp.build_narrator_system(self.scen, g.state, False)
+        system = gp.build_narrator_system(self.scen, g.state)
         self.assertIn("除了主角沒有其他人物", system)
         gp.build_intent_request(self.scen, g.state, "look around", "")
         path = g.save(self.data / "saves" / "t.json")

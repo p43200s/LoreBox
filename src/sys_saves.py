@@ -16,8 +16,8 @@ from typing import Callable
 import sys_appinfo as appinfo
 from game_scenario import Scenario
 
-SAVE_VERSION = 3
-MIN_SAVE_VERSION = 3   # 1.0 前改格式時不寫升級函式，直接停止支援舊版存檔（使用者同意）；1.0 起改回逐版升級
+SAVE_VERSION = 4
+MIN_SAVE_VERSION = 4   # 1.0 前改格式時不寫升級函式，直接停止支援舊版存檔（使用者同意）；1.0 起改回逐版升級
 # 1 V0.4.0 的格式（時間含刻度 time.tick、焦點 focus、模式 mode、已撿走的環境物 taken、上一章傳承 legacy；0.4.0 前的存檔不再支援）
 # 2 V0.7.0：每回合的狀態快照改存「和上一份快照的差異」（turns[i].state_diff，見 pack／unpack），
 #   檔案最上層加 summary（存檔清單用）與 game_id。快照內容不變，所以 1→2 不必轉換快照。
@@ -255,6 +255,11 @@ def reconcile(scen: Scenario, state: dict) -> list[str]:
         state["location"] = start_loc
     if state["player"].get("home") not in locs:
         state["player"]["home"] = start_loc
+    visited = [x for x in state.get("visited", []) if x in locs]
+    state["visited"] = visited + ([state["location"]] if state["location"] not in visited else [])
+    state["agendas"] = {k: v for k, v in state.get("agendas", {}).items() if k in npcs}
+    for k, v in (("hooks", []), ("director", {"quiet": 0, "last_event": 0, "recent": []}), ("skeleton", None), ("act", 1)):
+        state.setdefault(k, v)
     for h in npcs.values():
         if h.get("location") not in locs and h.get("location") != "away":
             h["location"] = "away"

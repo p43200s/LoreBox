@@ -84,12 +84,33 @@ GROW_FACTOR = {None: 1, "crit": 2, "success": 1, "failure": 1, "fumble": 0}
 # === 各種格式可用的欄位（不認得的欄位一律報錯，避免拼錯或用到舊格式卻沒發現） ===
 
 # 說書的設定（narration）：world.json 與劇本都可以寫，劇本寫了的欄位蓋過世界的（見 narration_settings）
-NARRATION_KEYS = ("style", "person", "length", "rules")
-NARRATION_DEFAULTS = {"style": "生動的小說筆法", "person": "third", "length": {"min": 150, "max": 350},
-                      "rules": []}
+# preset：預設風格（default_styles.py 的鍵）；style：自訂的口氣與文風（有 preset 時接在後面）；
+# view：limited（限知，預設）或 omniscient（全知）；backstage：全知時每 3 回合多寫一段主角不在場的幕後場景（預設開）
+NARRATION_KEYS = ("preset", "style", "person", "view", "backstage", "length", "rules")
+NARRATION_DEFAULTS = {"preset": "", "style": "", "person": "third", "view": "limited", "backstage": True,
+                      "length": {"min": 150, "max": 350}, "rules": []}
+DEFAULT_STYLE = "生動的小說筆法"
+VIEWS = ("limited", "omniscient")
+# 敘事導演（world.json 的 director，0.13.0）：開關與節奏（default_director.py 的 pacing）
+DIRECTOR_KEYS = ("enabled", "pacing")
+PACINGS = ("緩", "中", "快")
+# 劇情骨架（劇本的 skeleton，0.13.0）：主要衝突、主角的目標、幕次（目標、選填的結束條件）、預定轉折（在第幾幕起才能揭曉）
+SKELETON_KEYS = ("conflict", "goal", "acts", "twists")
+ACT_KEYS = ("goal", "until")
+TWIST_KEYS = ("text", "truth", "act")
+MAX_ACTS = 6
+AGENDA_KEYS = ("want", "hide", "next")   # 人物的動機：想要什麼、隱瞞什麼、接下來會主動做什麼
+
+
+def styles() -> dict:
+    """預設風格 {鍵: {label, text, rules?}}（src\\default_styles.py）。"""
+    import sys_appinfo as appinfo
+    if "_styles" not in globals():
+        globals()["_styles"] = appinfo.read_pydata(appinfo.SRC / "default_styles.py")
+    return globals()["_styles"]
 WORLD_KEYS = ("name", "description", "setting", "narration", "calendar", "dice", "default_action_time",
               "default_action_ticks", "sheet", "fields", "modes", "factions", "faction_categories", "order", "combat",
-              "trade", "generate")
+              "trade", "generate", "director")
 # 交易設定（world.json 的 trade）：貨幣（一個物品）、收購價是售價的幾成、偷竊失手時對方對主角的關係值變化
 TRADE_KEYS = ("currency", "sell_ratio", "steal_penalty")
 DEFAULT_SELL_RATIO = 0.5
@@ -108,11 +129,11 @@ def slot_entry(s) -> tuple[str, str]:
         return s[0], s[1]
     return "", ""
 SCENARIO_KEYS = ("name", "description", "opening", "cast", "playable", "start", "endings", "dice",
-                 "narration", "default_action_time", "default_action_ticks", "continues", "inherit")
+                 "narration", "default_action_time", "default_action_ticks", "continues", "inherit", "skeleton")
 START_KEYS = ("location", "year", "month", "date", "day_of_year", "day", "slot", "tick", "items", "flags", "party")
 PLAYABLE_KEYS = ("id", "location", "home", "items", "opening")
 CARD_KEYS = ("id", "name", "gender", "age", "birthday", "brief", "minor", "factions", "desc", "status", "attrs", "skills",
-             "schedule", "summon", "moves", "on_defeat", "inventory", "shop", "on_give")
+             "schedule", "summon", "moves", "on_defeat", "inventory", "shop", "on_give", "agenda")
 SHOP_KEYS = ("item", "price", "stock")          # 人物卡的 shop：賣什麼、售價（沒寫時用物品的 value）、庫存（沒寫＝無限）
 ON_GIVE_KEYS = ("items", "when", "effects", "fact")   # 人物卡的 on_give：收到東西時（第一個符合的生效）
 ON_DEFEAT = ("die", "flee", "captured")   # 具名人物戰敗（瀕死後再受攻擊或傷重不治）時：死亡／逃走／被俘
@@ -121,12 +142,13 @@ LOCATION_KEYS = ("id", "name", "aliases", "area", "indoor", "desc", "slot_desc",
 EXIT_KEYS = ("to", "time", "ticks", "desc", "when", "oneway")
 OBJECT_KEYS = ("id", "name", "desc", "when", "item")
 ACTION_KEYS = ("id", "name", "hint", "target", "builtin", "disabled", "where", "for", "modes", "items", "objects",
-               "with_item", "time", "ticks", "requires", "cost", "skill", "check", *OUTCOMES, "effects", "fact", "chronicle")
+               "with_item", "time", "ticks", "requires", "cost", "skill", "check", *OUTCOMES, "effects", "fact", "chronicle",
+               "heavy", "words")   # heavy：會改變狀態的重行動（0.13.0）；words：判斷輸入是不是真的要做這件事的關鍵字
 OUTCOME_KEYS = ("effects", "fact", "chronicle")
 CHECK_KEYS = ("dice", "bonus", "dc", "adv", "vs", "crit", "fumble")
 CHECK_VS_KEYS = ("dice", "bonus", "adv")
 EVENT_KEYS = ("id", "name", "when", "once", "npc", "check_on", "at", "chance", "kind", "cooldown", "chronicle", "interrupt",
-              "hint", "effects", "fact")
+              "hint", "effects", "fact", "weight")   # weight：導演事件（只由敘事導演依權重抽選，0.13.0）
 ITEM_KEYS = ("id", "name", "desc", "fields", "hidden", "value", "use")
 USE_KEYS = ("effects", "fact", "consume")   # 物品的 use：內建行動「使用」的效果
 KEYWORD_KEYS = ("id", "name", "type", "keys", "exclude", "scan", "when", "always", "content", "about",
@@ -1107,6 +1129,9 @@ def narration_settings(scen: "Scenario") -> dict:
     out = {**NARRATION_DEFAULTS, **{k: v for k, v in w.items() if k in NARRATION_KEYS},
            **{k: v for k, v in s.items() if k in NARRATION_KEYS}}
     out["length"] = {**NARRATION_DEFAULTS["length"], **(w.get("length") or {}), **(s.get("length") or {})}
+    preset = styles().get(out["preset"]) or {}
+    out["style"] = "；".join(x for x in (preset.get("text", ""), out["style"].strip()) if x) or DEFAULT_STYLE
+    out["rules"] = list(preset.get("rules") or []) + list(out["rules"])
     return out
 
 
@@ -1122,6 +1147,13 @@ def _check_narration(obj: dict, where: str, e: list[str]) -> None:
     check_keys(n, NARRATION_KEYS, where, e)
     if "style" in n and not isinstance(n["style"], str):
         e.append(f"{where} 的 style（說書人的口氣與文風）必須是文字")
+    if "preset" in n and n["preset"] != "" and n["preset"] not in styles():
+        names = "、".join(f"{k}（{v['label']}）" for k, v in styles().items())
+        e.append(f"{where} 的 preset（預設風格）必須是 {names} 之一")
+    if "view" in n and n["view"] not in VIEWS:
+        e.append(f"{where} 的 view 必須是 limited（限知）或 omniscient（全知）")
+    if "backstage" in n and not isinstance(n["backstage"], bool):
+        e.append(f"{where} 的 backstage（全知時的幕後場景）必須是 true 或 false")
     if "person" in n and n["person"] not in ("third", "second"):
         e.append(f"{where} 的 person 必須是 third（第三人稱）或 second（第二人稱，用「你」稱呼主角）")
     nl = n.get("length")
@@ -1135,6 +1167,67 @@ def _check_narration(obj: dict, where: str, e: list[str]) -> None:
     rules = n.get("rules")
     if rules is not None and not (isinstance(rules, list) and all(isinstance(x, str) and x.strip() for x in rules)):
         e.append(f"{where} 的 rules 必須是文字清單（每條一個規則）")
+
+
+def _check_director(w: dict, e: list[str]) -> None:
+    """world.json 的 director（敘事導演）：{"enabled": true, "pacing": "中"}。"""
+    d = w.get("director")
+    if d is None:
+        return
+    if not isinstance(d, dict):
+        e.append("world.json 的 director 必須是物件，例如 {\"enabled\": true, \"pacing\": \"中\"}")
+        return
+    check_keys(d, DIRECTOR_KEYS, "world.json 的 director", e)
+    if "enabled" in d and not isinstance(d["enabled"], bool):
+        e.append("world.json 的 director 的 enabled 必須是 true 或 false")
+    if "pacing" in d and d["pacing"] not in PACINGS:
+        e.append("world.json 的 director 的 pacing（節奏）必須是 緩、中、快 之一")
+
+
+def director_settings(scen: "Scenario") -> dict:
+    d = scen.world.get("director") if isinstance(scen.world.get("director"), dict) else {}
+    return {"enabled": d.get("enabled", True), "pacing": d.get("pacing", "中")}
+
+
+def check_skeleton(sk, where: str, e: list[str], expr: bool = True) -> None:
+    """劇情骨架的格式（劇本的 skeleton，也用來檢查 AI 規劃的骨架；AI 的骨架沒有 until，expr=False）。"""
+    if not isinstance(sk, dict):
+        e.append(f"{where} 必須是物件：{{conflict, goal, acts: [{{goal, until?}}], twists: [{{text, truth, act}}]}}")
+        return
+    check_keys(sk, SKELETON_KEYS, where, e)
+    for k in ("conflict", "goal"):
+        if k in sk and not isinstance(sk[k], str):
+            e.append(f"{where} 的 {k} 必須是文字")
+    acts = sk.get("acts")
+    if not (isinstance(acts, list) and 1 <= len(acts) <= MAX_ACTS):
+        e.append(f"{where} 的 acts（幕次）必須是 1～{MAX_ACTS} 項的清單")
+        acts = []
+    for i, a in enumerate(acts):
+        aw = f"{where} 的 acts[{i}]"
+        if not (isinstance(a, dict) and isinstance(a.get("goal"), str) and a["goal"].strip()):
+            e.append(f"{aw}：必須是寫了 goal（這一幕的目標）的物件")
+            continue
+        check_keys(a, ACT_KEYS, aw, e)
+        if "until" in a:
+            if expr:
+                _check_expr(a["until"], f"{aw} 的 until", e)
+            else:
+                e.append(f"{aw}：不能寫 until")
+    twists = sk.get("twists", [])
+    if not isinstance(twists, list):
+        e.append(f"{where} 的 twists（預定轉折）必須是清單")
+        twists = []
+    for i, t in enumerate(twists):
+        tw = f"{where} 的 twists[{i}]"
+        if not (isinstance(t, dict) and isinstance(t.get("text"), str) and t["text"].strip()):
+            e.append(f"{tw}：必須是寫了 text（轉折的表面現象）的物件")
+            continue
+        check_keys(t, TWIST_KEYS, tw, e)
+        if "truth" in t and not isinstance(t["truth"], str):
+            e.append(f"{tw}：truth（真相）必須是文字")
+        act = t.get("act", 1)
+        if not (isinstance(act, int) and not isinstance(act, bool) and 1 <= act <= max(len(acts), 1)):
+            e.append(f"{tw}：act（第幾幕起才能揭曉）必須是 1～{max(len(acts), 1)} 的整數")
 
 
 def _check_order(scen: Scenario, e: list[str]) -> None:
@@ -1163,6 +1256,7 @@ def _check_world(scen: Scenario, e: list[str]) -> None:
     check_keys(w, WORLD_KEYS, "world.json", e)
     _check_order(scen, e)
     _check_narration(w, "world.json", e)
+    _check_director(w, e)
     for key in ("name", "setting"):
         if not (isinstance(w.get(key), str) and w[key].strip()):
             e.append(f"world.json 缺少「{key}」（{'世界名稱' if key == 'name' else '世界觀'}，必填）")
@@ -1359,6 +1453,15 @@ def _check_card(scen: Scenario, cid: str, card: dict, e: list[str]) -> None:
     check_keys(card, CARD_KEYS, who, e)
     if not card.get("name"):
         e.append(f"{who}：缺少 name（必填）")
+    if "agenda" in card:
+        ag = card["agenda"]
+        if not isinstance(ag, dict):
+            e.append(f"{who}：agenda（動機）必須是 {{\"want\": 想要什麼, \"hide\": 隱瞞什麼, \"next\": 接下來會主動做什麼}}")
+        else:
+            check_keys(ag, AGENDA_KEYS, f"{who} 的 agenda", e)
+            for k in AGENDA_KEYS:
+                if k in ag and not isinstance(ag[k], str):
+                    e.append(f"{who} 的 agenda：{k} 必須是文字")
     if "age" in card and not (isinstance(card["age"], int) and card["age"] >= 0):
         e.append(f"{who}：age 必須是非負整數（開場年齡）")
     if "minor" in card and not isinstance(card["minor"], bool):
@@ -1506,6 +1609,10 @@ def _check_skill_binding(scen: Scenario, a: dict, where: str, e: list[str]) -> N
 def _check_action(scen: Scenario, a: dict, default_dice: str, e: list[str]) -> None:
     where = f"行動「{a['name']}」"
     check_keys(a, ACTION_KEYS, where, e)
+    if "heavy" in a and not isinstance(a["heavy"], bool):
+        e.append(f"{where}：heavy（重行動）必須是 true 或 false")
+    if "words" in a and not (isinstance(a["words"], list) and all(isinstance(x, str) and x.strip() for x in a["words"])):
+        e.append(f"{where}：words（關鍵字）必須是文字清單")
     kinds = targets_of(a)
     if not kinds or any(k not in TARGET_KINDS for k in kinds):
         e.append(f"{where}：target 必須是 {'、'.join(TARGET_KINDS)} 之一（或這些的清單）")
@@ -1791,6 +1898,13 @@ def _check_event(scen: Scenario, ev: dict, e: list[str]) -> None:
         e.append(f"{where}：npc「{ev['npc']}」不是出場人物")
     if "chance" in ev:
         _check_expr(ev["chance"], f"{where} 的 chance", e)
+    if "weight" in ev:
+        wt = ev["weight"]
+        if not (isinstance(wt, (int, float)) and not isinstance(wt, bool) and wt > 0):
+            e.append(f"{where}：weight（導演事件的權重）必須是大於 0 的數字")
+        for k in ("chance", "kind", "check_on"):
+            if k in ev:
+                e.append(f"{where}：導演事件（有 weight）由敘事導演安排，不能寫 {k}")
     if ev.get("kind", "random" if "chance" in ev else "forced") not in ("forced", "random"):
         e.append(f"{where}：kind 必須是 forced 或 random")
     elif ev.get("kind") == "random" and "chance" not in ev:
@@ -1900,6 +2014,8 @@ def _validate(scen: Scenario, raw_scenario: dict) -> None:
         _check_world(scen, e)
     check_keys(raw_scenario, SCENARIO_KEYS, "劇本", e)
     _check_narration(raw_scenario, "劇本", e)
+    if "skeleton" in raw_scenario:
+        check_skeleton(raw_scenario["skeleton"], "劇本的 skeleton", e)
     fatal = False   # 缺了這些，後面的檢查都沒有意義
     for key, label in (("name", "劇本名稱"), ("opening", "開場白")):
         if not (isinstance(m.get(key), str) and m[key].strip()):

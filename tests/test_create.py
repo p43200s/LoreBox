@@ -17,13 +17,7 @@ from game_state import present_npcs  # noqa: E402
 SID = _paths.SID
 W = _paths.WORLD
 
-GENERATE = {
-    "character": {"cap": 2, "template": {"attrs": {"武勇": 20}, "factions": ["王國"]}},
-    "item": {"archetypes": [{"name": "藥草", "desc": "可以嚼來止痛的草", "value": 3,
-                             "use": {"effects": {"player.status.生命": 10}, "fact": "{player.name}嚼了藥草"}}]},
-    "location": {"template": {"indoor": False, "time": 1}},
-    "quest": {"enabled": True, "rewards": [{"name": "小額酬金", "effects": {"inv.金幣": 20}}], "deadline": {"time": 8}},
-}
+GENERATE = {"character": True, "item": True, "location": True, "quest": True}   # 0.13.0：只剩開關
 
 
 def edit(data, name: str, fn) -> None:
@@ -68,14 +62,16 @@ class CreateTests(unittest.TestCase):
 
     def test_character(self):
         out = self.g.create_entity("character", {"name": "老漁夫", "brief": "在河邊補網的老人", "gender": "男",
-                                                 "desc": {"身分性格": "沉默寡言", "不存在的欄位": "x"}, "attrs": {"武勇": 99}})
+                                                 "desc": {"身分性格": "沉默寡言", "不存在的欄位": "x"}, "attrs": {"武勇": 99},
+                                                 "faction": "王國"})
         cid = out["id"]
         self.assertEqual(cid, "ai_老漁夫")
         self.assertIn("新人物「老漁夫」出現在", out["fact"])
         card = self.scen.characters[cid]
         self.assertTrue(card["minor"])
-        self.assertEqual(card["attrs"], {"武勇": 20})                # 數值只來自範本，AI 給的不算
-        self.assertEqual(card["factions"], ["王國"])
+        self.assertNotIn("attrs", card)                              # 數值一律用初始值，AI 給的不算（0.13.0）
+        self.assertEqual(self.st["npcs"][cid]["武勇"], self.scen.attr_defs["武勇"].get("init", 0))
+        self.assertEqual(card["factions"], ["王國"])                  # 陣營從清單挑
         self.assertNotIn("不存在的欄位", card["desc"])
         self.assertIn(cid, present_npcs(self.st))
         self.assertFalse(create.find(self.st, cid)["touched"])
@@ -83,15 +79,16 @@ class CreateTests(unittest.TestCase):
             self.g.create_entity("character", {"name": "老漁夫"})     # 重名
         with self.assertRaises(InvalidAction):
             self.g.create_entity("character", {"name": "莉莉絲"})     # 和世界的人物重名
-        self.g.create_entity("character", {"name": "船夫"})
+        for i in range(create.DEFAULT_CAPS["character"] - 1):
+            self.g.create_entity("character", {"name": f"船夫{i}"})
         with self.assertRaises(InvalidAction) as cm:
-            self.g.create_entity("character", {"name": "漁婦"})       # cap 2
+            self.g.create_entity("character", {"name": "漁婦"})       # 上限固定（人物 8）
         self.assertIn("上限", str(cm.exception))
         self.play("其他", f"npc:{cid}")
         self.assertTrue(create.find(self.st, cid)["touched"])
 
     def test_item_object_take_and_use(self):
-        out = self.g.create_entity("item", {"name": "苦艾草", "desc": "苦得要命的野草", "archetype": "藥草"})
+        out = self.g.create_entity("item", {"name": "苦艾草", "desc": "苦得要命的野草", "archetype": "線索"})
         iid = out["id"]
         self.assertNotIn(iid, self.st["inv"])                         # 不直接進背包
         obj = f"object:{iid}_物"
@@ -100,21 +97,19 @@ class CreateTests(unittest.TestCase):
         self.play("撿起", obj)
         self.assertEqual(self.st["inv"][iid], 1)
         self.assertTrue(create.find(self.st, iid)["touched"])
-        self.assertIn(f"item:{iid}", self.opts("使用"))
-        self.assertNotIn("item:金幣", self.opts("使用"))               # 沒有 use 的物品不能「使用」
-        self.st["player"]["status"]["生命"] = 50
-        rec = self.play("使用", f"item:{iid}")
-        self.assertEqual(self.st["player"]["status"]["生命"], 60)
-        self.assertNotIn(iid, self.st["inv"])
-        self.assertIn(f"{self.st['player']['name']}嚼了藥草", rec["result"]["facts"])
+        self.assertNotIn(f"item:{iid}", self.opts("使用"))             # 內建原型沒有數值效果，不能「使用」
+        self.assertNotIn("use", self.scen.items[-1])
         with self.assertRaises(InvalidAction):
-            self.g.create_entity("item", {"name": "神劍", "archetype": "神器"})   # 沒有這個原型
+            self.g.create_entity("item", {"name": "神劍", "archetype": "藥草"})   # 0.13.0 起只有內建的三種原型
 
     def test_location(self):
         here = self.st["location"]
-        lid = self.g.create_entity("location", {"name": "河邊小屋", "desc": "破舊的木屋"})["id"]
+        costs = [tuple((k, x[k]) for k in ("time", "ticks") if k in x) for x in self.scen.locations[here]["exits"]]
+        lid = self.g.create_entity("location", {"name": "河邊小屋", "desc": "破舊的木屋", "indoor": False})["id"]
         self.assertIn(f"exit:{lid}", self.opts("前往"))
         self.assertFalse(self.scen.locations[lid]["indoor"])
+        back = self.scen.locations[lid]["exits"][0]                    # 出口耗時用這裡最常見的（0.13.0）
+        self.assertEqual(tuple((k, back[k]) for k in ("time", "ticks") if k in back), max(set(costs), key=costs.count))
         self.play("前往", f"exit:{lid}")
         self.assertEqual(self.st["location"], lid)
         self.assertTrue(create.find(self.st, lid)["touched"])
@@ -129,18 +124,21 @@ class CreateTests(unittest.TestCase):
         qid = self.g.create_entity("quest", {"name": "補漁網", "desc": "幫老漁夫找回漁網", "giver": npc,
                                              "reward": "小額酬金", "stages": [{"type": "talk", "npc": npc, "effects": {"x": 1}}]})["id"]
         q = next(x for x in self.scen.quests if x["id"] == qid)
-        self.assertEqual(q["effects"], {"inv.金幣": 20})
+        self.assertNotIn("effects", q)                                # 0.13.0：AI 任務沒有獎勵
+        self.assertEqual((q["giver"], q["start"]), (npc, False))
         self.assertNotIn("effects", q["stages"][0])                   # 階段只收類型與對象
-        view = next(x for x in quests.visible(self.scen, self.st) if x["id"] == qid)
-        self.assertTrue(view["offer"])
+        self.assertEqual(quests.where_offered(self.scen, self.st, q), [f"npc:{npc}"])   # 委託人在場才接得到
         self.g.accept_quest(qid)
         self.play("等待", "here")
         self.assertEqual(self.st["quests"][qid]["status"], "active")
         self.assertTrue(create.find(self.st, qid)["touched"])
-        gold = self.st["inv"]["金幣"]
         self.play("其他", f"npc:{npc}")
         self.assertEqual(self.st["quests"][qid]["status"], "done")
-        self.assertEqual(self.st["inv"]["金幣"], gold + 20)
+        # 沒有委託人：掛在目前地點（這裡沒有布告欄）
+        q2 = self.g.create_entity("quest", {"name": "找漁網", "stages": [{"type": "talk", "npc": npc}]})["id"]
+        q2d = next(x for x in self.scen.quests if x["id"] == q2)
+        self.assertEqual(q2d["board"], self.st["location"])
+        self.assertEqual(quests.where_offered(self.scen, self.st, q2d), ["here"])
 
     def test_quest_disabled_by_default(self):
         data = _paths.copy_data(self)
@@ -192,10 +190,10 @@ class CreateTests(unittest.TestCase):
 
     def test_removed_id_not_reused(self):
         """0.11.1：移除後同名再出現時換新 ID，不接收舊的紀錄（例如被當成已經撿走）。"""
-        iid = self.g.create_entity("item", {"name": "苦艾草", "archetype": "藥草"})["id"]
+        iid = self.g.create_entity("item", {"name": "苦艾草", "archetype": "雜物"})["id"]
         self.play("撿起", f"object:{iid}_物")
         self.g.remove_created(iid)
-        again = self.g.create_entity("item", {"name": "苦艾草", "archetype": "藥草"})["id"]
+        again = self.g.create_entity("item", {"name": "苦艾草", "archetype": "雜物"})["id"]
         self.assertNotEqual(again, iid)
         self.assertIn(f"object:{again}_物", self.opts("撿起"))
         with self.assertRaises(InvalidAction):
@@ -289,13 +287,11 @@ class CreateTests(unittest.TestCase):
     def test_generate_validation(self):
         data = _paths.copy_data(self)
         edit(data, "world.json", lambda w: w.update(generate={
-            "character": {"cap": -1, "template": {"attrs": {"不存在": 1}}},
-            "item": {"archetypes": [{"name": "雜物"}, {"name": "壞的", "use": {"effects": {"沒有.這個": 1}}}]},
-            "monster": {}}))
+            "character": {"enabled": True, "template": {}}, "item": "yes", "monster": True}))
         with self.assertRaises(ValueError) as cm:
             load_scenario(data, SID)
         err = str(cm.exception)
-        for msg in ("generate.character.cap", "能力值「不存在」", "原型名稱「雜物」重複", "無效的效果欄位「沒有.這個」",
+        for msg in ("generate.character 必須是 true 或 false", "generate.item 必須是 true 或 false",
                     "不認得的欄位「monster」"):
             self.assertIn(msg, err)
 

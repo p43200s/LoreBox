@@ -27,7 +27,6 @@
     "desc": "朝比奈陽菜說一個人練跑很無聊，想找人放學後陪她在操場跑幾圈。",
     "giver": "朝比奈陽菜",
     "start": false,
-    "offer": true,
     "stages": [
       {
         "type": "reach",

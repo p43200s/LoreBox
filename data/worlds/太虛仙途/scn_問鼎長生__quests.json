@@ -16,7 +16,6 @@
         "desc": "韓立風要去幽冥古林深處探路，想找人先清掉沿路的赤瞳妖狼，事成分你兩株紫猴花。",
         "giver": "韓立風",
         "start": false,
-        "offer": true,
         "stages": [
             {"type": "defeat", "enemy": "赤瞳妖狼", "count": 2, "text": "在幽冥古林擊退兩頭赤瞳妖狼"},
             {"type": "talk", "npc": "韓立風", "text": "回天機坊市向韓立風覆命"}

@@ -71,7 +71,7 @@ class FormatTests(unittest.TestCase):
         scen = load_scenario(data, SID)
         st = new_state(scen)
         self.assertEqual(evaluate("npcs.老守衛.信任", build_ctx(scen, st)), 0)
-        system = build_narrator_system(scen, st, False)
+        system = build_narrator_system(scen, st)
         self.assertNotIn("老守衛", system)                 # 配角不在場：完全不告訴說書人
         st["location"] = "精靈遺跡"
         st["npcs"]["老守衛"]["location"] = "精靈遺跡"
@@ -261,11 +261,11 @@ class OverrideSummonTests(unittest.TestCase):
         self.game.edit_card("莉莉絲", {"name": "莉莉", "brief": "精靈元素使",
                                        "desc": {"說話方式": "說話輕聲細語。", "nope": "x"}})
         self.assertEqual(self.game.state["npcs"]["莉莉絲"]["name"], "莉莉絲")
-        self.assertIn("說話輕聲細語", build_narrator_system(self.scen, self.reload().state, False))
+        self.assertIn("說話輕聲細語", build_narrator_system(self.scen, self.reload().state))
         self.game.undo()
-        system = build_narrator_system(self.scen, self.game.state, False)
+        system = build_narrator_system(self.scen, self.game.state)
         self.assertIn("說話輕聲細語", system)
-        self.assertIn("說話輕聲細語", build_narrator_system(self.scen, self.reload().state, False))
+        self.assertIn("說話輕聲細語", build_narrator_system(self.scen, self.reload().state))
         self.assertNotIn("nope", json.dumps(self.game.state["overrides"]))
         self.assertEqual(json.loads((self.scen.root / "chr_莉莉絲.json").read_text(encoding="utf-8"))["name"], "莉莉絲")
 

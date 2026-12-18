@@ -1,20 +1,14 @@
 """AI 新增的事物：人物、物品、地點、任務（核心目標 ③ 的程式端）。
 
-AI 只提供文字欄位與「從清單中挑選」的欄位，數值一律來自世界的範本（world.json 的 generate）：
+AI 只提供文字欄位與「從清單中挑選」的欄位，數值一律由程式推算（0.13.0 起世界不再寫範本）：
 
-"generate": {
-    "character": {"enabled": true, "cap": 8, "template": {"attrs": {...}, "skills": {...}, "status": {...}, "factions": [...]}},
-    "item":      {"enabled": true, "cap": 8, "archetypes": [{"name": "消耗品", "desc": "…", "value": 5,
-                                                              "use": {"effects": {...}, "fact": "…"}}]},
-    "location":  {"enabled": true, "cap": 4, "template": {"indoor": false, "time": 1}},
-    "quest":     {"enabled": false, "cap": 3, "rewards": [{"name": "小額酬金", "effects": {"inv.金幣": 20}}],
-                  "deadline": {"time": 8}}
-}
-- 沒寫 generate 時：人物、物品、地點開啟並用內建範本，任務關閉。cap 是「還沒經過節檢查的新增數量」上限
-  （預設 8、8、4、3），每次節檢查（apply_review）之後重新計算。
-- 新人物是配角，出現在目前地點並留在那裡（行程 default 是那裡）。新物品不直接進背包，放在目前地點成為環境物。
-  新地點以出口接在目前地點（耗時照範本）。新任務的獎勵只能從 rewards 挑。
-- 物品原型：內建「雜物」「線索」「鑰匙」（沒有數值效果），加上世界寫的原型（可以有 value 與 use）。
+"generate": {"character": true, "item": true, "location": true, "quest": false}   # 允許 AI 新增哪些類別
+- 沒寫的類別：人物、物品、地點開啟，任務關閉。上限是「還沒經過節檢查的新增數量」（固定 8、8、4、3），
+  每次節檢查（apply_review）之後重新計算。
+- 新人物是配角，數值都是能力值、技能、狀態的初始值（init），沒有陣營（AI 從陣營清單挑的除外），
+  出現在目前地點並留在那裡（行程 default 是那裡）。新物品不直接進背包，放在目前地點成為環境物，
+  原型只有內建的「雜物」「線索」「鑰匙」（沒有數值效果）。新地點以出口接在目前地點（耗時是出口的預設值）。
+  新任務沒有獎勵與期限，掛在委託人身上，沒有委託人時掛在當時地點的布告欄或地點（見 game_quests.board_for_ai）。
 
 存放：state["created"] = [{"id", "kind", "def", "place", "touched", "reviewed", "turn", ...}]，**只存在存檔裡，
 絕不寫進世界的原始檔**。ID 一律加前綴 ai_。遊玩時 sync() 把它們疊到記憶體裡的 Scenario 上（開局、讀檔、撤回、
@@ -32,8 +26,7 @@ from pathlib import Path
 
 import game_items as items
 import game_quests as quests
-from game_scenario import (LASTS_KEYS, Scenario, _Guard, _check_effects, _check_id_list, _check_stats, check_duration,
-                           check_keys, classify_file, file_name, make_id)
+from game_scenario import Scenario, check_keys, classify_file, file_name, make_id
 from game_cards import CUSTOM_ID
 from game_state import npc_entry, present_npcs
 
@@ -42,12 +35,6 @@ KINDS = ("character", "item", "location", "quest")
 KIND_LABEL = {"character": "人物", "item": "物品", "location": "地點", "quest": "任務"}
 DEFAULT_CAPS = {"character": 8, "item": 8, "location": 4, "quest": 3}
 DEFAULT_ENABLED = {"character": True, "item": True, "location": True, "quest": False}
-GEN_KEYS = {"character": ("enabled", "cap", "template"), "item": ("enabled", "cap", "archetypes"),
-            "location": ("enabled", "cap", "template"), "quest": ("enabled", "cap", "rewards", "deadline")}
-CHAR_TEMPLATE_KEYS = ("attrs", "skills", "status", "factions")
-LOC_TEMPLATE_KEYS = ("indoor", "time", "ticks")
-ARCHETYPE_KEYS = ("name", "desc", "value", "hidden", "use")
-REWARD_KEYS = ("name", "effects")
 BUILTIN_ARCHETYPES = ({"name": "雜物", "desc": "沒有特別用途的東西"},
                       {"name": "線索", "desc": "可以拿來查看、向人出示的東西"},
                       {"name": "鑰匙", "desc": "打開某處或通過某個關卡要用的東西"})
@@ -63,76 +50,26 @@ class CreateError(Exception):
 def settings(scen: Scenario, kind: str) -> dict:
     g = scen.world.get("generate")
     g = g if isinstance(g, dict) else {}
-    s = g.get(kind) if isinstance(g.get(kind), dict) else {}
-    return {"enabled": DEFAULT_ENABLED[kind], "cap": DEFAULT_CAPS[kind], **s}
+    on = g.get(kind)
+    return {"enabled": on if isinstance(on, bool) else DEFAULT_ENABLED[kind], "cap": DEFAULT_CAPS[kind]}
 
 
 def archetypes(scen: Scenario) -> list[dict]:
-    return list(BUILTIN_ARCHETYPES) + list(settings(scen, "item").get("archetypes") or [])
+    return list(BUILTIN_ARCHETYPES)
 
 
 def validate(scen: Scenario, e: list[str]) -> None:
-    """world.json 的 generate（世界設定，錯了不能略過；只有物品原型、任務獎勵可以單獨停用）。"""
+    """world.json 的 generate：{"character": true, "item": true, "location": true, "quest": false}。"""
     g = scen.world.get("generate")
     if g is None:
         return
     if not isinstance(g, dict):
-        e.append("world.json 的 generate 必須是物件")
+        e.append("world.json 的 generate 必須是物件，例如 {\"character\": true, \"quest\": false}")
         return
     check_keys(g, KINDS, "world.json generate", e)
     for kind in KINDS:
-        s = g.get(kind)
-        if s is None:
-            continue
-        w = f"world.json generate.{kind}"
-        if not isinstance(s, dict):
-            e.append(f"{w} 必須是物件")
-            continue
-        check_keys(s, GEN_KEYS[kind], w, e)
-        if "enabled" in s and not isinstance(s["enabled"], bool):
-            e.append(f"{w}.enabled 必須是 true 或 false")
-        if "cap" in s and not (isinstance(s["cap"], int) and not isinstance(s["cap"], bool) and s["cap"] >= 0):
-            e.append(f"{w}.cap（上限）必須是非負整數")
-        t = s.get("template")
-        if t is not None:
-            if not isinstance(t, dict):
-                e.append(f"{w}.template 必須是物件")
-            elif kind == "character":
-                check_keys(t, CHAR_TEMPLATE_KEYS, f"{w}.template", e)
-                _check_stats(scen, t, f"{w}.template", e)
-                if "factions" in t:
-                    _check_id_list(t["factions"], scen.factions, "陣營", f"{w}.template 的 factions", e)
-            else:
-                check_keys(t, LOC_TEMPLATE_KEYS, f"{w}.template", e)
-                if "indoor" in t and not isinstance(t["indoor"], bool):
-                    e.append(f"{w}.template.indoor 必須是 true 或 false")
-                check_duration(t, f"{w}.template", e)
-        names = {a["name"] for a in BUILTIN_ARCHETYPES}
-        for i, a in enumerate(s.get("archetypes") or []):   # 有錯的原型、獎勵只停用那一個（遊玩時）
-            aw = f"{w}.archetypes[{i}]"
-            with _Guard(e, aw, ("archetypes", i), scen):
-                if not (isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"].strip()):
-                    e.append(f"{aw}：必須是寫了 name 的物件")
-                    continue
-                check_keys(a, ARCHETYPE_KEYS, aw, e)
-                if a["name"] in names:
-                    e.append(f"{aw}：原型名稱「{a['name']}」重複（內建原型有 雜物、線索、鑰匙）")
-                names.add(a["name"])
-                items.check_item_fields(scen, a, aw, e)
-        for i, r in enumerate(s.get("rewards") or []):
-            rw = f"{w}.rewards[{i}]"
-            with _Guard(e, rw, ("rewards", i), scen):
-                if not (isinstance(r, dict) and isinstance(r.get("name"), str) and r["name"].strip()):
-                    e.append(f"{rw}：必須是寫了 name 的物件")
-                    continue
-                check_keys(r, REWARD_KEYS, rw, e)
-                _check_effects(scen, r.get("effects", {}), f"{rw} 的 effects", e)
-        if "deadline" in s:
-            d = s["deadline"]
-            if not (isinstance(d, dict) and d and set(d) <= set(LASTS_KEYS)):
-                e.append(f"{w}.deadline 必須是 {{\"time\": 時段數, \"ticks\": 刻度數}}")
-            else:
-                check_duration(d, f"{w}.deadline", e)
+        if kind in g and not isinstance(g[kind], bool):
+            e.append(f"world.json generate.{kind} 必須是 true 或 false（允許 AI 新增{KIND_LABEL[kind]}）")
 
 
 # === 疊到 Scenario 上 ===
@@ -284,7 +221,6 @@ def create_entity(scen: Scenario, state: dict, kind: str, fields: dict) -> dict:
 
 
 def _make_character(scen, state, s, eid, name, fields) -> dict:
-    t = s.get("template") or {}
     card = {"name": name, "minor": True, "schedule": {"default": state["location"]}}
     for k in ("gender", "brief"):
         if fields.get(k):
@@ -294,16 +230,11 @@ def _make_character(scen, state, s, eid, name, fields) -> dict:
         raise CreateError("desc 必須是 {描述欄位: 文字}")
     keys = {f["id"] for f in scen.desc_defs}
     card["desc"] = {k: str(v).strip()[:TEXT_MAX] for k, v in desc.items() if k in keys and str(v).strip()}
-    for g in ("attrs", "skills", "status"):
-        if t.get(g):
-            card[g] = dict(t[g])
-    fac = fields.get("faction")
+    fac = fields.get("faction")   # 數值都用初始值（npc_entry 補上）
     if fac:
         if not isinstance(fac, str) or fac not in scen.factions:
             raise CreateError(f"沒有陣營「{fac}」")
         card["factions"] = [fac]
-    elif t.get("factions"):
-        card["factions"] = list(t["factions"])
     where = scen.locations[state["location"]]["name"]
     return {"def": card, "fact": f"新人物「{name}」出現在{where}" + (f"：{card['brief']}" if card.get("brief") else "")}
 
@@ -323,25 +254,39 @@ def _make_item(scen, state, s, eid, name, fields) -> dict:
 
 
 def _make_location(scen, state, s, eid, name, fields) -> dict:
-    t = s.get("template") or {}
-    indoor = fields.get("indoor", t.get("indoor"))
+    indoor = fields.get("indoor")
     if indoor is not None and not isinstance(indoor, bool):
         raise CreateError("indoor 必須是 true 或 false")
     here = state["location"]
-    link = {"from": here, **{k: t[k] for k in ("time", "ticks") if k in t}}
-    loc = {"name": name, "desc": _text(fields, "desc"), "exits": [{"to": here, **{k: t[k] for k in ("time", "ticks") if k in t}}]}
+    cost = _usual_exit_cost(scen, here)
+    link = {"from": here, **cost}
+    loc = {"name": name, "desc": _text(fields, "desc"), "exits": [{"to": here, **cost}]}
     if indoor is not None:
         loc["indoor"] = indoor
     return {"def": loc, "link": link, "fact": f"從{scen.locations[here]['name']}可以前往新的地點「{name}」"}
 
 
+def _usual_exit_cost(scen: Scenario, lid: str) -> dict:
+    """新地點的出口耗時：目前地點的出口最常用的耗時（{"time"}、{"ticks"} 或兩者），沒有出口時看整個世界；都沒有就不寫。"""
+    def costs(exits):
+        return [tuple((k, x[k]) for k in ("time", "ticks") if k in x) for x in exits or [] if isinstance(x, dict)]
+    pool = costs(scen.locations[lid].get("exits"))
+    if not pool:
+        pool = [c for loc in scen.locations.values() for c in costs(loc.get("exits"))]
+    if not pool:
+        return {}
+    return dict(max(set(pool), key=lambda c: (pool.count(c), -pool.index(c))))
+
+
 def _make_quest(scen, state, s, eid, name, fields) -> dict:
-    q = {"id": eid, "name": name, "desc": _text(fields, "desc"), "start": False, "offer": True}
+    q = {"id": eid, "name": name, "desc": _text(fields, "desc"), "start": False}
     giver = fields.get("giver")
     if giver:
         if not isinstance(giver, str) or giver not in scen.characters:
             raise CreateError(f"委託人「{giver}」不是人物")
         q["giver"] = giver
+    else:
+        q["board"] = quests.board_for_ai(scen, state)
     stages = fields.get("stages")
     if not (isinstance(stages, list) and stages):
         raise CreateError("stages（階段）至少要有一個")
@@ -358,14 +303,6 @@ def _make_quest(scen, state, s, eid, name, fields) -> dict:
     if errs:
         raise CreateError("；".join(errs))
     q["stages"] = clean
-    pick = fields.get("reward")
-    if pick:
-        r = next((r for r in s.get("rewards") or [] if r["name"] == pick), None)
-        if r is None:
-            raise CreateError(f"沒有獎勵「{pick}」")
-        q["effects"] = copy.deepcopy(r.get("effects", {}))
-    if s.get("deadline"):
-        q["deadline"] = copy.deepcopy(s["deadline"])
     who = scen.characters[giver]["name"] if giver else ""
     return {"def": q, "fact": f"{who + '提出了' if who else '出現了'}新的委託「{name}」" + (f"：{q['desc']}" if q["desc"] else "")}
 
@@ -499,6 +436,9 @@ def _remove(scen: Scenario, state: dict, x: dict) -> None:
                 y["def"]["exits"] = exits
         if state.get("location") == eid:   # 主角正在那裡：回到出口連著的地點
             state["location"] = x["link"]["from"]
+        state["visited"] = [v for v in state.get("visited", []) if v != eid]
+        if state["location"] not in state["visited"]:
+            state["visited"].append(state["location"])
         if state["player"].get("home") == eid:
             state["player"]["home"] = x["link"]["from"]
         for h in state["npcs"].values():
@@ -521,7 +461,6 @@ def menu(scen: Scenario, state: dict) -> dict:
     """給生成器（0.10.0）的選單：目前能新增哪些類別、物品原型、獎勵、陣營、在場人物。"""
     return {"kinds": [k for k in KINDS if can_create(scen, state, k)],
             "archetypes": [a["name"] for a in archetypes(scen)],
-            "rewards": [r["name"] for r in settings(scen, "quest").get("rewards") or []],
             "factions": list(scen.factions), "present": present_npcs(state)}
 
 

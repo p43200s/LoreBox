@@ -13,7 +13,6 @@
         "desc": "馬可說火蜥蜴三天兩頭從山道溜下來偷貨，願意出錢請人清剿。",
         "giver": "馬可",
         "start": false,
-        "offer": true,
         "stages": [
             {"type": "defeat", "enemy": "火蜥蜴", "count": 2, "text": "擊退兩隻火蜥蜴"}
         ],

@@ -16,7 +16,6 @@
         "desc": "巴林抱怨酒館的麥酒淡得像水，想喝一口道地的矮人烈酒。霍格的店裡有賣。",
         "giver": "巴林",
         "start": false,
-        "offer": true,
         "stages": [
             {"type": "deliver", "item": "矮人烈酒", "npc": "巴林"}
         ],

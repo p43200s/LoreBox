@@ -558,7 +558,6 @@
                 'desc': '朝比奈陽菜說一個人練跑很無聊，想找人放學後陪她在操場跑幾圈。',
                 'giver': '朝比奈陽菜',
                 'start': False,
-                'offer': True,
                 'stages': [
                     {
                         'type': 'reach',
@@ -729,33 +728,7 @@
                     {'name': '心動度', 'min': 0, 'max': 100, 'init': 0, 'hidden': True},
                 ],
             },
-            'generate': {
-                'character': {'cap': 6, 'template': {}},
-                'item': {
-                    'archetypes': [
-                        {
-                            'name': '零食點心',
-                            'desc': '福利社或便利商店買得到的小點心，吃了能稍微打起精神',
-                            'value': 120,
-                            'use': {
-                                'effects': {'player.status.疲勞': -8},
-                                'fact': '{player.name}拆開點心吃了幾口，精神好了一些',
-                            },
-                        },
-                        {'name': '小飾品', 'desc': '可愛的小吊飾或髮夾，適合當作小禮物', 'value': 200},
-                    ],
-                },
-                'location': {'template': {'indoor': True, 'ticks': 1}},
-                'quest': {
-                    'enabled': True,
-                    'cap': 2,
-                    'deadline': {'time': 12},
-                    'rewards': [
-                        {'name': '一點謝禮', 'effects': {'inv.零用錢': 300}},
-                        {'name': '豐厚的謝禮', 'effects': {'inv.零用錢': 600}},
-                    ],
-                },
-            },
+            'generate': {'character': True, 'item': True, 'location': True, 'quest': True},
         },
     },
 }

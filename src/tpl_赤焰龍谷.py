@@ -2,7 +2,7 @@
 # 純資料（以 ast.literal_eval 讀取，不會執行）；要修改請改世界後重新產生，不要手改這個檔案。
 {
     'name': '赤焰龍谷',
-    'description': '劍與魔法的奇幻邊境：集結夥伴、穿越迷霧森林與灰燼荒原，討伐甦醒的遠古紅龍（任務、商店、戰鬥齊全的完整範例）',
+    'description': '',
     'files': {
         'actions.json': [
             {
@@ -742,7 +742,6 @@
                 'desc': '馬可說火蜥蜴三天兩頭從山道溜下來偷貨，願意出錢請人清剿。',
                 'giver': '馬可',
                 'start': False,
-                'offer': True,
                 'stages': [{'type': 'defeat', 'enemy': '火蜥蜴', 'count': 2, 'text': '擊退兩隻火蜥蜴'}],
                 'deadline': {'time': 16},
                 'effects': {'inv.金幣': 30},
@@ -853,7 +852,6 @@
                 'desc': '巴林抱怨酒館的麥酒淡得像水，想喝一口道地的矮人烈酒。霍格的店裡有賣。',
                 'giver': '巴林',
                 'start': False,
-                'offer': True,
                 'stages': [{'type': 'deliver', 'item': '矮人烈酒', 'npc': '巴林'}],
                 'deadline': {'time': 8},
                 'fail_when': 'not npcs.巴林.alive',
@@ -1032,34 +1030,7 @@
                 },
             ],
             'trade': {'currency': '金幣', 'sell_ratio': 0.5},
-            'generate': {
-                'character': {'cap': 6, 'template': {'attrs': {'武勇': 30, '魔導': 15}, 'factions': ['王國']}},
-                'item': {
-                    'archetypes': [
-                        {
-                            'name': '草藥',
-                            'desc': '林間採來的止血草藥，嚼碎敷在傷口上能止痛',
-                            'value': 4,
-                            'use': {
-                                'effects': {'player.status.生命': 10},
-                                'fact': '{player.name}把草藥嚼碎敷在傷口上，疼痛緩和了些',
-                            },
-                        },
-                        {'name': '飾物', 'desc': '做工不錯的小飾品，可以拿去換點錢', 'value': 10},
-                    ],
-                },
-                'location': {'template': {'indoor': False, 'time': 1}},
-                'quest': {
-                    'enabled': True,
-                    'cap': 2,
-                    'deadline': {'time': 12},
-                    'rewards': [
-                        {'name': '小額酬金', 'effects': {'inv.金幣': 15}},
-                        {'name': '豐厚酬金', 'effects': {'inv.金幣': 40}},
-                        {'name': '一瓶治療藥水', 'effects': {'inv.治療藥水': 1}},
-                    ],
-                },
-            },
+            'generate': {'character': True, 'item': True, 'location': True, 'quest': True},
             'combat': {
                 'mode': '龍巢決戰',
                 'hp': '生命',

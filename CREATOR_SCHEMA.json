@@ -10,7 +10,7 @@
         "expr": {"type": ["string", "number", "boolean"], "description": "運算式"},
         "duration": {"type": ["string", "number"], "description": "非負數字或運算式"},
         "text": {"type": "string", "description": "文字，可用 {運算式} 插入數值"},
-        "narration": {"type": "object", "additionalProperties": false, "description": "說書設定：world.json 與劇本都可以寫，劇本寫了的欄位蓋過世界的", "properties": {"style": {"type": "string", "description": "說書人的口氣與文風"}, "person": {"enum": ["third", "second"], "description": "敘事人稱：third 第三人稱（預設）、second 第二人稱（用「你」稱呼主角）"}, "length": {"type": "object", "additionalProperties": false, "properties": {"min": {"type": "integer", "minimum": 10, "maximum": 5000}, "max": {"type": "integer", "minimum": 10, "maximum": 5000}}, "description": "每回合字數，預設 150～350"}, "rules": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "接在內建寫作規則後面的額外規則"}}},
+        "narration": {"type": "object", "additionalProperties": false, "description": "說書設定：world.json 與劇本都可以寫，劇本寫了的欄位蓋過世界的", "properties": {"preset": {"enum": ["literary", "pulp", "noir", "storyteller", "wuxia", "webnovel", "lightnovel", "horror", "detective", "hardsf"], "description": "預設風格"}, "style": {"type": "string", "description": "自訂的口氣與文風（有 preset 時接在後面）"}, "person": {"enum": ["third", "second"], "description": "敘事人稱：third 第三人稱（預設）、second 第二人稱（用「你」稱呼主角）"}, "view": {"enum": ["limited", "omniscient"], "description": "limited 限知（預設）、omniscient 全知"}, "backstage": {"type": "boolean", "description": "全知時每 3 回合多寫一段主角不在場的幕後場景，預設 true"}, "length": {"type": "object", "additionalProperties": false, "properties": {"min": {"type": "integer", "minimum": 10, "maximum": 5000}, "max": {"type": "integer", "minimum": 10, "maximum": 5000}}, "description": "每回合字數，預設 150～350"}, "rules": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "接在內建寫作規則後面的額外規則"}}},
         "summon": {"description": "安排出場（玩家把不在場的人物叫來）：沒寫或 true＝可以、false＝不能、物件＝有條件", "oneOf": [{"type": "boolean"}, {"type": "object", "additionalProperties": false, "required": ["when"], "properties": {"when": {"$ref": "#/$defs/expr", "description": "條件（npc 是這個人物），例如 npc.信任 >= 25"}, "deny_text": {"$ref": "#/$defs/text", "description": "條件不成立時給玩家看的說明"}}}]},
         "weather_weights": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "number", "minimum": 0},
                             "description": "天氣權重 {天氣名稱: 相對比例}；天氣名稱就是這裡出現過的名字（權重 0＝不會骰到，但可用於地點固定天氣與天氣覆寫）"},
@@ -205,7 +205,8 @@
                 "order": {"type": "object", "additionalProperties": false, "description": "工坊與開新局的排序（沒列到的照檔名排在後面）", "properties": {"characters": {"$ref": "#/$defs/ids"}, "scenarios": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}}},
                 "faction_categories": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "陣營類別（例如組織、種族），排前面的在立場矛盾時優先"},
                 "trade": {"$ref": "#/$defs/trade"},
-                "generate": {"$ref": "#/$defs/generate"}
+                "generate": {"$ref": "#/$defs/generate"},
+                "director": {"$ref": "#/$defs/director"}
             }
         },
         "item_use": {
@@ -218,43 +219,65 @@
                 "consume": {"type": "boolean", "description": "用掉一個，預設 true"}
             }
         },
-        "archetype": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["name"],
-            "description": "AI 新增物品的原型：數值與效果只來自原型（內建原型：雜物、線索、鑰匙）",
-            "properties": {
-                "name": {"$ref": "#/$defs/name"},
-                "desc": {"type": "string"},
-                "value": {"type": "number", "minimum": 0},
-                "hidden": {"type": "boolean"},
-                "use": {"$ref": "#/$defs/item_use"}
-            }
-        },
         "generate": {
             "type": "object",
             "additionalProperties": false,
-            "description": "AI 可以新增哪些事物、上限與範本；沒寫時人物、物品、地點開啟，任務關閉",
+            "description": "AI 可以新增哪些事物（true／false）；沒寫時人物、物品、地點開啟，任務關閉。數量上限與新事物的數值由程式決定",
             "properties": {
-                "character": {"type": "object", "additionalProperties": false, "properties": {
-                    "enabled": {"type": "boolean"}, "cap": {"type": "integer", "minimum": 0, "description": "還沒經過節檢查的數量上限，預設 8"},
-                    "template": {"type": "object", "additionalProperties": false, "properties": {
-                        "attrs": {"type": "object", "additionalProperties": {"type": "integer"}},
-                        "skills": {"type": "object", "additionalProperties": {"type": "integer"}},
-                        "status": {"type": "object", "additionalProperties": {"type": ["integer", "string"]}},
-                        "factions": {"$ref": "#/$defs/ids"}}}}},
-                "item": {"type": "object", "additionalProperties": false, "properties": {
-                    "enabled": {"type": "boolean"}, "cap": {"type": "integer", "minimum": 0, "description": "預設 8"},
-                    "archetypes": {"type": "array", "items": {"$ref": "#/$defs/archetype"}}}},
-                "location": {"type": "object", "additionalProperties": false, "properties": {
-                    "enabled": {"type": "boolean"}, "cap": {"type": "integer", "minimum": 0, "description": "預設 4"},
-                    "template": {"type": "object", "additionalProperties": false, "properties": {
-                        "indoor": {"type": "boolean"}, "time": {"$ref": "#/$defs/duration"}, "ticks": {"$ref": "#/$defs/duration"}}}}},
-                "quest": {"type": "object", "additionalProperties": false, "properties": {
-                    "enabled": {"type": "boolean", "description": "預設 false"}, "cap": {"type": "integer", "minimum": 0, "description": "預設 3"},
-                    "rewards": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["name"],
-                                                           "properties": {"name": {"$ref": "#/$defs/name"}, "effects": {"$ref": "#/$defs/effects"}}}},
-                    "deadline": {"type": "object", "additionalProperties": false, "properties": {"time": {"$ref": "#/$defs/duration"}, "ticks": {"$ref": "#/$defs/duration"}}}}}
+                "character": {"type": "boolean", "description": "新人物，預設 true"},
+                "item": {"type": "boolean", "description": "新物品（只有內建原型：雜物、線索、鑰匙），預設 true"},
+                "location": {"type": "boolean", "description": "新地點，預設 true"},
+                "quest": {"type": "boolean", "description": "新任務（沒有獎勵與期限，由委託人或任務板提出），預設 false"}
+            }
+        },
+        "director": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "敘事導演：玩家沒推動劇情時安排事件",
+            "properties": {
+                "enabled": {"type": "boolean", "description": "預設 true"},
+                "pacing": {"enum": ["緩", "中", "快"], "description": "節奏，預設 中"}
+            }
+        },
+        "skeleton": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["acts"],
+            "description": "劇情骨架：核心衝突、終局目標、幕次與預定轉折（沒寫時有 AI 的遊戲會在開局時規劃一份）",
+            "properties": {
+                "conflict": {"type": "string", "description": "核心衝突"},
+                "goal": {"type": "string", "description": "終局目標"},
+                "acts": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"$ref": "#/$defs/act"}},
+                "twists": {"type": "array", "items": {"$ref": "#/$defs/twist"}}
+            }
+        },
+        "act": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["goal"],
+            "properties": {
+                "goal": {"type": "string", "minLength": 1, "description": "這一幕的目標"},
+                "until": {"$ref": "#/$defs/expr", "description": "成立時進入下一幕；沒寫由 AI 判斷"}
+            }
+        },
+        "twist": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text"],
+            "properties": {
+                "text": {"type": "string", "minLength": 1, "description": "轉折的表面現象（開局就埋成伏筆）"},
+                "truth": {"type": "string", "description": "真相（揭曉時才寫出）"},
+                "act": {"type": "integer", "minimum": 1, "description": "第幾幕起才能揭曉，預設 1"}
+            }
+        },
+        "agenda": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "人物的動機",
+            "properties": {
+                "want": {"type": "string", "description": "想要什麼"},
+                "hide": {"type": "string", "description": "隱瞞什麼"},
+                "next": {"type": "string", "description": "接下來會主動做什麼"}
             }
         },
         "trade": {
@@ -326,9 +349,9 @@
                 "id": {"$ref": "#/$defs/id"},
                 "name": {"$ref": "#/$defs/name"},
                 "desc": {"type": "string", "description": "任務說明"},
-                "giver": {"$ref": "#/$defs/id", "description": "委託人（只用來顯示）"},
+                "giver": {"$ref": "#/$defs/id", "description": "委託人：玩家在他面前可以接下（start 必須是 false）"},
                 "hidden": {"type": "boolean", "description": "true：接下之前玩家完全看不到"},
-                "offer": {"type": "boolean", "description": "true：玩家可以自己在任務清單接下"},
+                "board": {"$ref": "#/$defs/id", "description": "任務板：地點或物件的 id，玩家在那裡可以接下（start 必須是 false）"},
                 "start": {"type": ["string", "boolean"], "description": "沒寫或 true＝開局就進行中；運算式＝條件成立時接下；false＝只能用效果 quests.<任務>: start 接下"},
                 "stages": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/stage"}},
                 "deadline": {"type": "object", "additionalProperties": false, "minProperties": 1, "description": "期限（從接下起算）", "properties": {"time": {"$ref": "#/$defs/duration"}, "ticks": {"$ref": "#/$defs/duration"}}},
@@ -358,6 +381,7 @@
                 "attrs": {"type": "object", "additionalProperties": {"type": "integer"}},
                 "skills": {"type": "object", "additionalProperties": {"type": "integer"}},
                 "schedule": {"type": "object", "additionalProperties": {"type": "string"}},
+                "agenda": {"$ref": "#/$defs/agenda"},
                 "summon": {"$ref": "#/$defs/summon"},
                 "moves": {"$ref": "#/$defs/ids", "description": "會的招式（id）"},
                 "on_defeat": {"enum": ["die", "flee", "captured"], "description": "戰敗時：die 死亡（預設）、flee 逃走、captured 被俘"},
@@ -420,6 +444,8 @@
                 "hint": {"type": "string"},
                 "target": {"anyOf": [{"$ref": "#/$defs/target"}, {"type": "array", "items": {"$ref": "#/$defs/target"}}]},
                 "builtin": {"enum": ["look", "go", "take", "drop", "wait", "invite", "dismiss", "cover", "retreat", "buy", "sell", "give", "ask", "steal", "loot", "use", "other"], "description": "只有內建行動用"},
+                "heavy": {"type": "boolean", "description": "會改變狀態的重行動：AI 判斷到時先請玩家確認"},
+                "words": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "判斷輸入是不是真的要做這件事的關鍵字（行動名稱之外）"},
                 "disabled": {"type": "boolean", "description": "拿掉同名的內建行動"},
                 "where": {"$ref": "#/$defs/ids"},
                 "for": {"$ref": "#/$defs/ids"},
@@ -483,6 +509,7 @@
                 "check_on": {"enum": ["turn", "day", "enter", "slot"]},
                 "at": {"$ref": "#/$defs/ids"},
                 "chance": {"$ref": "#/$defs/expr"},
+                "weight": {"type": "number", "exclusiveMinimum": 0, "description": "導演事件的權重：只由敘事導演抽選（when 要成立），不能和 chance、kind、check_on 同時寫"},
                 "kind": {"enum": ["forced", "random"]},
                 "cooldown": {"type": "integer", "minimum": 0},
                 "chronicle": {"type": "boolean"},
@@ -647,6 +674,7 @@
                 "endings": {"type": "array", "items": {"$ref": "#/$defs/ending"}},
                 "dice": {"$ref": "#/$defs/dice_rules"},
                 "narration": {"$ref": "#/$defs/narration"},
+                "skeleton": {"$ref": "#/$defs/skeleton"},
                 "default_action_time": {"type": "integer", "minimum": 0},
                 "default_action_ticks": {"type": "integer", "minimum": 0},
                 "continues": {"type": "array", "minItems": 1, "items": {"type": "string"}},

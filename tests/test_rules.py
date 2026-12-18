@@ -296,7 +296,7 @@ class LegacyTests(unittest.TestCase):
         new = new_state(ch2, legacy=pkg)
         self.assertEqual(new["party"], ["莉莉絲"])
         self.assertEqual(new["legacy"]["left_behind"], [st["npcs"]["巴林"]["name"]])
-        self.assertIn("沒有和主角一起踏上這一章", build_narrator_system(ch2, new, False))
+        self.assertIn("沒有和主角一起踏上這一章", build_narrator_system(ch2, new))
 
     def test_inherit_whitelist(self):
         pkg = json.loads(json.dumps(self.finished_chapter_one(), ensure_ascii=False))   # 傳承包要能存成 JSON
@@ -332,10 +332,10 @@ class LegacyTests(unittest.TestCase):
         st1["ending"] = {"id": "屠龍英雄", "name": "屠龍英雄"}
         pkg = export.legacy_package(self.ch1, st1)
         st = new_state(self.ch2, legacy=pkg)
-        system = build_narrator_system(self.ch2, st, False)
+        system = build_narrator_system(self.ch2, st)
         self.assertIn(f"【前情提要（上一章「{self.ch1.name}」）】", system)
         self.assertIn("亞瑟替莉莉絲擋下了龍息", system)
-        self.assertNotIn("前情提要", build_narrator_system(self.ch2, new_state(self.ch2), False))
+        self.assertNotIn("前情提要", build_narrator_system(self.ch2, new_state(self.ch2)))
         folder = _paths.temp_dir(self)
         src = export.write_legacy(pkg, folder / "legacy")
         out = export.export_legacy(src, folder / "exports")
@@ -659,7 +659,7 @@ class FactionTests(unittest.TestCase):
         self.assertEqual(self.stance("伊格尼斯", "亞瑟"), "中立")
 
     def test_prompts(self):
-        system = build_narrator_system(self.scen, self.state, False)
+        system = build_narrator_system(self.scen, self.state)
         self.assertIn("【陣營】", system)
         self.assertIn("- 精靈：守護森林", system)
         self.assertIn("王國與精靈：盟友", system)

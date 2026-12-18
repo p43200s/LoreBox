@@ -207,7 +207,7 @@ class QuestTests(Base):
         self.assertEqual(self.status("討伐"), "pending")
         view = {q["id"]: q for q in quests.visible(self.scen, self.st)}
         self.assertNotIn("討伐", view)                                 # 隱藏：接下之前看不到
-        self.assertEqual(view["限時"]["status_label"], "可接")
+        self.assertNotIn("限時", view)                                 # 條件還沒成立、也不是委託（0.13.0）
         self.assertEqual([s["text"] for s in view["送礦石"]["stages"]], ["和巴林談談"])   # 後面的階段不顯示
         self.assertIn("目前目標：和巴林談談", quests.narrator_text(self.scen, self.st))
         r = self.act("其他", "npc:巴林")
@@ -320,8 +320,16 @@ class SampleWorldContentTests(unittest.TestCase):
     def test_main_quest_active_and_offers(self):
         vis = {q["id"]: q for q in quests.visible(self.scen, self.st)}
         self.assertEqual(self.st["quests"]["集結勇士"]["status"], "active")
-        self.assertTrue(vis["巴林的酒"]["offer"])
+        drink = quests.by_id(self.scen)["巴林的酒"]
+        self.assertTrue(quests.offerable(self.scen, self.st, drink))
+        self.assertEqual(quests.where_offered(self.scen, self.st, drink), [])   # 0.13.0：要到委託人巴林那裡才接得到
+        self.assertNotIn("巴林的酒", vis)
+        with self.assertRaises(ValueError):
+            quests.accept(self.scen, self.st, "巴林的酒")
         self.assertNotIn("龍鱗之劍", vis)                                        # 隱藏：拿到礦石前看不到
+        self.go_forge()
+        self.assertEqual(quests.where_offered(self.scen, self.st, drink), ["npc:巴林"])
+        self.assertIn("npc:巴林", quests.boards_here(self.scen, self.st))
 
     def test_forge_shop_and_drink_quest(self):
         st, scen = self.st, self.scen

@@ -27,9 +27,16 @@ state = {
     "legacy": {"ending", "flags", "summary", "chapter"},  # 上一章的傳承（沒有時是空的），運算式讀 legacy.ending、legacy.flags；
                                                 # summary（大事記）與 chapter（上一章名稱）放進說書人的系統 Prompt
     "overrides": {"cards": {"<id>": {"brief", "desc"}}},  # 玩家改過的人物卡文字（Game 另存一份，撤回、讀檔後蓋回來）
+    # 小說系統（0.13.0）：
+    "visited": ["<地點id>"],                    # 去過的地點（路線圖只畫這些和它們的鄰居）
+    "hooks": [{"id": "H1", "text", "truth"?, "stage", "created", "progressed", "act"?, "archived"}],   # 伏筆池（game_hooks）
+    "director": {"quiet", "last_event", "recent"},   # 敘事導演（game_director）：連續停滯回合、上次事件的回合、最近的事件
+    "skeleton": {conflict, goal, acts, twists} 或 None, "act": 1,   # 劇情骨架與目前幕次（game_skeleton；None＝還沒規劃）
+    "agendas": {"<人物id>": {"want", "hide", "next"}},   # AI 補的動機（創作者在人物卡寫的 agenda 不複製到這裡）
 }
 主角與 NPC 都來自人物卡；主角不在 npcs 中。每個人物都有全部的技能與狀態（沒寫的是 init）。
 """
+import copy
 import random
 
 import game_items as items
@@ -118,6 +125,10 @@ def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", lega
         "created": [], "aliases": {},   # AI 新增的事物（game_create），只存在存檔裡
         "drops": {},   # 地點 -> {物品: 數量}：死者與倒下的敵人留下的東西（game_trade）
         "custom_card": custom_card,   # 自創主角的人物卡（沒有＝扮演劇本的主角）
+        "visited": [entry.get("location") or start["location"]],
+        "hooks": [], "director": {"quiet": 0, "last_event": 0, "recent": []},
+        "skeleton": copy.deepcopy(scen.meta["skeleton"]) if isinstance(scen.meta.get("skeleton"), dict) else None,
+        "act": 1, "agendas": {},
     }
     if legacy:
         apply_legacy(scen, state, legacy)

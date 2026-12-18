@@ -1002,7 +1002,6 @@
                 'desc': '韓立風要去幽冥古林深處探路，想找人先清掉沿路的赤瞳妖狼，事成分你兩株紫猴花。',
                 'giver': '韓立風',
                 'start': False,
-                'offer': True,
                 'stages': [
                     {'type': 'defeat', 'enemy': '赤瞳妖狼', 'count': 2, 'text': '在幽冥古林擊退兩頭赤瞳妖狼'},
                     {'type': 'talk', 'npc': '韓立風', 'text': '回天機坊市向韓立風覆命'},
@@ -1260,34 +1259,7 @@
                 'power': 'self.根骨 + self.skills.青雲劍訣 + self.status.氣血 // 2',
                 'dying': {'status': '道心狀態', 'option': '命懸一線'},
             },
-            'generate': {
-                'character': {'cap': 6, 'template': {'attrs': {'根骨': 30, '悟性': 30}, 'factions': ['散修聯盟']}},
-                'item': {
-                    'archetypes': [
-                        {
-                            'name': '靈草',
-                            'desc': '山野間採來的低階靈草，嚼服可補些許靈力',
-                            'value': 6,
-                            'use': {
-                                'effects': {'player.status.靈力': 12},
-                                'fact': '{player.name}嚼下靈草，一縷清涼的靈氣滲入經脈',
-                            },
-                        },
-                        {'name': '法器殘片', 'desc': '古修士遺落的法器碎片，坊市裡有人收', 'value': 18},
-                    ],
-                },
-                'location': {'template': {'indoor': False, 'time': 1}},
-                'quest': {
-                    'enabled': True,
-                    'cap': 2,
-                    'deadline': {'time': 24},
-                    'rewards': [
-                        {'name': '一袋靈石', 'effects': {'inv.下品靈石': 25}},
-                        {'name': '兩枚回氣丹', 'effects': {'inv.回氣丹': 2}},
-                        {'name': '一株紫猴花', 'effects': {'inv.紫猴花': 1}},
-                    ],
-                },
-            },
+            'generate': {'character': True, 'item': True, 'location': True, 'quest': True},
         },
     },
 }

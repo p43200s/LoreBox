@@ -427,11 +427,11 @@ class GenerateTests(unittest.TestCase):
     def test_narrator_rules_follow_generate(self):
         from game_prompts import build_narrator_system
         g = self.game
-        text = build_narrator_system(g.scen, g.state, False)
+        text = build_narrator_system(g.scen, g.state)
         self.assertIn("可以讓新的人物、物品、地點自然登場", text)
         self.assertIn("名單以外的新路人", text)
-        g.scen.world["generate"] = {k: {"enabled": False} for k in ("character", "item", "location")}
-        text = build_narrator_system(g.scen, g.state, False)
+        g.scen.world["generate"] = {k: False for k in ("character", "item", "location")}
+        text = build_narrator_system(g.scen, g.state)
         self.assertNotIn("自然登場", text)
         self.assertIn("只有「在場人物」能出現與說話", text)
 

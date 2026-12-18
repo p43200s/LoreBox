@@ -135,11 +135,10 @@ class LenientLoadTest(unittest.TestCase):
         text = "\n".join(scen.disabled)
         self.assertIn("物品「金幣」", text)
         self.assertIn("行動「喝酒請客」", text)
-        # world.json 引用到它的設定只停用那一部分：不能買賣（商店的人物照常）、獎勵表少了金幣的兩項
+        # world.json 引用到它的設定只停用那一部分：不能買賣（商店的人物照常）
         self.assertIsNone(scen.trade["currency"])
         self.assertIn("巴林", scen.characters)
         self.assertIn("trade.currency", text)
-        self.assertEqual([r["name"] for r in scen.world["generate"]["quest"]["rewards"]], ["一瓶治療藥水"])
 
     def test_only_the_broken_exit_is_removed(self):
         edit(self.data, "loc_村莊廣場.json", lambda loc: loc["exits"].append({"to": "不存在的地方"}))
@@ -189,15 +188,15 @@ class NarrationSettingsTest(unittest.TestCase):
         st = new_state(scen)
         st["npcs"]["巴林"]["location"] = "away"   # 不在任何地點的人物
         res = {"builtin": "other", "facts": []}
-        return build_narrator_system(scen, st, False), build_turn_message(scen, st, "x", res)
+        return build_narrator_system(scen, st), build_turn_message(scen, st, "x", res)
 
     def test_renamed_protagonist(self):
         from game_prompts import build_narrator_system
         from game_state import new_state
         scen = load_scenario(self.data, SID)
-        system = build_narrator_system(scen, new_state(scen, "小明", "亞瑟"), False)
+        system = build_narrator_system(scen, new_state(scen, "小明", "亞瑟"))
         self.assertIn("主角改名為「小明」", system)
-        self.assertNotIn("主角改名", build_narrator_system(scen, new_state(scen, "", "亞瑟"), False))
+        self.assertNotIn("主角改名", build_narrator_system(scen, new_state(scen, "", "亞瑟")))
 
     def test_defaults(self):
         system, turn = self.prompts()
@@ -514,12 +513,13 @@ class GuideAndSchemaTest(unittest.TestCase):
                  "tag_option": gs.TAG_OPTION_KEYS, "text_field": gs.TEXT_FIELD_KEYS, "relation": gs.RELATION_KEYS,
                  "faction": gs.FACTION_KEYS, "combat": gs.COMBAT_KEYS, "move": gs.MOVE_KEYS, "enemy": gs.ENEMY_KEYS,
                  "trade": gs.TRADE_KEYS, "shop_entry": gs.SHOP_KEYS, "on_give": gs.ON_GIVE_KEYS, "loot": gs.LOOT_KEYS,
-                 "quest": quests.QUEST_KEYS, "item_use": gs.USE_KEYS, "archetype": create.ARCHETYPE_KEYS,
-                 "generate": create.KINDS,
+                 "quest": quests.QUEST_KEYS, "item_use": gs.USE_KEYS, "generate": create.KINDS,
+                 "narration": gs.NARRATION_KEYS, "director": gs.DIRECTOR_KEYS, "skeleton": gs.SKELETON_KEYS,
+                 "act": gs.ACT_KEYS, "twist": gs.TWIST_KEYS, "agenda": gs.AGENDA_KEYS,
                  "stage": set(quests.STAGE_COMMON).union(*(n + o for n, o in quests.STAGE_TYPES.values()))}
         self.assertEqual(set(defs["stage"]["properties"]["type"]["enum"]), set(quests.STAGE_TYPES))
-        for kind in create.KINDS:
-            self.assertEqual(set(defs["generate"]["properties"][kind]["properties"]), set(create.GEN_KEYS[kind]), kind)
+        self.assertEqual(defs["narration"]["properties"]["preset"]["enum"], list(gs.styles()))
+        self.assertEqual(defs["director"]["properties"]["pacing"]["enum"], list(gs.PACINGS))
         for name, keys in pairs.items():
             self.assertEqual(set(defs[name]["properties"]), set(keys), name)
         self.assertEqual(set(defs["scenario"]["properties"]["inherit"]["properties"]), set(gs.INHERIT_KEYS))

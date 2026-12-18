@@ -1138,6 +1138,7 @@ def _builtin_before(scen: Scenario, state: dict, action: dict, kind: str, rid: s
         ex = geo.exit_info(scen, state["location"], rid)
         left = state["location"]
         state["location"] = rid
+        mark_visited(state)
         stayed = release_on_leave(scen, state, left)
         if stayed:
             names = "、".join(state["npcs"][c]["name"] for c in stayed)
@@ -1179,6 +1180,13 @@ def target_label(scen: Scenario, state: dict, kind: str, rid: str | None) -> str
     return target_name(scen, state, make_ref(kind, rid))
 
 
+def mark_visited(state: dict) -> None:
+    """把目前地點記成去過（路線圖只畫去過的地點和它們的鄰居，0.13.0）。"""
+    v = state.setdefault("visited", [])
+    if state["location"] not in v:
+        v.append(state["location"])
+
+
 def resolve(scen: Scenario, state: dict, action_id: str, target: str | None,
             rng: random.Random, player_input: str = "", arrivals: list[str] | None = None,
             item: str | None = None, goal: str | None = None) -> dict:
@@ -1192,7 +1200,9 @@ def resolve(scen: Scenario, state: dict, action_id: str, target: str | None,
     state[combat.TMP] = {"facts": [], "fallen": [], "cover": {}}
     state[quests.TMP] = {"facts": [], "talked": [], "given": []}
     try:
-        return _resolve(scen, state, action_id, target, rng, player_input, arrivals, item, goal)
+        out = _resolve(scen, state, action_id, target, rng, player_input, arrivals, item, goal)
+        mark_visited(state)   # 事件、效果把主角帶走時也算去過
+        return out
     finally:
         state.pop(HOOKED, None)
         state.pop(combat.TMP, None)
@@ -1338,6 +1348,7 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
             ex = geo.exit_info(scen, state["location"], nxt)
             left = state["location"]
             state["location"] = nxt
+            mark_visited(state)
             stopped_here = False
             stayed = release_on_leave(scen, state, left)
             if stayed:

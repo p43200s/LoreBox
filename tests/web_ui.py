@@ -840,7 +840,7 @@ class WebUITests(unittest.TestCase):
         p.set_value("#scr-workshop #new-name", wid)
         p.set_value("#scr-workshop #new-from", "赤焰龍谷", "change")
         p.click("#scr-workshop #new-ok")
-        p.wait(f"{w}.querySelector('#world-title').textContent === '{wid}' && {w}.querySelector('#doc-path').textContent.endsWith('world.json')", 15)
+        p.wait(f"{w}.querySelector('#world-title').textContent === '{wid}' && !{w}.querySelector('#frame').hidden && {w}.querySelector('#doc-path').textContent.endsWith('world.json')", 15)
         p.click('#scr-workshop #tabs [data-tab="locations"]')
         p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('workshop_layout.json') && {w}.querySelector('#tree [data-path=\"loc_神殿.json\"]')", 10)
         p.click('#scr-workshop #tree [data-path="loc_神殿.json"]')
@@ -908,7 +908,7 @@ class WebUITests(unittest.TestCase):
         p.set_value("#scr-workshop #new-name", wid)
         p.set_value("#scr-workshop #new-from", "赤焰龍谷", "change")
         p.click("#scr-workshop #new-ok")
-        p.wait(f"{w}.querySelector('#world-title').textContent === '{wid}' && {w}.querySelector('#doc-path').textContent.endsWith('world.json')", 15)
+        p.wait(f"{w}.querySelector('#world-title').textContent === '{wid}' && !{w}.querySelector('#frame').hidden && {w}.querySelector('#doc-path').textContent.endsWith('world.json')", 15)
         p.js("window.confirm = () => true")
 
         def world_json():

@@ -1009,53 +1009,16 @@ const Editors = (() => {
     ];
   }
 
-  // AI 新增事物（world.json 的 generate）：AI 只給文字與清單選項，數值一律來自這裡的範本
+  // AI 新增事物（world.json 的 generate）：只有開關；數量上限與新事物的數值由程式決定
   function generateFields(ctx) {
-    const stat = (prefix) => {
-      const out = [];
-      for (const [group, label] of [["attrs", "能力值"], ["skills", "技能"], ["status", "狀態"]]) {
-        for (const [id, sd] of sheetDefs(ctx, group)) {
-          out.push(sd.type === "tag"
-            ? { key: `${prefix}.${group}.${id}`, label: `${label}：${sd.name || id}`, type: "select", options: (sd.options || []).map((o) => [o.name, o.name]), empty: "預設" }
-            : { key: `${prefix}.${group}.${id}`, label: `${label}：${sd.name || id}`, type: "int", placeholder: sd.init ?? "" });
-        }
-      }
-      return out;
-    };
     return [
-      { type: "section", label: "AI 新增的人物", tab: "generate",
-        note: "說書人寫到新登場的人物時，程式依這裡的設定建檔（只存在那一局的存檔，可以「另存為新世界」）。上限是還沒經過節檢查的數量；沒有互動過的會在節檢查時由程式決定要不要留下。" },
-      { key: "generate.character.enabled", label: "允許 AI 新增人物", type: "bool", default: true },
-      { key: "generate.character.cap", label: "上限", type: "int", placeholder: 8 },
-      { key: "generate.character.template.factions", label: "預設陣營", type: "multi", ordered: true, options: factionOpts(ctx) },
-      ...stat("generate.character.template"),
-      { type: "section", label: "AI 新增的物品", tab: "generate",
-        note: "AI 從物品原型裡挑一個，再寫名稱與描述；價值與使用效果一律來自原型。沒寫原型時用內建的三種（雜物、消耗品、寶物）。" },
-      { key: "generate.item.enabled", label: "允許 AI 新增物品", type: "bool", default: true },
-      { key: "generate.item.cap", label: "上限", type: "int", placeholder: 8 },
-      { key: "generate.item.archetypes", label: "物品原型", type: "table",
-        columns: [{ key: "name", label: "名稱", width: "16%" }, { key: "desc", label: "說明（給 AI 挑選用）" },
-          { key: "value", label: "價值", type: "int", width: "70px" },
-          { key: "hidden", label: "不告訴說書人", type: "bool", width: "64px" },
-          { key: "$use", label: "使用效果", type: "sub", width: "14%",
-            summary: (r) => (r.use ? summaryOf([has(r.use.effects) && "效果", r.use.fact && "事實", r.use.consume === false && "不消耗"]) : "（不能使用）"),
-            schema: () => useFields() }] },
-      { type: "section", label: "AI 新增的地點", tab: "generate", note: "新地點和主角所在的地點相連。" },
-      { key: "generate.location.enabled", label: "允許 AI 新增地點", type: "bool", default: true },
-      { key: "generate.location.cap", label: "上限", type: "int", placeholder: 4 },
-      { key: "generate.location.template.indoor", label: "室內／室外", type: "tri", yes: "室內", no: "室外" },
-      { key: "generate.location.template.time", label: "前往耗時（時段）", type: "int" },
-      { key: "generate.location.template.ticks", label: "前往耗時（刻）", type: "int" },
-      { type: "section", label: "AI 新增的任務", tab: "generate",
-        note: "說書人寫到有人託付事情時建成委託（玩家在任務面板接下）。階段只用到達、交談、交付三種，獎勵從下面挑。" },
-      { key: "generate.quest.enabled", label: "允許 AI 新增任務", type: "bool", default: false },
-      { key: "generate.quest.cap", label: "上限", type: "int", placeholder: 3 },
-      { key: "generate.quest.rewards", label: "獎勵", type: "table",
-        columns: [{ key: "name", label: "名稱（給 AI 挑選用）", width: "30%" },
-          { key: "$effects", label: "效果", type: "sub", summary: (r) => (has(r.effects) ? Object.keys(r.effects).join("、") : "（未設定）"),
-            schema: () => [effectsTable("effects", "效果")] }] },
-      { key: "generate.quest.deadline.time", label: "期限（時段）", type: "int", note: "沒寫時沒有期限" },
-      { key: "generate.quest.deadline.ticks", label: "期限（刻）", type: "int" },
+      { type: "section", label: "AI 新增事物", tab: "generate",
+        note: "說書人寫到新登場的事物時，程式依這裡的開關建檔（只存在那一局的存檔，可以「另存為新世界」）。數量上限與數值由程式決定：人物用屬性的初始值、物品只用內建原型（雜物、線索、鑰匙）、地點的前往耗時沿用附近的路。" },
+      { key: "generate.character", label: "允許 AI 新增人物", type: "bool", default: true },
+      { key: "generate.item", label: "允許 AI 新增物品", type: "bool", default: true },
+      { key: "generate.location", label: "允許 AI 新增地點", type: "bool", default: true, note: "新地點和主角所在的地點相連。" },
+      { key: "generate.quest", label: "允許 AI 新增任務", type: "bool", default: false,
+        note: "說書人寫到有人託付事情時建成委託：由委託人提出，沒有委託人時放到所在地點的任務板。沒有獎勵與期限。" },
     ];
   }
 
@@ -1636,8 +1599,8 @@ const Editors = (() => {
   };
   const quests = {
     title: "任務", folder: "quests.json",
-    filters: [["可接（委託）", (q) => !!q.offer], ["隱藏", (q) => !!q.hidden], ["開局就進行", (q) => q.start === undefined || q.start === true]],
-    label: (q) => `${q.name || "（未命名）"}${q.offer ? "（委託）" : ""}`,
+    filters: [["委託", (q) => q.start === false && !!(q.giver || q.board)], ["隱藏", (q) => !!q.hidden], ["開局就進行", (q) => q.start === undefined || q.start === true]],
+    label: (q) => `${q.name || "（未命名）"}${q.start === false && (q.giver || q.board) ? "（委託）" : ""}`,
     blank: () => ({ name: "新任務", stages: [{ type: "custom", when: "false", text: "" }] }),
     item: (ctx) => [
       { type: "section", label: "任務", note: "進度由程式依階段判定，說書人只拿到結果。運算式用 quests.<ID>.status（pending／active／done／failed）與 .stage；效果 quests.<ID> 寫 start、next、done、fail。" },
@@ -1646,8 +1609,8 @@ const Editors = (() => {
       { key: "desc", label: "說明（玩家看得到）", type: "textarea", rows: 2 },
       { key: "giver", label: "委託人", type: "select", options: ctx.characters, empty: "（無）" },
       { key: "start", label: "什麼時候接下", type: "value", placeholder: "沒寫＝開局就進行中",
-        note: "true＝開局就進行中；運算式＝條件成立時接下；false＝只能用效果 quests.<ID>: start 接下（或勾下面的「可接」讓玩家自己接）" },
-      { key: "offer", label: "可接（玩家在任務面板接下）", type: "bool" },
+        note: "true＝開局就進行中；運算式＝條件成立時接下；false＝委託：玩家在委託人面前或任務板接下（也可以用效果 quests.<ID>: start 接下）" },
+      { key: "board", label: "任務板（地點）", type: "select", options: ctx.locations, empty: "（無）", note: "start 是 false 時，玩家在這個地點也能接下" },
       { key: "hidden", label: "接下之前玩家看不到", type: "bool" },
       { key: "stages", label: "階段", type: "table", optional: false,
         columns: [{ key: "type", label: "類型", type: "select", options: STAGE_TYPES, width: "18%", init: "custom" },

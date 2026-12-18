@@ -12,10 +12,13 @@ quests.json（世界）與 scn_<劇本>__quests.json（劇本專屬，同 id 取
      "effects": {"inv.龍鱗盾": 1}, "fact": "巴林把打好的龍鱗盾交給了{player.name}",
      "fail_effects": {"npc.信任": -10}, "fail_fact": "..."}
 ]
-- name 必填、id 選填。desc 是任務說明（玩家與說書人都看得到）。giver 是委託人（選填，只用來顯示）。
-- start：沒寫＝開局就進行中；運算式＝條件成立的那一回合接下；false＝只能用效果接下（"quests.<任務>": "start"）。
-- hidden：true 時接下之前玩家完全看不到；false（預設）時尚未接下的任務會列為「可接」。
-- offer：true 時玩家可以自己在任務清單接下（下一回合開始時生效）。AI 新增的任務都是 offer。
+- name 必填、id 選填。desc 是任務說明（玩家與說書人都看得到）。giver 是委託人（人物 id，選填）。
+- start：沒寫＝開局就進行中；運算式＝條件成立的那一回合接下；false＝不會自己開始，由玩家接下或用效果接下
+  （"quests.<任務>": "start"）。
+- 接任務的地方（0.13.0）：start 是 false 的任務，玩家可以在 board（地點 id 或環境物 id：到那個地點、或點那個環境物
+  「查看委託」）或委託人 giver 在場時（點人物「委託」）接下，下一回合開始時生效。兩個都沒寫就只能用效果接下。
+  AI 新增的任務掛在委託人身上；沒有委託人時掛在當時地點的布告欄（有任務用它當 board 的環境物），再沒有就是那個地點。
+- hidden：true 時接下之前玩家完全看不到（布告欄、委託人那裡也不列）。
 - stages：依序完成的階段。玩家只看得到已完成的階段與目前的階段，後面的不顯示。每個階段寫「類型＋對象」
   （程式依類型判定），when 是選填的額外條件（運算式，和類型的條件同時成立才算完成）：
     reach     location           到達地點
@@ -45,7 +48,7 @@ from game_scenario import (LASTS_KEYS, Scenario, _check_expr, _check_id_list, _c
                            check_keys)
 from game_state import build_ctx, lasts_ticks, now_ticks
 
-QUEST_KEYS = ("id", "name", "desc", "giver", "hidden", "start", "offer", "stages", "deadline", "fail_when",
+QUEST_KEYS = ("id", "name", "desc", "giver", "board", "hidden", "start", "stages", "deadline", "fail_when",
               "effects", "fact", "fail_effects", "fail_fact")
 STAGE_TYPES = {   # 類型 -> (必填欄位, 選填欄位)
     "reach": (("location",), ()),
@@ -360,12 +363,59 @@ def abandon(scen: Scenario, state: dict, qid: str) -> None:
         q.append(qid)
 
 
+def offerable(scen: Scenario, state: dict, q: dict) -> bool:
+    """還沒接下、不是隱藏的委託（start 是 false，而且寫了 board 或 giver）。"""
+    st = state.get("quests", {}).get(q["id"])
+    return (st is not None and st["status"] == "pending" and not q.get("hidden") and q.get("start", True) is False
+            and bool(q.get("board") or q.get("giver")))
+
+
+def where_offered(scen: Scenario, state: dict, q: dict) -> list[str]:
+    """主角現在可以從哪裡接這個委託：["here"]（board 是目前地點）、["object:<id>"]（board 是這裡看得到的環境物）、
+    ["npc:<id>"]（委託人在場）；不在這裡接不到時是空的。"""
+    if not offerable(scen, state, q):
+        return []
+    from game_geo import visible_objects
+    from game_state import present_npcs
+    out = []
+    b = q.get("board")
+    if b and b == state["location"]:
+        out.append("here")
+    elif b and b in visible_objects(scen, state, build_ctx(scen, state)):
+        out.append(f"object:{b}")
+    g = q.get("giver")
+    if g and g in present_npcs(state):
+        out.append(f"npc:{g}")
+    return out
+
+
+def offers_at(scen: Scenario, state: dict, ref: str) -> list[dict]:
+    """在 ref（"here"、"object:<id>"、"npc:<id>"）可以接的委託。"""
+    return [q for q in scen.quests if ref in where_offered(scen, state, q)]
+
+
+def boards_here(scen: Scenario, state: dict) -> list[str]:
+    """目前地點有委託可接的地方（給畫面標示）：["here", "object:<id>", "npc:<id>"]，不重複。"""
+    out: list[str] = []
+    for q in scen.quests:
+        out += [r for r in where_offered(scen, state, q) if r not in out]
+    return out
+
+
+def board_for_ai(scen: Scenario, state: dict) -> str:
+    """AI 新增的任務沒有委託人時掛在哪裡：目前地點的布告欄（有任務用它當 board 的環境物），沒有就是這個地點。"""
+    boards = {q.get("board") for q in scen.quests}
+    here = scen.locations[state["location"]].get("objects") or []
+    return next((o["id"] for o in here if o.get("id") in boards), state["location"])
+
+
 def accept(scen: Scenario, state: dict, qid: str) -> None:
-    """玩家接下 offer 的任務：下一回合開始時生效（送出前可以取消）。"""
+    """玩家在布告欄或委託人那裡接下委託：下一回合開始時生效（送出前可以取消）。"""
     q = by_id(scen).get(qid)
-    st = state.get("quests", {}).get(qid)
-    if q is None or st is None or st["status"] != "pending" or not q.get("offer"):
+    if q is None or not offerable(scen, state, q):
         raise ValueError(f"「{qid}」不是可以接下的任務")
+    if not where_offered(scen, state, q):
+        raise ValueError(f"「{q['name']}」要到布告欄或委託人那裡才能接")
     lst = state.setdefault("accepts", [])
     if qid not in lst:
         lst.append(qid)
@@ -404,8 +454,9 @@ def visible(scen: Scenario, state: dict) -> list[dict]:
     now = now_ticks(scen, state)
     for q in scen.quests:
         st = state.get("quests", {}).get(q["id"])
-        if st is None or (st["status"] == "pending" and q.get("hidden")):
-            continue
+        if st is None or (st["status"] == "pending" and not (where_offered(scen, state, q) or
+                                                              q["id"] in state.get("accepts", []))):
+            continue   # 還沒接下的只列這裡接得到的委託（0.13.0：畫面改成查看委託後拿掉）
         shown = [] if st["status"] == "pending" else q["stages"][:st["stage"] + 1]
         stages = [{"text": stage_text(scen, state, s), "done": i < st["stage"]} for i, s in enumerate(shown)]
         dl = st["deadline"]
@@ -415,7 +466,7 @@ def visible(scen: Scenario, state: dict) -> list[dict]:
                     "deadline": remaining_text(scen, dl - now) if dl is not None and st["status"] == "active" and dl > now
                     else "",
                     "abandoning": q["id"] in state.get("abandons", []),
-                    "offer": bool(q.get("offer")) and st["status"] == "pending",
+                    "offer": st["status"] == "pending",
                     "accepting": q["id"] in state.get("accepts", [])})
     return out
 
@@ -469,11 +520,12 @@ def _check_quest(scen: Scenario, q: dict, where: str, e: list[str]) -> None:
     for k in ("desc", "fact", "fail_fact"):
         if k in q and not isinstance(q[k], str):
             e.append(f"{where}：{k} 必須是文字")
-    for k in ("hidden", "offer"):
-        if k in q and not isinstance(q[k], bool):
-            e.append(f"{where}：{k} 必須是 true 或 false")
+    if "hidden" in q and not isinstance(q["hidden"], bool):
+        e.append(f"{where}：hidden 必須是 true 或 false")
     if "giver" in q and q["giver"] not in scen.characters:
         e.append(f"{where}：giver（委託人）「{q['giver']}」不是出場人物")
+    if "board" in q and q["board"] not in scen.locations and q["board"] not in scen.objects:
+        e.append(f"{where}：board（接任務的地方）「{q['board']}」不是地點或環境物")
     start = q.get("start", True)
     if isinstance(start, str):
         _check_expr(start, f"{where} 的 start", e)
