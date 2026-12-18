@@ -131,6 +131,59 @@ def reachable(scen: Scenario, state: dict, ctx: dict) -> list[tuple[str, list[st
     return sorted(out, key=lambda x: (x[2], len(x[1])))
 
 
+def cost_text(scen: Scenario, ticks: int) -> str:
+    """路線圖上的耗時文字：「1刻」「2時段」「1時段2刻」。"""
+    cal = scen.calendar
+    if not cal.ticks:
+        return f"{max(1, ticks)}時段"
+    slots, rest = divmod(ticks, cal.per_slot)
+    return (f"{slots}時段" if slots else "") + (f"{rest}{cal.tick_unit}" if rest else "") or f"1{cal.tick_unit}"
+
+
+def map_view(scen: Scenario, state: dict, ctx: dict, layout: dict | None = None) -> dict:
+    """遊戲的路線圖（0.13.0）：只有去過的地點，加上和它們相鄰的地點（標「未到過」）。
+    {"here", "nodes": [{id, name, visited, here, i}], "edges": [{a, b, oneway, label, open}],
+     "graph": {"n", "edges": [[i, j]], "pos": {i: [x, y]}}}
+    graph 是排版用的全部地點（只有編號、沒有名稱，不會劇透）：和工坊的連接圖用同一套自動排版（web_layout.js），
+    位置優先用工坊 workshop_layout.json 的 locations（layout 參數）。沒有地圖（地點全部互通）時 nodes 只有去過的地點。"""
+    here = state["location"]
+    visited = [lid for lid in state.get("visited", []) if lid in scen.locations]
+    if here not in visited:
+        visited.append(here)
+    ids = list(scen.locations)
+    index = {lid: i for i, lid in enumerate(ids)}
+    table = edges(scen) if has_map(scen) else {}
+    shown = list(visited)
+    for v in visited:
+        for to in table.get(v, {}):
+            if to not in shown:
+                shown.append(to)
+    seen_vis = set(visited)
+    out_edges, done = [], set()
+    for a in shown:
+        for b, ex in table.get(a, {}).items():
+            if b not in shown or not (a in seen_vis or b in seen_vis) or (b, a) in done:
+                continue
+            back = table.get(b, {}).get(a)
+            if a not in seen_vis and back is None:
+                continue   # 沒去過的地點往外的單向路：玩家還不知道
+            done.add((a, b))
+            oneway = back is None
+            out_edges.append({"a": a, "b": b, "oneway": oneway, "label": cost_text(scen, _hop_cost(scen, ex)),
+                              "open": _passes(ex.get("when"), ctx) if a in seen_vis else True,
+                              "back_open": (_passes(back.get("when"), ctx) if back is not None else False)})
+    graph_edges = sorted({tuple(sorted((index[a], index[b]))) for a, t in table.items() for b in t})
+    pos = {}
+    for lid, p in ((layout or {}).get("locations") or {}).items():
+        if lid in index and isinstance(p, list) and len(p) == 2 and all(isinstance(x, (int, float)) for x in p):
+            pos[index[lid]] = p
+    return {"here": here,
+            "nodes": [{"id": lid, "name": place_label(scen, lid), "visited": lid in seen_vis, "here": lid == here,
+                       "i": index[lid]} for lid in shown],
+            "edges": out_edges,
+            "graph": {"n": len(ids), "edges": [list(e) for e in graph_edges], "pos": pos}}
+
+
 def exit_info(scen: Scenario, src: str, dst: str) -> dict:
     if not has_map(scen):
         return {}

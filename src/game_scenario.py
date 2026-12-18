@@ -108,6 +108,8 @@ def styles() -> dict:
     if "_styles" not in globals():
         globals()["_styles"] = appinfo.read_pydata(appinfo.SRC / "default_styles.py")
     return globals()["_styles"]
+
+
 WORLD_KEYS = ("name", "description", "setting", "narration", "calendar", "dice", "default_action_time",
               "default_action_ticks", "sheet", "fields", "modes", "factions", "faction_categories", "order", "combat",
               "trade", "generate", "director")

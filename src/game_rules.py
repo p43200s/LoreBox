@@ -935,22 +935,15 @@ def _fire_events(scen: Scenario, state: dict, rng: random.Random, new_day: bool,
     time_only：長時間行動途中的檢查，只看 day 與 slot 事件。"""
     fired = []
     for ev in scen.events:
-        once = ev.get("once", True)
-        if once and ev["id"] in state["fired_events"]:
+        if "weight" in ev:
+            continue  # 導演事件：只由敘事導演抽選（director_events／fire_director_event）
+        if not _event_ready(scen, state, ev):
             continue
-        if state["player"]["id"] in scen.card_refs(ev):
-            continue  # 事件涉及的 NPC 正是主角本人（以其他人物為主角時）
         check_on = ev.get("check_on", "turn")
         if time_only and check_on not in ("day", "slot"):
             continue
         if (check_on == "day" and not new_day) or (check_on == "enter" and not entered) \
                 or (check_on == "slot" and not crossed):
-            continue
-        if ev.get("at") and state["location"] not in ev["at"]:
-            continue
-        day = state["time"]["day"]
-        last = state.setdefault("event_days", {}).get(ev["id"])
-        if last is not None and day - last < int(ev.get("cooldown", 0)):
             continue
         ctx = build_ctx(scen, state, ev.get("npc"), new_day, crossed)
         where = f"事件「{ev['name']}」"
@@ -958,17 +951,63 @@ def _fire_events(scen: Scenario, state: dict, rng: random.Random, new_day: bool,
             continue
         if "chance" in ev and rng.random() * 100 >= _eval(ev["chance"], ctx, rng, f"{where} 的 chance"):
             continue  # 隨機事件：條件成立後再擲機率
-        state["event_days"][ev["id"]] = day
-        apply_effects(scen, state, ctx, ev.get("effects", {}), rng, deltas, where)
-        if ev.get("fact"):
-            text = _render(ev["fact"], ctx, rng, where)
-            facts.append(text)
-            if ev.get("chronicle", True):
-                chronicle(scen, state, text)
-        if once:
-            state["fired_events"].append(ev["id"])
+        _fire_one(scen, state, ev, ctx, rng, deltas, facts)
         fired.append(ev["id"])
     return fired
+
+
+def _event_ready(scen: Scenario, state: dict, ev: dict) -> bool:
+    """事件的固定限制：once 已觸發過、涉及的 NPC 是主角本人、不在 at 的地點、還在冷卻。"""
+    if ev.get("once", True) and ev["id"] in state["fired_events"]:
+        return False
+    if state["player"]["id"] in scen.card_refs(ev):
+        return False  # 事件涉及的 NPC 正是主角本人（以其他人物為主角時）
+    if ev.get("at") and state["location"] not in ev["at"]:
+        return False
+    last = state.get("event_days", {}).get(ev["id"])
+    return last is None or state["time"]["day"] - last >= int(ev.get("cooldown", 0))
+
+
+def _fire_one(scen: Scenario, state: dict, ev: dict, ctx: dict, rng: random.Random, deltas: list[dict],
+              facts: list[str]) -> None:
+    where = f"事件「{ev['name']}」"
+    state.setdefault("event_days", {})[ev["id"]] = state["time"]["day"]
+    apply_effects(scen, state, ctx, ev.get("effects", {}), rng, deltas, where)
+    if ev.get("fact"):
+        text = _render(ev["fact"], ctx, rng, where)
+        facts.append(text)
+        if ev.get("chronicle", True):
+            chronicle(scen, state, text)
+    if ev.get("once", True):
+        state["fired_events"].append(ev["id"])
+
+
+def director_events(scen: Scenario, state: dict) -> list[dict]:
+    """敘事導演現在可以抽的世界事件：寫了 weight、固定限制都通過、when 成立（運算式錯誤的略過）。"""
+    out = []
+    for ev in scen.events:
+        if "weight" not in ev or not _event_ready(scen, state, ev):
+            continue
+        try:
+            ok = evaluate(ev["when"], build_ctx(scen, state, ev.get("npc"), False, []), random.Random(0))
+        except ExprError:
+            ok = False
+        if ok:
+            out.append(ev)
+    return out
+
+
+def fire_director_event(scen: Scenario, state: dict, ev_id: str, rng: random.Random, deltas: list[dict],
+                        facts: list[str]) -> bool:
+    """觸發導演抽到的事件（回合結算時；when 再檢查一次，不成立就不觸發）。"""
+    ev = next((e for e in scen.events if e["id"] == ev_id and "weight" in e), None)
+    if ev is None or not _event_ready(scen, state, ev):
+        return False
+    ctx = build_ctx(scen, state, ev.get("npc"), False, [])
+    if not _eval(ev["when"], ctx, rng, f"事件「{ev['name']}」的 when"):
+        return False
+    _fire_one(scen, state, ev, ctx, rng, deltas, facts)
+    return True
 
 
 def _check_endings(scen: Scenario, state: dict, rng: random.Random) -> dict | None:

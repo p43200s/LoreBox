@@ -448,7 +448,7 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(code, 200)
                 self.assertIn("text/html", ctype)
                 self.assertNotIn(b"{{APP_", body)          # 名稱與版本已代入
-        for path in ("/web_app.js", "/web_app.css", "/web_settings.js", "/web_menu.js", "/web_game.js", "/web_workshop.js"):
+        for path in ("/web_app.js", "/web_app.css", "/web_settings.js", "/web_menu.js", "/web_game.js", "/web_workshop.js", "/web_layout.js"):
             with self.subTest(path=path):
                 self.assertEqual(get(path)[0], 200)
         for path in ("/app.py", "/sys_appinfo.py", "/app.json", "/default_config.py", "/HANDOFF.md", "/main.py",

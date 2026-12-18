@@ -7,7 +7,7 @@ r"""網頁版：本機 HTTP 伺服器＋瀏覽器視窗（Chromium 系瀏覽器�
   3. 主選單、遊戲、工坊是同一個網頁的三個畫面（網址的 #menu、#game、#workshop）；視窗關閉後伺服器與 llama-server 自動結束
 
 前端都在 src：web_app.html（單一頁面）、web_app.css（全部樣式）、web_app.js（共用與畫面切換）、
-web_settings.js 環境設定（共用視窗）、web_menu.js 主選單、web_game.js 遊戲、web_workshop.js 工坊。伺服器只送出 src 裡 web_ 開頭的檔案
+web_settings.js 環境設定（共用視窗）、web_menu.js 主選單、web_game.js 遊戲、web_workshop.js 工坊、web_layout.js 連接圖排版（遊戲與工坊共用）。伺服器只送出 src 裡 web_ 開頭的檔案
 
 API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   GET  /api/state                     畫面所需的完整狀態（含可點選的對象 things 與行動 actions，前端用它組左鍵選單）；
