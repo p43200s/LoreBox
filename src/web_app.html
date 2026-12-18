@@ -252,6 +252,14 @@
     <div class="dlg-btns"><button type="button" value="close">取消</button><button type="button" id="summon-ok" class="primary">安排</button></div>
   </dialog>
 
+  <!-- 重行動確認（0.13.0）：模型判出會改變狀態的行動、輸入裡卻沒有明說時先問 -->
+  <dialog id="dlg-confirm">
+    <h3>要執行這個行動嗎？</h3>
+    <p id="confirm-label" class="confirm-label"></p>
+    <p class="small">你的輸入看起來像是要做這件事，但沒有明確說出來。</p>
+    <div class="dlg-btns"><button type="button" id="confirm-talk">只是對話</button><button type="button" id="confirm-do" class="primary">執行</button></div>
+  </dialog>
+
   <!-- 手動拋接：每回合複製 Prompt 到網頁版 AI，再貼回回應 -->
   <dialog id="dlg-relay" class="big">
     <h3>手動拋接 <span id="relay-kind" class="badge"></span></h3>

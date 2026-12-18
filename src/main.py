@@ -25,6 +25,7 @@ import game_export  # noqa: E402
 import game_items as items  # noqa: E402
 import game_relations as relations  # noqa: E402
 from game_game import Game  # noqa: E402
+from game_heavy import ConfirmNeeded  # noqa: E402
 from game_prompts import OUTCOME_TEXT  # noqa: E402
 from game_rules import (InvalidAction, RuleError, actions_now, available_actions, check_text,  # noqa: E402
                         mode_name, target_options, visible)
@@ -40,6 +41,8 @@ HELP = """指令（其他任何輸入都當作主角的行動，經過意圖解�
   /s                   完整數值              /a        目前可用的行動與對象
   /do 行動 [對象] [輸入] 直接指定行動，跳過意圖解析（例：/do 喝酒請客 莉莉絲、/do 前往 黑鐵鍛造坊）
   /hint                產生下一步建議，之後輸入編號即可選擇
+  /say 輸入            用「對話」模式送出（不會判成邀請、贈送這類重行動）
+  /yes                 執行上一個要確認的重行動
   /u  /redo            撤回、重做           /r        重寫上一回合敘事（數值結果不變）
   /save 檔名  /load 檔名  存檔、讀檔（data\\saves 底下；不帶檔名列出這個劇本的存檔）
   /m                   長期記憶              /state    印出目前的狀態 JSON
@@ -53,6 +56,7 @@ class Console:
         self.script = script
         self.as_json = as_json
         self.debug = False
+        self.confirm: tuple | None = None   # 要確認的重行動 (輸入, 行動)，/yes 執行
         self.mem_log_seen = 0
 
     # --- 顯示 ---
@@ -206,13 +210,31 @@ class Console:
             except (InvalidAction, RuleError, LLMError, ValueError) as e:
                 self.out(f"（{e}）")
 
-    def turn(self, text: str, forced: dict | None = None) -> None:
+    def turn(self, text: str, forced: dict | None = None, mode: str = "act") -> None:
+        self.confirm = None
         try:
-            rec = self.game.play(text, self.on_token, forced=forced, before_narrate=self.before_narrate)
+            rec = self.game.play(text, self.on_token, forced=forced, before_narrate=self.before_narrate, mode=mode,
+                                 on_event=lambda e: self.out(f"\n（重寫中 {e['attempt']}/{e['max']}）\n"))
         except KeyboardInterrupt:
             self.out("\n（已取消本回合，狀態已還原）")
             return
+        except ConfirmNeeded as e:   # 重行動沒有明說：回合不成立
+            self.confirm = (text, {k: v for k, v in e.intent.items() if k in ("action", "target", "item", "goal") and v})
+            self.out(f"（要執行「{e.label}」嗎？輸入 /yes 執行，或用 /say 改成對話）")
+            if self.as_json:
+                print("JSON " + json.dumps({"confirm": e.label, "intent": self.confirm[1]}, ensure_ascii=False), flush=True)
+            self.write_prompt()
+            return
         self.out("\n")
+        if self.game.llm is not None:   # 回合後整理：AI 新增事物、伏筆、動機、幕後場景（和網頁版相同，不產生建議）
+            try:
+                after = self.game.after_turn(suggest=False)
+                for c in after["created"]:
+                    self.out(f"（新登場：{c['name']}）")
+                if after.get("backstage"):
+                    self.out(f"〔幕後・{after['backstage']['name']}〕{after['backstage']['text']}")
+            except LLMError as e:
+                self.out(f"（回合後整理失敗：{e}）")
         self.show_narrate_stats(rec)
         end = rec["result"].get("ending")
         if end:
@@ -247,6 +269,14 @@ class Console:
             self.show_actions()
         elif cmd == "/do":
             self.do_command(arg)
+        elif cmd == "/say":
+            self.turn(arg, mode="say") if arg else self.out("（/say 後面接要說的話）")
+        elif cmd == "/yes":
+            if self.confirm:
+                text, forced = self.confirm
+                self.turn(text, forced=forced)
+            else:
+                self.out("（沒有要確認的行動）")
         elif cmd == "/state":
             self.show_json()
         elif cmd in ("/u", "/undo"):

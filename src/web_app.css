@@ -772,6 +772,9 @@ button[data-ico]::before { content: attr(data-ico); margin-right: .3em; opacity:
 #scr-game .is-new::after { content: "新"; font-size: 10px; font-weight: normal; color: var(--on-accent); background: var(--accent); border-radius: 6px; padding: 0 4px; margin-left: 3px; vertical-align: 1px; text-decoration: none; display: inline-block; }
 #scr-game #story .is-new::after { content: none; }
 #scr-game .turn .news { margin: 2px 0 6px; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 2px; }
+#scr-game .turn .backstage { margin: 6px 0; padding: 4px 10px; border-left: 3px solid var(--line); color: var(--muted); font-style: italic; white-space: pre-wrap; }
+#scr-game .turn .backstage b { font-style: normal; font-size: .85em; margin-right: 6px; }
+#dlg-confirm .confirm-label { font-size: 1.1em; font-weight: bold; }
 #scr-game #here-drops { margin-top: 4px; color: var(--accent); }
 #dlg-trade .trade-sec h4 { margin: 8px 0 4px; }
 #dlg-trade .trade-list { display: flex; flex-wrap: wrap; gap: 6px; }

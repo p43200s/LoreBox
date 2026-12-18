@@ -763,6 +763,12 @@ function renderNews(node, list) {
   node.textContent = list?.length ? "新登場：" + list.map((c) => c.name).join("、") : "";
 }
 
+// 全知視角的幕後場景（0.13.0）：正文下方，不寫進正文
+function renderBackstage(node, bs) {
+  node.hidden = !bs?.text;
+  node.replaceChildren(...(bs?.text ? [el("b", null, `幕後・${bs.name}`), bs.text] : []));
+}
+
 function turnNode(t, prev) {
   const div = el("div", "turn");
   const sep = el("div", "sep");
@@ -770,10 +776,11 @@ function turnNode(t, prev) {
   if (t.turn > 0) div.append(el("div", "player", t.input));
   const verdict = el("div", "verdict");
   const narr = el("div", "narration");
+  const back = el("div", "backstage");
   const news = el("div", "news small");
   const debug = el("div");
-  div.append(verdict, narr, news, debug);
-  div._parts = { sep, verdict, narr, news, debug };
+  div.append(verdict, narr, back, news, debug);
+  div._parts = { sep, verdict, narr, back, news, debug };
   div._prevAt = prev || null;
   div._turn = t;
   fillTurn(div, t, false);
@@ -786,6 +793,7 @@ function fillTurn(div, t, link) {
   renderSep(div._parts.sep, t.at, div._prevAt);
   renderVerdict(div._parts.verdict, t);
   renderNarration(div._parts.narr, t.narration || "", link);
+  renderBackstage(div._parts.back, t.backstage);
   renderNews(div._parts.news, t.created);
   renderDebug(div._parts.debug, t);
 }
@@ -1252,7 +1260,7 @@ async function submit(body) {
   }
   if (!body.action && !text) return;
   body.text = text || undefined;
-  if (text && !body.action) body.mode = inputMode;   // 自己打字時才帶輸入模式（點選行動不需要）
+  if (text && !body.action) body.mode = body.mode || inputMode;   // 自己打字時才帶輸入模式（點選行動不需要；「只是對話」指定 say）
   const shown = text || `（${body.label}）`;
   const div = turnNode({ turn: -1, input: shown, narration: "" }, view.turns[view.turns.length - 1]?.at);
   div.querySelector(".player")?.remove();
@@ -1265,6 +1273,21 @@ async function submit(body) {
   if (await runStream("/api/turn", body, div) === "cancelled" && text && !$("#input").value) {
     $("#input").value = text;   // 取消了：把玩家寫的字放回去，可以修改後再送出
   }
+}
+
+// 重行動確認：「執行」照模型判的行動送出；「只是對話」改用對話模式重送（對話模式不會選到重行動）
+function askConfirm(ev) {
+  const d = $("#dlg-confirm");
+  $("#confirm-label").textContent = ev.label;
+  $("#confirm-do").onclick = () => {
+    d.close();
+    const body = { text: ev.text, action: ev.action, target: ev.target };
+    if (ev.item) body.item = ev.item;
+    if (ev.goal) body.goal = ev.goal;
+    submit(body);
+  };
+  $("#confirm-talk").onclick = () => { d.close(); submit({ text: ev.text, mode: "say" }); };
+  d.showModal();
 }
 
 async function reroll() {
@@ -1282,9 +1305,22 @@ async function runStream(path, body, div) {
   const narr = div._parts.narr;
   let failed = false;
   let cancelled = false;
+  let confirm = null;
   try {
     await stream(path, body, (ev) => {
       switch (ev.type) {
+        case "rewrite":   // 和前幾回合太像：清掉重播
+          text = "";
+          narr.textContent = "";
+          $("#status-msg").textContent = `重寫中（${ev.attempt}/${ev.max}）…`;
+          break;
+        case "backstage":
+          renderBackstage(div._parts.back, ev.backstage);
+          break;
+        case "confirm":   // 重行動沒有明說：回合不成立，問玩家
+          failed = true;
+          confirm = ev;
+          break;
         case "verdict":
           renderSep(div._parts.sep, ev.turn.at, div._prevAt);
           renderVerdict(div._parts.verdict, ev.turn);
@@ -1339,6 +1375,7 @@ async function runStream(path, body, div) {
   if (failed) {
     await refresh(true).catch((e) => notice(e.message));  // 回合不成立：以伺服器狀態重畫（連不上時只提示）
     if (cancelled) notice(path === "/api/reroll" ? "已取消重寫，保留原本的敘事。" : "已取消這一回合。");
+    if (confirm) askConfirm(confirm);
   } else {
     renderSide();
     linkLast();

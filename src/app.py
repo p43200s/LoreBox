@@ -114,6 +114,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E40
 
 from game_game import Game  # noqa: E402
 from game_prompts import INPUT_MODES, OUTCOME_TEXT  # noqa: E402
+from game_heavy import ConfirmNeeded  # noqa: E402
 from game_rules import (InvalidAction, RuleError, actions_now, dice_rules, learned_skills,  # noqa: E402
                         is_temporary, make_ref, mode_name, option_name, success_chance, summon_block, target_name,
                         target_options, visible, with_item_options)
@@ -318,6 +319,9 @@ def turn_view(rec: dict) -> dict:
         # 回合後整理時 AI 新增的事物（故事區那一回合底下的一行「新登場：…」）
         "created": [{"id": c["id"], "name": c["name"], "kind": c["kind"],
                      "kind_label": create.KIND_LABEL.get(c["kind"], "")} for c in rec.get("created", [])],
+        # 0.13.0：全知視角的幕後場景（正文下方）、重複太多而重寫的次數、敘事導演的安排、伏筆的處理
+        "backstage": rec.get("backstage"), "rewrites": len(rec.get("rewrites", [])),
+        "director": rec.get("director"), "novel_notes": rec.get("novel_notes", []),
     }
 
 
@@ -1749,13 +1753,14 @@ class Handler(BaseHTTPRequestHandler):
             stop = app.stop_event = threading.Event()
             send = self.start_stream()
             on_token = lambda t: send({"type": "token", "text": t})  # noqa: E731
+            on_event = send   # 重寫中（{"type": "rewrite", "attempt", "max"}）：畫面清掉重播
             relay = app.llm if getattr(app.llm, "kind", "") == "manual" else None
             if relay:   # 畫面顯示 Prompt，玩家貼回後由 /api/relay 送回；等待期間送 ping，視窗關了才會察覺並取消
                 relay.on_prompt = lambda p: send({"type": "relay", **p})
                 relay.on_wait = lambda: send({"type": "ping"})
             try:
                 if reroll:
-                    rec = g.reroll(on_token, stop)
+                    rec = g.reroll(on_token, stop, on_event)
                 else:
                     text = str(body.get("text") or "").strip()
                     forced = None
@@ -1772,7 +1777,8 @@ class Handler(BaseHTTPRequestHandler):
                     if mode not in INPUT_MODES:
                         raise InvalidAction(f"不認得的輸入模式「{mode}」")
                     rec = g.play(text, on_token, forced=forced, stop=stop, defer_memory=True, mode=mode,
-                                 before_narrate=lambda r: send({"type": "verdict", "turn": turn_view(r)}))
+                                 before_narrate=lambda r: send({"type": "verdict", "turn": turn_view(r)}),
+                                 on_event=on_event)
                 # 回合已經定案：之後產生建議、整理記憶、存檔時，別的讀取請求拿回合結束後的畫面
                 app.freeze(g)
                 send({"type": "done", "turn": turn_view(rec)})
@@ -1786,12 +1792,19 @@ class Handler(BaseHTTPRequestHandler):
                             send({"type": "suggestions", "options": after["suggestions"]})
                         if after["created"]:
                             send({"type": "created", "items": after["created"]})
+                        if after.get("backstage"):
+                            send({"type": "backstage", "backstage": after["backstage"]})
                     except Exception as e:   # 回合本身已經成立：任何錯誤都只提示，照樣整理記憶與存檔
                         if not isinstance(e, LLMError):
                             traceback.print_exc()
                         send({"type": "notice", "message": f"回合後整理（建議選項、新事物）失敗：{e}"})
                 g.start_memory()
                 app.autosave()
+            except ConfirmNeeded as e:   # 重行動沒有關鍵字：回合不成立，畫面問玩家「執行」或「只是對話」
+                it = e.intent
+                send({"type": "confirm", "label": e.label, "text": str(body.get("text") or "").strip(),
+                      "action": it["action"], "target": it.get("target") or "self", "item": it.get("item"),
+                      "goal": it.get("goal")})
             except GAME_ERRORS as e:
                 send({"type": "error", "message": str(e)})
             except (Cancelled, KeyboardInterrupt):   # 狀態已由 Game 還原，回合不成立

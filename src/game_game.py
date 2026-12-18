@@ -19,8 +19,10 @@ import game_create as create
 import game_director as director
 import game_export
 import game_generate as gen
+import game_heavy as heavy
 import game_hooks as hooks
 import game_memory as mem
+import game_prose as prose
 import game_quests as quests
 import game_rules as rules
 import game_skeleton as skeleton
@@ -184,12 +186,14 @@ class Game:
     def play(self, text: str, on_token: Callable[[str], None], forced: dict | None = None,
              stop: threading.Event | None = None,
              before_narrate: Callable[[dict], None] | None = None, defer_memory: bool = False,
-             mode: str = "act") -> dict:
+             mode: str = "act", on_event: Callable[[dict], None] | None = None) -> dict:
         """執行一回合。forced={"action": 行動 id, "target": 對象 ref, "item": 物品 id（組合互動，選填）}
         可跳過 LLM 意圖解析（指令模式、點選選單）。
         before_narrate(record) 在裁定完成、敘事開始前呼叫（UI 可先顯示擲骰結果）。
         defer_memory=True 時不自動開始背景摘要，呼叫端稍後自行呼叫 start_memory()
         （網頁版先產生建議選項、再整理記憶，玩家等待較短）。
+        on_event(dict)：串流中的其他通知（重複太多要重寫時 {"type": "rewrite", "attempt", "max"}，畫面清掉重播）。
+        「行動」模式下模型從自由文字判出重行動、輸入裡沒有關鍵字時丟 heavy.ConfirmNeeded（回合不成立，狀態不變）。
         任何階段出錯都會還原狀態，回合不成立。"""
         self.wait_memory()
         if self.state.get("ending"):
@@ -208,6 +212,12 @@ class Game:
                 if self.novel else None
             intent = dict(forced, source="command") if forced else self.parse_intent(text, mode)
             intent["target"] = intent.get("target") or "self"
+            if not forced and mode == "act" and intent.get("source") == "llm":
+                act = rules.find_action(self.scen, self.state, intent["action"])
+                if act and heavy.needs_confirm(act, text):
+                    label = act["name"] + (f"：{rules.option_name(self.scen, self.state, act, intent['target'])}"
+                                           if intent["target"] != "self" else "")
+                    raise heavy.ConfirmNeeded(intent, label)
             kind, _, who = intent["target"].partition(":")
             if kind == "absent" and who in present_npcs(self.state):   # 點選時還沒到、回合開始時剛被安排到場（0.11.2）
                 intent["target"] = f"npc:{who}"
@@ -235,7 +245,7 @@ class Game:
                     record["act_advanced"] = True
             if before_narrate:
                 before_narrate(record)
-            record["narration"] = self._narrate(record, on_token, stop)
+            record["narration"] = self._narrate(record, on_token, stop, on_event)
             record["state"] = copy.deepcopy(self.state)
         except BaseException:
             self.state = snapshot
@@ -252,7 +262,7 @@ class Game:
             self.start_memory()
         return record
 
-    def _narrate(self, record: dict, on_token, stop) -> str:
+    def _narrate(self, record: dict, on_token, stop, on_event=None) -> str:
         """record 尚未加入 self.turns，因此 self.turns 正好是「這回合之前」的歷史。"""
         mc = self.mem_cfg
         scan = mem.lore_scan_text(self.scen, self.state, self.turns, record["input"], mc["lore_scan_turns"])
@@ -273,7 +283,23 @@ class Game:
             rng = mem.pending_chunk(len(self.turns), self.sections, self.mem_cfg)
             self.llm.extra = {**(mem.relay_section_request(rng, mem.section_chars(self.mem_cfg)) if rng else {}),
                               "伏筆": hooks.RELAY_REQUEST}
-        text = self.llm.stream(msgs, sampling, on_token, stop)
+        # 引號在串流時就轉成「」『』；正文和前 3 回合太像時自動重寫（溫度逐次調高），畫面清掉重播
+        previous = [t.get("narration", "") for t in self.turns[-prose.LOOKBACK:]]
+        attempt = 0
+        while True:
+            fixer = prose.QuoteFixer()
+            temp = float(sampling.get("temperature", 0.8)) + attempt * prose.REWRITE_TEMP_STEP
+            text = self.llm.stream(msgs, {**sampling, "temperature": round(temp, 2)}, lambda t: on_token(fixer(t)), stop)
+            text = prose.fix_quotes(text)
+            if kind == "manual":
+                break
+            rate = prose.repetition_rate(text, previous)
+            if not prose.should_rewrite(rate, attempt):
+                break
+            attempt += 1
+            record.setdefault("rewrites", []).append(round(rate, 2))
+            if on_event:
+                on_event({"type": "rewrite", "attempt": attempt, "max": prose.MAX_REWRITES})
         st = self.llm.last_stats
         if kind == "manual":
             record["relay"] = {"notes": list(self.llm.last_notes)}
@@ -396,7 +422,8 @@ class Game:
             record["trimmed"] = trimmed
         return msgs
 
-    def reroll(self, on_token: Callable[[str], None], stop: threading.Event | None = None) -> dict:
+    def reroll(self, on_token: Callable[[str], None], stop: threading.Event | None = None,
+               on_event: Callable[[dict], None] | None = None) -> dict:
         """重寫上一回合的敘事；數值裁定（含擲骰）不變。"""
         self.wait_memory()
         if len(self.turns) < 2:
@@ -407,7 +434,9 @@ class Game:
         try:
             # 舊敘事偵測到的新事物：沒互動過的跟著舊敘事一起拿掉。先拿掉再寫，新的敘事才不會提到它們
             gone = self._drop_turn_created(new)
-            new["narration"] = self._narrate(new, on_token, stop)
+            new.pop("rewrites", None)
+            new.pop("backstage", None)   # 幕後場景照舊敘事寫的：重寫後的回合後整理再決定要不要寫
+            new["narration"] = self._narrate(new, on_token, stop, on_event)
         except BaseException:
             self.state = before
             self.turns.append(last)
@@ -670,10 +699,51 @@ class Game:
 
     # === 回合後整理（劇情建議＋AI 新增事物的偵測） ===
 
+    BACKSTAGE_EVERY = 3   # 全知視角每幾回合寫一段幕後場景
+
     def after_turn(self, suggest: bool = True, count: int = 3) -> dict:
         """說書人寫完後一次 JSON 呼叫：劇情建議（suggest 為 False 時不產生）＋本回合新出現的具名人物、物品、地點、
-        委託（建檔，記在最後一回合的 created）。不能做 JSON 呼叫的來源只列可用行動。
-        回傳 {"suggestions", "created", "notes"}；模型呼叫失敗時丟 LLMError（回合本身已經成立）。"""
+        委託（建檔，記在最後一回合的 created）＋小說系統的回報；全知視角每 3 回合再多一次呼叫寫幕後場景。
+        不能做 JSON 呼叫的來源只列可用行動。
+        回傳 {"suggestions", "created", "notes", "backstage"?}；模型呼叫失敗時丟 LLMError（回合本身已經成立）。"""
+        out = self._aftermath(suggest, count)
+        try:
+            bs = self.backstage()
+        except LLMError as e:
+            out["notes"].append(f"幕後場景沒有寫成：{e}")
+            bs = None
+        if bs:
+            out["backstage"] = bs
+        return out
+
+    def backstage(self) -> dict | None:
+        """全知視角（narration.view = omniscient、backstage 開著）每 3 回合寫一段主角不在場的幕後場景，
+        存在最後一回合的 backstage（顯示在正文下方，不寫進正文：節摘要、意圖解析、新事物偵測都只讀正文）。
+        對象優先是有動機、不在場的人物。"""
+        ns = narration_settings(self.scen)
+        st = self.state
+        if not (self.novel and nar.can_json(self.llm) and ns["view"] == "omniscient" and ns["backstage"]) \
+                or st.get("ending") or len(self.turns) < 2 or st["turn"] % self.BACKSTAGE_EVERY \
+                or self.turns[-1].get("backstage"):
+            return None
+        here = set(present_npcs(st))
+        cands = [c for c, n in st["npcs"].items() if c not in here and n.get("alive", True)
+                 and n.get("location") in self.scen.locations and not self.scen.characters[c].get("minor")]
+        if not cands:
+            return None
+        motivated = [c for c in cands if agenda_of(self.scen, st, c)]
+        cid = director.rng_for(st, st["turn"]).choice(motivated or cands)
+        sampling = {**self.cfg["sampling"]["narrate"], "max_tokens": 320}
+        from game_prompts import build_backstage_request
+        text = self.llm.complete(build_backstage_request(self.scen, st, cid, self.turns[-1]["narration"]), sampling)
+        text = prose.fix_quotes(clean_narration((text or "").strip()))
+        if not text:
+            return None
+        bs = {"npc": cid, "name": st["npcs"][cid]["name"], "text": text}
+        self.turns[-1]["backstage"] = bs
+        return bs
+
+    def _aftermath(self, suggest: bool, count: int) -> dict:
         out = {"suggestions": [], "created": [], "notes": []}
         self.suggestions = []
         if self.state.get("ending") or len(self.turns) < 2:

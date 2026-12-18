@@ -11,6 +11,7 @@ import game_director as director  # noqa: E402
 import game_geo as geo  # noqa: E402
 import game_heavy as heavy  # noqa: E402
 import game_hooks as hooks  # noqa: E402
+import game_prose as prose  # noqa: E402
 import game_skeleton as skeleton  # noqa: E402
 import sys_appinfo as appinfo  # noqa: E402
 from game_game import Game  # noqa: E402
@@ -250,6 +251,12 @@ class FakeLLM:
 
     def __init__(self, *replies):
         self.replies, self.calls, self.streamed, self.last_stats = list(replies), [], [], {}
+        self.stories = []          # stream 依序回傳的正文（用完後回傳固定的故事）
+        self.temps = []
+
+    def complete(self, msgs, sampling):
+        self.calls.append({"msgs": msgs, "complete": True})
+        return "他把信紙湊近燭火，低聲說：“時候快到了。”"
 
     def complete_json(self, msgs, schema, sampling):
         self.calls.append({"msgs": msgs, "schema": schema})
@@ -257,8 +264,11 @@ class FakeLLM:
 
     def stream(self, msgs, sampling, on_token, stop=None):
         self.streamed.append(msgs)
-        on_token("說書人的故事。")
-        return "說書人的故事。"
+        self.temps.append(sampling.get("temperature"))
+        text = self.stories.pop(0) if self.stories else "說書人的故事。"
+        for ch in text:
+            on_token(ch)
+        return text
 
 
 class FakeRelay(FakeLLM):
@@ -379,6 +389,109 @@ class GameNovelTests(unittest.TestCase):
         self.assertEqual(g.turns[-1]["state"]["hooks"], g.state["hooks"])
         self.assertEqual(hooks.parse_relay("- 揭曉：H2、H3\n新伏筆：甲"), ("甲", [{"id": "H2", "stage": "揭曉"},
                                                                               {"id": "H3", "stage": "揭曉"}]))
+
+
+class ProseTests(unittest.TestCase):
+    def test_quotes(self):
+        self.assertEqual(prose.fix_quotes('他說：“走吧。”她答：‘嗯’。"好" 與 "壞"'), "他說：「走吧。」她答：『嗯』。「好」 與 「壞」")
+        fixer = prose.QuoteFixer()   # 串流逐字處理和整段一致
+        self.assertEqual("".join(fixer(c) for c in '"甲""乙"'), prose.fix_quotes('"甲""乙"'))
+
+    def test_repetition(self):
+        a = "壁爐的火光映照著莉莉絲的臉龐，她輕輕放下酒杯，望向窗外的濃煙。"
+        self.assertGreater(prose.repetition_rate(a, ["前一回合", a]), 0.9)
+        self.assertLess(prose.repetition_rate("巴林把鐵鎚重重砸在鐵砧上，火星四濺。", [a]), 0.1)
+        self.assertTrue(prose.should_rewrite(0.5, 0))
+        self.assertFalse(prose.should_rewrite(0.5, prose.MAX_REWRITES))
+        self.assertFalse(prose.should_rewrite(0.2, 0))
+
+
+class NarrationQualityTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = appinfo.default_config()
+        self.scen = load_scenario(_paths.DATA, SID)
+
+    def look(self, g):
+        a = next(a for a in g.scen.actions if a.get("builtin") == "look")
+        return {"action": a["id"], "target": "self"}
+
+    def test_rewrite_when_repetitive(self):
+        g = Game(self.scen, FakeLLM(), self.cfg)
+        same = "壁爐的火光映照著莉莉絲的臉龐，她輕輕放下酒杯，望向窗外的濃煙，沒有說話。"
+        g.llm.stories = [same]
+        g.play("", lambda t: None, forced=self.look(g))
+        g.llm.stories = [same, same, "巴林把鐵鎚重重砸在鐵砧上，火星四濺，“誰在外面？”"]
+        events, shown = [], []
+        rec = g.play("", shown.append, forced=self.look(g), on_event=events.append)
+        self.assertEqual([e["attempt"] for e in events], [1, 2])
+        self.assertEqual(len(rec["rewrites"]), 2)
+        self.assertEqual(rec["narration"], "巴林把鐵鎚重重砸在鐵砧上，火星四濺，「誰在外面？」")
+        self.assertIn("「誰在外面？」", "".join(shown))                        # 串流時就轉好引號
+        base = g.llm.temps[1]
+        self.assertAlmostEqual(g.llm.temps[3] - base, 2 * prose.REWRITE_TEMP_STEP, places=2)
+
+    def test_view_rule(self):
+        from game_prompts import build_narrator_system
+        g = Game(self.scen, None, self.cfg)
+        self.assertIn("限知視角", build_narrator_system(g.scen, g.state))
+        g.scen.world["narration"] = {"view": "omniscient", "preset": "noir", "style": "多寫雨"}
+        text = build_narrator_system(g.scen, g.state)
+        self.assertIn("全知視角", text)
+        self.assertIn("冷硬派黑色小說", text)
+        self.assertIn("多寫雨", text)
+
+    def test_backstage_every_three_turns(self):
+        self.scen.world["narration"] = {"view": "omniscient"}
+        g = Game(self.scen, FakeLLM(), self.cfg)
+        for i in range(3):
+            g.play("", lambda t: None, forced=self.look(g))
+            out = g.after_turn(suggest=False)
+            self.assertEqual("backstage" in out, i == 2, i)
+        bs = g.turns[-1]["backstage"]
+        self.assertEqual(bs["text"], "他把信紙湊近燭火，低聲說：「時候快到了。」")
+        from game_state import present_npcs
+        self.assertNotIn(bs["npc"], present_npcs(g.state))
+        self.assertNotIn("信紙", g.turns[-1]["narration"])                      # 不寫進正文
+        self.scen.world["narration"] = {"view": "omniscient", "backstage": False}
+        for _ in range(3):
+            g.play("", lambda t: None, forced=self.look(g))
+            self.assertNotIn("backstage", g.after_turn(suggest=False))
+
+
+class HeavyIntentTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = appinfo.default_config()
+        self.scen = load_scenario(_paths.DATA, SID)
+        self.give = next(a["id"] for a in self.scen.actions if a.get("builtin") == "give")
+
+    def test_confirm_needed_without_keyword(self):
+        from game_heavy import ConfirmNeeded
+        g = Game(self.scen, FakeLLM(), self.cfg)
+        coin = "offer:莉莉絲.金幣"
+        g.llm.replies = [{"action": self.give, "target": coin}]
+        before = json.dumps(g.state, sort_keys=True, ensure_ascii=False)
+        with self.assertRaises(ConfirmNeeded) as cm:
+            g.play("莉莉絲，妳覺得這枚金幣是哪裡鑄的？", lambda t: None)
+        self.assertTrue(cm.exception.label.startswith("贈送："), cm.exception.label)
+        self.assertEqual(cm.exception.intent["target"], coin)
+        self.assertEqual(json.dumps(g.state, sort_keys=True, ensure_ascii=False), before)   # 回合不成立
+        self.assertEqual(len(g.turns), 1)
+        # 有關鍵字就直接執行
+        g.llm.replies = [{"action": self.give, "target": coin}]
+        rec = g.play("這枚金幣送給妳", lambda t: None)
+        self.assertEqual(rec["result"]["action"], self.give)
+        # 點選（forced）不檢查；對話模式不送出重行動的候選
+        g.undo()
+        rec = g.play("（贈送）", lambda t: None, forced={"action": self.give, "target": coin})
+        self.assertEqual(rec["result"]["action"], self.give)
+
+    def test_say_mode_excludes_heavy(self):
+        from game_prompts import build_intent_request
+        g = Game(self.scen, None, self.cfg)
+        _, _, options = build_intent_request(g.scen, g.state, "妳好", "", mode="say")
+        self.assertNotIn(self.give, options)
+        _, _, options = build_intent_request(g.scen, g.state, "妳好", "", mode="act")
+        self.assertIn(self.give, options)
 
 
 if __name__ == "__main__":

@@ -67,12 +67,16 @@ INPUT_MODES = ("act", "say", "narrate")   # 輸入模式：行動、對話（對
 
 
 def narrow_for_say(scen: Scenario, state: dict, avail: list) -> list:
-    """對話模式的候選：只留以在場人物為對象的行動（有交談焦點時只留焦點），加上「其他」。"""
+    """對話模式的候選：只留以在場人物為對象的輕行動（有交談焦點時只留焦點），加上「其他」。
+    重行動（邀請、贈送、偷竊、買賣……，game_heavy）完全排除（0.13.0）：只是說話不會被判成改變狀態的行動。"""
+    import game_heavy as heavy
     focus = {f"npc:{c}" for c in state.get("focus", [])}
     out = []
     for a, refs in avail:
         if a.get("builtin") == "other":
             out.append((a, refs))
+            continue
+        if heavy.is_heavy(a):
             continue
         npcs = [r for r in refs if r.startswith("npc:")]
         if focus and any(r in focus for r in npcs):
@@ -403,6 +407,9 @@ def build_narrator_system(scen: Scenario, state: dict, layer: bool = False,
     ns = narration_settings(scen)
     person = (f"以第二人稱敘事，用「你」稱呼主角（{pname}），不要寫出主角的名字。" if ns["person"] == "second"
               else f"以第三人稱敘事，主角稱為「{pname}」。")
+    person += ("採全知視角：可以寫出旁人的心思與主角不知道的動靜，但主角本人只知道他親眼所見、親耳所聞的事。"
+               if ns["view"] == "omniscient" else
+               "採限知視角：只寫主角看得到、聽得到、感覺得到的事，其他人的心思只能從言行神態推測。")
     length = f"{ns['length']['min']}～{ns['length']['max']}"
     extra = "".join(f"\n{10 + i}. {r.strip()}" for i, r in enumerate(ns["rules"]))
     import game_create as create   # 世界允許 AI 新增的類別（整局不變，放在系統 Prompt 不影響快取）
@@ -669,6 +676,29 @@ def foreshadow_text(scen: Scenario, state: dict, hints: list[dict]) -> str:
         if st and st["status"] == "active" and st["stage"] + 1 < len(q["stages"]):
             lines.append(f"- 任務「{q['name']}」之後要：{qmod.stage_text(scen, state, q['stages'][st['stage'] + 1])}")
     return "\n".join(lines)
+
+
+def build_backstage_request(scen: Scenario, state: dict, cid: str, last_narration: str) -> list[dict]:
+    """全知視角的幕後場景（0.13.0）：主角不在場時，某個人物在他所在的地方做什麼（60～120 字）。"""
+    import game_hooks as hooks
+    ns = narration_settings(scen)
+    npc = state["npcs"][cid]
+    loc = scen.locations.get(npc.get("location"), {})
+    ag = agenda_of(scen, state, cid) or {}
+    motive = "；".join(f"{lab}{ag[k]}" for k, lab in (("want", "想要"), ("hide", "隱瞞"), ("next", "接下來會")) if ag.get(k))
+    pool = "\n".join(f"- {h['text']}" for h in hooks.active(state)) or "（無）"
+    system = (f"你是說書人，以「{ns['style']}」寫一段主角不在場的幕後場景，只輸出正文。\n"
+              f"1. 60～120 字，第三人稱，主角（{state['player']['name']}）不出現。\n"
+              f"2. 只寫{npc['name']}在{loc.get('name', '某處')}的言行與神情，暗示他的動機或秘密，但不要說破。\n"
+              "3. 不可寫出改變局勢的結果（有人死亡、取得或失去重要物品、離開這個地方）。\n"
+              "4. 不要標題、不要說明、不要問讀者問題。")
+    user = (f"【世界觀】{scen.world.get('setting', '')[:300]}\n"
+            f"【人物】{brief_text(scen, card(scen, state, cid), npc.get('age'))}\n"
+            + (f"【動機】{motive}\n" if motive else "")
+            + f"【此刻】{time_text(scen, state)}，{loc.get('name', '')}：{loc.get('desc', '')[:120]}\n"
+            f"【故事裡的伏筆】\n{pool}\n"
+            f"【主角那邊剛發生的事】{last_narration[-300:]}")
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
 def agenda_of(scen: Scenario, state: dict, cid: str) -> dict | None:

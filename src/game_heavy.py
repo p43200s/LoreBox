@@ -7,6 +7,15 @@
 """
 import sys_appinfo as appinfo
 
+
+class ConfirmNeeded(Exception):
+    """模型從自由文字判出重行動、輸入裡卻沒有它的關鍵字：回合不成立，先請玩家確認。
+    intent 是解析結果（action、target、item…），label 是給玩家看的「邀請同行：莉莉絲」。"""
+
+    def __init__(self, intent: dict, label: str):
+        super().__init__(f"要執行「{label}」嗎？")
+        self.intent, self.label = intent, label
+
 HEAVY_BUILTINS = ("invite", "dismiss", "give", "steal", "buy", "sell", "take", "drop", "use", "loot")
 
 
