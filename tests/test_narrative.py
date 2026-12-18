@@ -591,6 +591,7 @@ class SectionTests(unittest.TestCase):
                 return "她回頭看了你一眼。「明天再說吧。」然後她轉身走向"
         g.llm = LLM()
         import game_hooks
+        g.state["skeleton"], g.state["hooks"] = None, []   # 範例世界的骨架轉折不算
         game_hooks.new_hook(g.state, "神秘的信", 0)
         rec = g.play("", lambda t: None, forced=self.forced())
         last = seen["msgs"][-1]["content"]

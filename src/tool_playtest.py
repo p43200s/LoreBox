@@ -196,6 +196,7 @@ def novel_summary(recs: list[dict]) -> dict:
     return {"hook_rate": round(sum(1 for r in rs if r["hooks_moved"]) / len(rs), 2) if rs else None,
             "hooks_total": len(hs), "hooks_revealed": sum(1 for h in hs if h.get("archived")),
             "director_events": sum(1 for r in recs if r.get("director")),
+            "confirms": sum(1 for r in recs if r.get("confirm")),
             "act": f"{last.get('act', 1)}／{last['acts']}" if last.get("acts") else ""}
 
 
@@ -203,14 +204,16 @@ def novel_line(s: dict) -> str:
     if s.get("hook_rate") is None:
         return ""
     return (f"伏筆推進率 {s['hook_rate']:.0%}，伏筆 {s['hooks_total']} 條（揭曉 {s['hooks_revealed']}），"
-            f"導演安排 {s['director_events']} 次" + (f"，到第 {s['act']} 幕" if s.get("act") else ""))
+            f"導演安排 {s['director_events']} 次" + (f"，到第 {s['act']} 幕" if s.get("act") else "")
+            + (f"，重行動確認 {s['confirms']} 次" if s.get("confirms") else ""))
 
 
 def write_report(folder: Path, name: str, recs: list[dict]) -> dict:
     lines = []
     for r in recs:
         tag = " ".join(f"[{k}:{v if isinstance(v, str) else '、'.join(v)}]" for k, v in r.get("checks", {}).items())
-        lines.append(f"#{r['turn']}「{r['input']}」→ {r.get('action', '')}／{r.get('target_name', '')} "
+        lines.append(f"#{r['turn']}「{r['input']}」→ " + (f"（確認「{r['confirm']}」→ 只是對話）" if r.get("confirm") else "")
+                     + f"{r.get('action', '')}／{r.get('target_name', '')} "
                      f"[{r.get('wall', 0)}s {len(r.get('narration') or '')}字] {tag}")
         if r.get("error"):
             lines.append(f"   錯誤：{r['error']}")
@@ -311,6 +314,7 @@ def make_config(model: str) -> dict:
 
 def run_world(sid: str, llm, cfg: dict, folder: Path, turns: int) -> list[dict]:
     from game_game import Game
+    from game_heavy import ConfirmNeeded
     from game_scenario import load_scenario
     g = Game(load_scenario(appinfo.DATA, sid), llm, cfg)
     g.start_planning()
@@ -325,7 +329,11 @@ def run_world(sid: str, llm, cfg: dict, folder: Path, turns: int) -> list[dict]:
         t0 = time.monotonic()
         rec = {"turn": i, "input": text}
         try:
-            r = g.play(text, lambda t: None, defer_memory=True)
+            try:
+                r = g.play(text, lambda t: None, defer_memory=True)
+            except ConfirmNeeded as e:   # 0.13.0：重行動但輸入沒有明確的動詞 → 照「只是對話」重送（記下來看誤判率）
+                rec["confirm"] = e.label
+                r = g.play(text, lambda t: None, defer_memory=True, mode="say")
             try:
                 g.after_turn(suggest=False)
             except Exception as e:   # noqa: BLE001  整理失敗不影響這一回合

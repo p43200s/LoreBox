@@ -1,488 +1,259 @@
 [
-  {
-    "name": "打坐吐納",
-    "hint": "盤膝運轉心法吸收天地靈氣，恢復氣血靈力並提升修為",
-    "target": "self",
-    "where": [
-      "外門竹舍",
-      "演武劍坪",
-      "丹鼎峰",
-      "紫竹林海",
-      "寒潭秘洞",
-      "落星深淵"
-    ],
-    "ticks": 2,
-    "skill": {
-      "id": "太虛心法",
-      "grow": 1
-    },
-    "check": {
-      "dice": "2d6",
-      "bonus": "player.悟性 // 25",
-      "dc": 7
-    },
-    "crit": {
-      "effects": {
-        "player.status.氣血": 25,
-        "player.status.靈力": 30,
-        "player.悟性": 3,
-        "player.status.道心狀態": "頓悟"
-      },
-      "fact": "{player.name}靈台一片空明，周身毛孔吞吐紫氣，竟在吐納間進入了難得一見的頓悟之境！"
-    },
-    "success": {
-      "effects": {
-        "player.status.氣血": 15,
-        "player.status.靈力": 20,
-        "player.悟性": 1
-      },
-      "fact": "{player.name}運轉太虛心法一週天，丹田真元愈發凝實。"
-    },
-    "failure": {
-      "effects": {
-        "player.status.靈力": 5,
-        "player.status.道心狀態": "心魔滋生"
-      },
-      "fact": "{player.name}心浮氣躁，靈氣在經脈中微微逆行，惹來一絲心魔雜念。"
-    }
-  },
-  {
-    "name": "演武練劍",
-    "hint": "在劍坪、劍冢或林間揮劍磨礪劍意，提升根骨與劍訣造詣",
-    "target": "self",
-    "where": [
-      "演武劍坪",
-      "星隕劍冢",
-      "幽冥古林"
-    ],
-    "ticks": 2,
-    "requires": "player.status.靈力 >= 10",
-    "cost": {
-      "player.status.靈力": -10
-    },
-    "skill": {
-      "id": "青雲劍訣",
-      "grow": 1
-    },
-    "check": {
-      "dice": "2d6",
-      "bonus": "player.根骨 // 25",
-      "dc": 7
-    },
-    "success": {
-      "effects": {
-        "player.根骨": 3,
-        "player.道心": 1
-      },
-      "fact": "{player.name}身隨劍走，劍風凌厲，對青雲劍訣的領悟又深了一層。"
-    },
-    "failure": {
-      "effects": {
-        "player.根骨": 1
-      },
-      "fact": "{player.name}揮汗如雨地演練基礎劍招，雖未破境卻也打磨了筋骨。"
-    }
-  },
-  {
-    "name": "參悟古籍",
-    "hint": "在藏經閣翻閱道藏典籍，提升悟性與神識",
-    "target": "self",
-    "where": [
-      "藏經閣"
-    ],
-    "ticks": 2,
-    "requires": "player.status.靈力 >= 8",
-    "cost": {
-      "player.status.靈力": -8
-    },
-    "check": {
-      "dice": "2d6",
-      "bonus": "player.神識 // 25",
-      "dc": 7
-    },
-    "success": {
-      "effects": {
-        "player.悟性": 3,
-        "player.神識": 2
-      },
-      "fact": "{player.name}沉浸在浩如煙海的道藏玉簡中，神識愈發敏銳通透。"
-    },
-    "failure": {
-      "effects": {
-        "player.神識": 1
-      },
-      "fact": "{player.name}古籍上的上古篆文晦澀難懂，費了不少心神才理出些許頭緒。"
-    }
-  },
-  {
-    "name": "開爐煉丹",
-    "hint": "在丹鼎峰借用地火煉製回氣丹或築基丹",
-    "target": "self",
-    "where": [
-      "丹鼎峰"
-    ],
-    "ticks": 2,
-    "skill": {
-      "id": "丹道造詣",
-      "min": 15,
-      "grow": 1
-    },
-    "requires": "player.status.靈力 >= 15 and inv.紫猴花 >= 1",
-    "cost": {
-      "player.status.靈力": -15,
-      "inv.紫猴花": -1
-    },
-    "check": {
-      "dice": "2d6",
-      "bonus": "player.神識 // 20",
-      "dc": 8
-    },
-    "crit": {
-      "effects": {
-        "inv.築基丹": 1,
-        "player.道心": 2
-      },
-      "fact": "丹爐紫氣衝天，藥香瀰漫整座丹鼎峰，{player.name}竟煉出了一枚極品築基丹！"
-    },
-    "success": {
-      "effects": {
-        "inv.回氣丹": 2
-      },
-      "fact": "{player.name}精準控制地火火候，順利開爐煉成兩枚靈氣飽滿的回氣丹。"
-    },
-    "failure": {
-      "effects": {
-        "player.status.氣血": -5
-      },
-      "fact": "爐內火候失控發出一聲悶響，丹藥化作一捧焦灰，{player.name}被藥煙燻得灰頭土臉。"
-    }
-  },
-  {
-    "name": "服食回氣丹",
-    "hint": "吞服回氣丹療傷補靈",
-    "target": "item",
-    "items": [
-      "回氣丹"
-    ],
-    "ticks": 0,
-    "effects": {
-      "inv.回氣丹": -1,
-      "player.status.氣血": 30,
-      "player.status.靈力": 30,
-      "player.status.道心狀態": "澄明"
-    },
-    "fact": "{player.name}服下一枚回氣丹，溫潤的藥力化開，傷勢與靈力迅速恢復，心魔雜念也隨之消散。"
-  },
-  {
-    "name": "服食冰心蓮",
-    "hint": "服下寒潭冰心蓮，清心明目並大幅提升道心",
-    "target": "item",
-    "items": [
-      "冰心蓮"
-    ],
-    "ticks": 0,
-    "effects": {
-      "inv.冰心蓮": -1,
-      "player.道心": 8,
-      "player.status.靈力": 20,
-      "player.status.道心狀態": "澄明"
-    },
-    "fact": "{player.name}服下晶瑩剔透的冰心蓮，一股清涼之意直衝靈台，道心變得前所未有地堅定澄明！"
-  },
-  {
-    "name": "參悟百草丹經",
-    "hint": "研讀百草丹經玉簡，入門丹道",
-    "target": "item",
-    "items": [
-      "百草丹經玉簡"
-    ],
-    "ticks": 2,
-    "effects": {
-      "inv.百草丹經玉簡": -1,
-      "player.skills.丹道造詣": 20
-    },
-    "fact": "{player.name}以神識探入玉簡，無數上古煉丹法訣湧入腦海，正式踏入丹道之門！"
-  },
-  {
-    "name": "領悟太古劍意",
-    "hint": "研讀無名斷劍上的太古劍意殘卷，大幅提升青雲劍訣",
-    "target": "item",
-    "items": [
-      "太古劍意殘卷"
-    ],
-    "ticks": 2,
-    "effects": {
-      "inv.太古劍意殘卷": -1,
-      "player.skills.青雲劍訣": 20,
-      "player.根骨": 3
-    },
-    "fact": "{player.name}閉目感應殘卷中的太古劍氣，腦海中彷彿有萬千劍影掠過，劍道修為突飛猛進！"
-  },
-  {
-    "name": "購買靈草丹藥",
-    "hint": "在天機坊市花費下品靈石購買回氣丹與紫猴花",
-    "target": "here",
-    "where": [
-      "天機坊市"
-    ],
-    "ticks": 0,
-    "requires": "inv.下品靈石 >= 20",
-    "cost": {
-      "inv.下品靈石": -20
-    },
-    "effects": {
-      "inv.回氣丹": 1,
-      "inv.紫猴花": 1
-    },
-    "fact": "{player.name}在天機坊市與掌櫃討價還價，用二十塊下品靈石購得回氣丹與紫猴花各一份。"
-  },
-  {
-    "name": "競拍珍稀寶物",
-    "hint": "在萬寶拍賣樓花費靈石拍下陳年靈釀或直接競標築基丹",
-    "target": "here",
-    "where": [
-      "萬寶拍賣樓"
-    ],
-    "ticks": 1,
-    "requires": "inv.下品靈石 >= 35",
-    "cost": {
-      "inv.下品靈石": -35
-    },
-    "check": {
-      "dice": "2d6",
-      "bonus": "player.氣運 // 25",
-      "dc": 8
-    },
-    "crit": {
-      "effects": {
-        "inv.築基丹": 1
-      },
-      "fact": "拍賣師一錘定音！{player.name}竟以極為划算的價格成功撿漏拍下一枚珍貴的築基丹！"
-    },
-    "success": {
-      "effects": {
-        "inv.陳年靈釀": 1,
-        "inv.紫猴花": 1
-      },
-      "fact": "{player.name}在拍賣會上拍得一壇靈氣四溢的陳年靈釀與一株百年紫猴花。"
-    },
-    "failure": {
-      "effects": {
-        "inv.陳年靈釀": 1
-      },
-      "fact": "壓軸拍品被神秘包廂的貴客搶走，{player.name}只拍下了一壇陳年靈釀。"
-    }
-  },
-  {
-    "name": "贈禮結緣",
-    "hint": "將陳年靈釀、紫猴花或冰心蓮實際送給在場人物以增進道誼",
-    "target": "npc",
-    "ticks": 1,
-    "with_item": {
-      "陳年靈釀": 1,
-      "紫猴花": 1,
-      "冰心蓮": 1
-    },
-    "effects": {
-      "npc.道誼": "18 if with_item == '冰心蓮' else 14"
-    },
-    "fact": "{player.name}雙手奉上精心準備的禮物，{npc.name}接過後神色明顯緩和了許多，對你頗有好感。"
-  },
-  {
-    "name": "獵妖尋寶",
-    "hint": "在幽冥古林或落星深淵歷練尋寶、斬殺妖獸獲取靈石",
-    "target": "here",
-    "where": [
-      "幽冥古林",
-      "落星深淵"
-    ],
-    "ticks": 2,
-    "requires": "player.status.氣血 >= 25 and player.status.靈力 >= 15",
-    "cost": {
-      "player.status.靈力": -15
-    },
-    "check": {
-      "dice": "2d6",
-      "bonus": "(player.根骨 + player.氣運) // 40",
-      "dc": 8
-    },
-    "crit": {
-      "effects": {
-        "inv.下品靈石": 60,
-        "inv.紫猴花": 2,
-        "player.氣運": 2
-      },
-      "fact": "{player.name}在秘境深處發現一處前人坐化洞府，斬殺守護妖獸後滿載而歸！"
-    },
-    "success": {
-      "effects": {
-        "inv.下品靈石": 30,
-        "player.根骨": 2
-      },
-      "fact": "{player.name}在古林中斬殺一頭低階妖獸，取得了妖丹與些許靈石。"
-    },
-    "failure": {
-      "effects": {
-        "player.status.氣血": -20
-      },
-      "fact": "{player.name}不慎踏入毒瘴沼澤並遭妖獸偷襲，費盡力氣才帶傷脫身。"
-    }
-  },
-  {
-    "name": "論道切磋",
-    "hint": "與在場道友探討修煉心得或交手切磋",
-    "target": "npc",
-    "ticks": 1,
-    "requires": "npc.stance != '敵對'",
-    "cost": {
-      "flags.今日論道": 1
-    },
-    "check": {
-      "dice": "2d6",
-      "bonus": "player.悟性 // 25",
-      "dc": 7
-    },
-    "success": {
-      "effects": {
-        "npc.道誼": "8 if flags.今日論道 <= 2 else 2",
-        "player.悟性": 2
-      },
-      "fact": "{player.name}與{npc.name}坐而論道，雙方見解互相印證，道誼更深了一層。"
-    },
-    "failure": {
-      "effects": {
-        "npc.道誼": -1
-      },
-      "fact": "{player.name}與{npc.name}在道法理念上有些分歧，談話略顯生硬。"
-    }
-  },
-  {
-    "name": "禦劍鬥法",
-    "hint": "拔劍向敵對修士或切磋對象發起正面交鋒",
-    "target": "npc",
-    "ticks": 1,
-    "check": {
-      "dice": "2d6",
-      "bonus": "player.根骨 // 20",
-      "dc": 8
-    },
-    "success": {
-      "effects": {
-        "mode": {
-          "enter": "鬥法交鋒",
-          "with": "npc"
+    {
+        "name": "打坐吐納",
+        "hint": "盤膝運轉心法吸收天地靈氣，恢復氣血靈力並提升修為",
+        "target": "self",
+        "where": ["外門竹舍", "演武劍坪", "丹鼎峰", "紫竹林海", "寒潭秘洞", "落星深淵"],
+        "ticks": 2,
+        "skill": {"id": "太虛心法", "grow": 1},
+        "check": {"dice": "2d6", "bonus": "player.悟性 // 25", "dc": 7},
+        "crit": {
+            "effects": {
+                "player.status.氣血": 25,
+                "player.status.靈力": 30,
+                "player.悟性": 3,
+                "player.status.道心狀態": "頓悟"
+            },
+            "fact": "{player.name}靈台一片空明，周身毛孔吞吐紫氣，竟在吐納間進入了難得一見的頓悟之境！"
         },
-        "npc.status.氣血": -20
-      },
-      "fact": "{player.name}一聲清嘯，青鋼劍化作長虹直逼{npc.name}，率先搶佔上風！"
-    },
-    "failure": {
-      "effects": {
-        "mode": {
-          "enter": "鬥法交鋒",
-          "with": "npc"
+        "success": {
+            "effects": {"player.status.氣血": 15, "player.status.靈力": 20, "player.悟性": 1},
+            "fact": "{player.name}運轉太虛心法一週天，丹田真元愈發凝實。"
         },
-        "player.status.氣血": -15
-      },
-      "fact": "{player.name}剛一出手便被{npc.name}看破破綻，反被震退數步！"
+        "failure": {
+            "effects": {"player.status.靈力": 5, "player.status.道心狀態": "心魔滋生"},
+            "fact": "{player.name}心浮氣躁，靈氣在經脈中微微逆行，惹來一絲心魔雜念。"
+        }
+    },
+    {
+        "name": "演武練劍",
+        "hint": "在劍坪、劍冢或林間揮劍磨礪劍意，提升根骨與劍訣造詣",
+        "target": "self",
+        "where": ["演武劍坪", "星隕劍冢", "幽冥古林"],
+        "ticks": 2,
+        "requires": "player.status.靈力 >= 10",
+        "cost": {"player.status.靈力": -10},
+        "skill": {"id": "青雲劍訣", "grow": 1},
+        "check": {"dice": "2d6", "bonus": "player.根骨 // 25", "dc": 7},
+        "success": {
+            "effects": {"player.根骨": 3, "player.道心": 1},
+            "fact": "{player.name}身隨劍走，劍風凌厲，對青雲劍訣的領悟又深了一層。"
+        },
+        "failure": {"effects": {"player.根骨": 1}, "fact": "{player.name}揮汗如雨地演練基礎劍招，雖未破境卻也打磨了筋骨。"}
+    },
+    {
+        "name": "參悟古籍",
+        "hint": "在藏經閣翻閱道藏典籍，提升悟性與神識",
+        "target": "self",
+        "where": ["藏經閣"],
+        "ticks": 2,
+        "requires": "player.status.靈力 >= 8",
+        "cost": {"player.status.靈力": -8},
+        "check": {"dice": "2d6", "bonus": "player.神識 // 25", "dc": 7},
+        "success": {
+            "effects": {"player.悟性": 3, "player.神識": 2},
+            "fact": "{player.name}沉浸在浩如煙海的道藏玉簡中，神識愈發敏銳通透。"
+        },
+        "failure": {"effects": {"player.神識": 1}, "fact": "{player.name}古籍上的上古篆文晦澀難懂，費了不少心神才理出些許頭緒。"}
+    },
+    {
+        "name": "開爐煉丹",
+        "hint": "在丹鼎峰借用地火煉製回氣丹或築基丹",
+        "target": "self",
+        "where": ["丹鼎峰"],
+        "ticks": 2,
+        "skill": {"id": "丹道造詣", "min": 15, "grow": 1},
+        "requires": "player.status.靈力 >= 15 and inv.紫猴花 >= 1",
+        "cost": {"player.status.靈力": -15, "inv.紫猴花": -1},
+        "check": {"dice": "2d6", "bonus": "player.神識 // 20", "dc": 8},
+        "crit": {
+            "effects": {"inv.築基丹": 1, "player.道心": 2},
+            "fact": "丹爐紫氣衝天，藥香瀰漫整座丹鼎峰，{player.name}竟煉出了一枚極品築基丹！"
+        },
+        "success": {"effects": {"inv.回氣丹": 2}, "fact": "{player.name}精準控制地火火候，順利開爐煉成兩枚靈氣飽滿的回氣丹。"},
+        "failure": {
+            "effects": {"player.status.氣血": -5},
+            "fact": "爐內火候失控發出一聲悶響，丹藥化作一捧焦灰，{player.name}被藥煙燻得灰頭土臉。"
+        }
+    },
+    {
+        "name": "服食回氣丹",
+        "hint": "吞服回氣丹療傷補靈",
+        "target": "item",
+        "items": ["回氣丹"],
+        "ticks": 0,
+        "effects": {"inv.回氣丹": -1, "player.status.氣血": 30, "player.status.靈力": 30, "player.status.道心狀態": "澄明"},
+        "fact": "{player.name}服下一枚回氣丹，溫潤的藥力化開，傷勢與靈力迅速恢復，心魔雜念也隨之消散。"
+    },
+    {
+        "name": "服食冰心蓮",
+        "hint": "服下寒潭冰心蓮，清心明目並大幅提升道心",
+        "target": "item",
+        "items": ["冰心蓮"],
+        "ticks": 0,
+        "effects": {"inv.冰心蓮": -1, "player.道心": 8, "player.status.靈力": 20, "player.status.道心狀態": "澄明"},
+        "fact": "{player.name}服下晶瑩剔透的冰心蓮，一股清涼之意直衝靈台，道心變得前所未有地堅定澄明！"
+    },
+    {
+        "name": "參悟百草丹經",
+        "hint": "研讀百草丹經玉簡，入門丹道",
+        "target": "item",
+        "items": ["百草丹經玉簡"],
+        "ticks": 2,
+        "effects": {"inv.百草丹經玉簡": -1, "player.skills.丹道造詣": 20},
+        "fact": "{player.name}以神識探入玉簡，無數上古煉丹法訣湧入腦海，正式踏入丹道之門！"
+    },
+    {
+        "name": "領悟太古劍意",
+        "hint": "研讀無名斷劍上的太古劍意殘卷，大幅提升青雲劍訣",
+        "target": "item",
+        "items": ["太古劍意殘卷"],
+        "ticks": 2,
+        "effects": {"inv.太古劍意殘卷": -1, "player.skills.青雲劍訣": 20, "player.根骨": 3},
+        "fact": "{player.name}閉目感應殘卷中的太古劍氣，腦海中彷彿有萬千劍影掠過，劍道修為突飛猛進！"
+    },
+    {
+        "name": "購買靈草丹藥",
+        "hint": "在天機坊市花費下品靈石購買回氣丹與紫猴花",
+        "target": "here",
+        "where": ["天機坊市"],
+        "ticks": 0,
+        "requires": "inv.下品靈石 >= 20",
+        "cost": {"inv.下品靈石": -20},
+        "effects": {"inv.回氣丹": 1, "inv.紫猴花": 1},
+        "fact": "{player.name}在天機坊市與掌櫃討價還價，用二十塊下品靈石購得回氣丹與紫猴花各一份。",
+        "heavy": true,
+        "words": ["買", "購買"]
+    },
+    {
+        "name": "競拍珍稀寶物",
+        "hint": "在萬寶拍賣樓花費靈石拍下陳年靈釀或直接競標築基丹",
+        "target": "here",
+        "where": ["萬寶拍賣樓"],
+        "ticks": 1,
+        "requires": "inv.下品靈石 >= 35",
+        "cost": {"inv.下品靈石": -35},
+        "check": {"dice": "2d6", "bonus": "player.氣運 // 25", "dc": 8},
+        "crit": {"effects": {"inv.築基丹": 1}, "fact": "拍賣師一錘定音！{player.name}竟以極為划算的價格成功撿漏拍下一枚珍貴的築基丹！"},
+        "success": {
+            "effects": {"inv.陳年靈釀": 1, "inv.紫猴花": 1},
+            "fact": "{player.name}在拍賣會上拍得一壇靈氣四溢的陳年靈釀與一株百年紫猴花。"
+        },
+        "failure": {"effects": {"inv.陳年靈釀": 1}, "fact": "壓軸拍品被神秘包廂的貴客搶走，{player.name}只拍下了一壇陳年靈釀。"},
+        "heavy": true,
+        "words": ["競拍", "出價", "拍下"]
+    },
+    {
+        "name": "贈禮結緣",
+        "hint": "將陳年靈釀、紫猴花或冰心蓮實際送給在場人物以增進道誼",
+        "target": "npc",
+        "ticks": 1,
+        "with_item": {"陳年靈釀": 1, "紫猴花": 1, "冰心蓮": 1},
+        "effects": {"npc.道誼": "18 if with_item == '冰心蓮' else 14"},
+        "fact": "{player.name}雙手奉上精心準備的禮物，{npc.name}接過後神色明顯緩和了許多，對你頗有好感。",
+        "heavy": true,
+        "words": ["贈", "送", "給"]
+    },
+    {
+        "name": "獵妖尋寶",
+        "hint": "在幽冥古林或落星深淵歷練尋寶、斬殺妖獸獲取靈石",
+        "target": "here",
+        "where": ["幽冥古林", "落星深淵"],
+        "ticks": 2,
+        "requires": "player.status.氣血 >= 25 and player.status.靈力 >= 15",
+        "cost": {"player.status.靈力": -15},
+        "check": {"dice": "2d6", "bonus": "(player.根骨 + player.氣運) // 40", "dc": 8},
+        "crit": {
+            "effects": {"inv.下品靈石": 60, "inv.紫猴花": 2, "player.氣運": 2},
+            "fact": "{player.name}在秘境深處發現一處前人坐化洞府，斬殺守護妖獸後滿載而歸！"
+        },
+        "success": {
+            "effects": {"inv.下品靈石": 30, "player.根骨": 2},
+            "fact": "{player.name}在古林中斬殺一頭低階妖獸，取得了妖丹與些許靈石。"
+        },
+        "failure": {"effects": {"player.status.氣血": -20}, "fact": "{player.name}不慎踏入毒瘴沼澤並遭妖獸偷襲，費盡力氣才帶傷脫身。"}
+    },
+    {
+        "name": "論道切磋",
+        "hint": "與在場道友探討修煉心得或交手切磋",
+        "target": "npc",
+        "ticks": 1,
+        "requires": "npc.stance != '敵對'",
+        "cost": {"flags.今日論道": 1},
+        "check": {"dice": "2d6", "bonus": "player.悟性 // 25", "dc": 7},
+        "success": {
+            "effects": {"npc.道誼": "8 if flags.今日論道 <= 2 else 2", "player.悟性": 2},
+            "fact": "{player.name}與{npc.name}坐而論道，雙方見解互相印證，道誼更深了一層。"
+        },
+        "failure": {"effects": {"npc.道誼": -1}, "fact": "{player.name}與{npc.name}在道法理念上有些分歧，談話略顯生硬。"}
+    },
+    {
+        "name": "禦劍鬥法",
+        "hint": "拔劍向敵對修士或切磋對象發起正面交鋒",
+        "target": "npc",
+        "ticks": 1,
+        "check": {"dice": "2d6", "bonus": "player.根骨 // 20", "dc": 8},
+        "success": {
+            "effects": {"mode": {"enter": "鬥法交鋒", "with": "npc"}, "npc.status.氣血": -20},
+            "fact": "{player.name}一聲清嘯，青鋼劍化作長虹直逼{npc.name}，率先搶佔上風！"
+        },
+        "failure": {
+            "effects": {"mode": {"enter": "鬥法交鋒", "with": "npc"}, "player.status.氣血": -15},
+            "fact": "{player.name}剛一出手便被{npc.name}看破破綻，反被震退數步！"
+        },
+        "heavy": true,
+        "words": ["鬥法", "動手", "出手", "交手"]
+    },
+    {
+        "name": "禦劍斬魔",
+        "hint": "在鬥法交鋒中施展青雲劍訣全力一擊",
+        "target": "npc",
+        "modes": ["鬥法交鋒"],
+        "ticks": 1,
+        "skill": {"id": "青雲劍訣", "min": 10},
+        "requires": "player.status.靈力 >= 12",
+        "cost": {"player.status.靈力": -12},
+        "check": {"dice": "2d6", "bonus": "player.根骨 // 20", "dc": 8},
+        "crit": {
+            "effects": {"npc.status.氣血": -45, "flags.對手敗退": true},
+            "fact": "{player.name}人劍合一，一道璀璨劍氣撕裂長空，直接擊潰了{npc.name}的護體靈光！"
+        },
+        "success": {"effects": {"npc.status.氣血": -25}, "fact": "{player.name}劍氣縱橫，逼得{npc.name}連連後退，氣血大損。"},
+        "failure": {"effects": {"player.status.氣血": -18}, "fact": "{player.name}劍招用老，被{npc.name}抓住空隙反擊得手！"},
+        "heavy": true,
+        "words": ["斬", "殺", "出手"]
+    },
+    {
+        "name": "服丹衝關築基",
+        "hint": "服下築基丹，引靈氣入體衝擊築基境界",
+        "target": "self",
+        "where": ["外門竹舍", "紫竹林海", "寒潭秘洞", "落星深淵"],
+        "time": 2,
+        "requires": "inv.築基丹 >= 1 and player.skills.太虛心法 >= 30",
+        "cost": {"inv.築基丹": -1},
+        "check": {"dice": "2d6", "bonus": "(player.根骨 + player.道心) // 35", "dc": 8},
+        "crit": {
+            "effects": {"player.skills.太虛心法": "=50", "flags.已築基": true, "player.道心": 10},
+            "fact": "天降祥雲，紫氣東來三百里！{player.name}一舉鑄就無上道基，正式踏入築基仙途！"
+        },
+        "success": {
+            "effects": {"player.skills.太虛心法": "=40", "flags.已築基": true},
+            "fact": "{player.name}忍受經脈重塑之痛，終於在丹田內凝聚液態真元，成功突破築基期！"
+        },
+        "failure": {
+            "effects": {"player.status.氣血": -35, "player.status.道心狀態": "走火入魔"},
+            "fact": "築基靈氣狂暴反噬，{player.name}噴出一口鮮血，衝關失敗！"
+        },
+        "heavy": true,
+        "words": ["衝關", "築基", "服丹"]
+    },
+    {
+        "name": "貼上清心符",
+        "hint": "把清心符貼在眉心，驅散心魔或走火入魔",
+        "target": "item",
+        "items": ["清心符"],
+        "ticks": 0,
+        "effects": {"inv.清心符": -1, "player.status.道心狀態": "澄明"},
+        "fact": "{player.name}將清心符貼上眉心，硃砂符文化作一縷清光，紛亂的心緒漸漸平復。"
     }
-  },
-  {
-    "name": "禦劍斬魔",
-    "hint": "在鬥法交鋒中施展青雲劍訣全力一擊",
-    "target": "npc",
-    "modes": [
-      "鬥法交鋒"
-    ],
-    "ticks": 1,
-    "skill": {
-      "id": "青雲劍訣",
-      "min": 10
-    },
-    "requires": "player.status.靈力 >= 12",
-    "cost": {
-      "player.status.靈力": -12
-    },
-    "check": {
-      "dice": "2d6",
-      "bonus": "player.根骨 // 20",
-      "dc": 8
-    },
-    "crit": {
-      "effects": {
-        "npc.status.氣血": -45,
-        "flags.對手敗退": true
-      },
-      "fact": "{player.name}人劍合一，一道璀璨劍氣撕裂長空，直接擊潰了{npc.name}的護體靈光！"
-    },
-    "success": {
-      "effects": {
-        "npc.status.氣血": -25
-      },
-      "fact": "{player.name}劍氣縱橫，逼得{npc.name}連連後退，氣血大損。"
-    },
-    "failure": {
-      "effects": {
-        "player.status.氣血": -18
-      },
-      "fact": "{player.name}劍招用老，被{npc.name}抓住空隙反擊得手！"
-    }
-  },
-  {
-    "name": "服丹衝關築基",
-    "hint": "服下築基丹，引靈氣入體衝擊築基境界",
-    "target": "self",
-    "where": [
-      "外門竹舍",
-      "紫竹林海",
-      "寒潭秘洞",
-      "落星深淵"
-    ],
-    "time": 2,
-    "requires": "inv.築基丹 >= 1 and player.skills.太虛心法 >= 30",
-    "cost": {
-      "inv.築基丹": -1
-    },
-    "check": {
-      "dice": "2d6",
-      "bonus": "(player.根骨 + player.道心) // 35",
-      "dc": 8
-    },
-    "crit": {
-      "effects": {
-        "player.skills.太虛心法": "=50",
-        "flags.已築基": true,
-        "player.道心": 10
-      },
-      "fact": "天降祥雲，紫氣東來三百里！{player.name}一舉鑄就無上道基，正式踏入築基仙途！"
-    },
-    "success": {
-      "effects": {
-        "player.skills.太虛心法": "=40",
-        "flags.已築基": true
-      },
-      "fact": "{player.name}忍受經脈重塑之痛，終於在丹田內凝聚液態真元，成功突破築基期！"
-    },
-    "failure": {
-      "effects": {
-        "player.status.氣血": -35,
-        "player.status.道心狀態": "走火入魔"
-      },
-      "fact": "築基靈氣狂暴反噬，{player.name}噴出一口鮮血，衝關失敗！"
-    }
-  },
-  {
-    "name": "貼上清心符",
-    "hint": "把清心符貼在眉心，驅散心魔或走火入魔",
-    "target": "item",
-    "items": [
-      "清心符"
-    ],
-    "ticks": 0,
-    "effects": {
-      "inv.清心符": -1,
-      "player.status.道心狀態": "澄明"
-    },
-    "fact": "{player.name}將清心符貼上眉心，硃砂符文化作一縷清光，紛亂的心緒漸漸平復。"
-  }
 ]

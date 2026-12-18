@@ -140,7 +140,7 @@ class DirectorTests(unittest.TestCase):
     def setUp(self):
         self.data = _paths.copy_data(self)
         p = self.data / "worlds" / W / "events.json"
-        evs = json.loads(p.read_text(encoding="utf-8"))
+        evs = [e for e in json.loads(p.read_text(encoding="utf-8")) if "weight" not in e]   # 範例世界自己的導演事件不算
         evs += [{"name": "流浪商人", "when": "true", "weight": 3, "fact": "一名流浪商人推著車經過"},
                 {"name": "只在神殿", "when": "true", "weight": 1, "at": ["神殿"], "fact": "鐘聲"},
                 {"name": "條件不成立", "when": "false", "weight": 5}]
@@ -291,6 +291,11 @@ class GameNovelTests(unittest.TestCase):
     def setUp(self):
         self.cfg = appinfo.default_config()
         self.scen = load_scenario(_paths.DATA, SID)
+        # 範例世界的骨架與導演事件拿掉：這裡測的是空白骨架由 AI 規劃、導演只出牌的情況
+        self.scen.meta["skeleton"] = None
+        self.scen.events = [e for e in self.scen.events if "weight" not in e]
+        for c in self.scen.characters.values():   # 人物卡寫好的動機也拿掉：測 AI 補動機
+            c.pop("agenda", None)
 
     def look(self, g):
         a = next(a for a in g.scen.actions if a.get("builtin") == "look")

@@ -34,9 +34,25 @@
         "hidden": true,
         "stages": [
             {"type": "defeat", "enemy": "血煞魔修", "count": 2, "text": "擊退看守大陣的血煞魔修"},
-            {"type": "custom", "when": "location == '落星深淵' and player.status.靈力 >= 20", "text": "以靈力衝擊陣眼（靈力至少 20）"}
+            {
+                "type": "custom",
+                "when": "location == '落星深淵' and player.status.靈力 >= 20",
+                "text": "以靈力衝擊陣眼（靈力至少 20）"
+            }
         ],
         "effects": {"flags.粉碎魔教陰謀": true, "player.氣運": 5},
         "fact": "{player.name}一劍刺入陣眼，九根血色石柱接連崩碎，被抽走的靈脈之氣如潮水般倒灌回東荒大地"
+    },
+    {
+        "name": "丹鼎峰求購冰心蓮",
+        "desc": "百草堂藥櫃旁貼著丹鼎峰的告示：蘇靈兒煉丹缺一株寒潭秘洞的冰心蓮，願出三十塊下品靈石。",
+        "start": false,
+        "board": "百草堂藥櫃",
+        "stages": [
+            {"type": "reach", "location": "寒潭秘洞", "text": "到寒潭秘洞找冰心蓮"},
+            {"type": "deliver", "item": "冰心蓮", "npc": "蘇靈兒", "text": "把冰心蓮交給丹鼎峰的蘇靈兒"}
+        ],
+        "effects": {"inv.下品靈石": 30},
+        "fact": "蘇靈兒捧著冰心蓮歡呼一聲，把一袋下品靈石塞給{player.name}：「說好的三十塊，一塊不少！」"
     }
 ]

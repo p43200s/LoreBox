@@ -134,11 +134,12 @@ class CreateTests(unittest.TestCase):
         self.assertTrue(create.find(self.st, qid)["touched"])
         self.play("其他", f"npc:{npc}")
         self.assertEqual(self.st["quests"][qid]["status"], "done")
-        # 沒有委託人：掛在目前地點（這裡沒有布告欄）
+        # 沒有委託人：掛在這裡的布告欄（酒館的巨龍懸賞令是創作者任務的布告欄）；沒有布告欄時掛在目前地點
         q2 = self.g.create_entity("quest", {"name": "找漁網", "stages": [{"type": "talk", "npc": npc}]})["id"]
         q2d = next(x for x in self.scen.quests if x["id"] == q2)
-        self.assertEqual(q2d["board"], self.st["location"])
-        self.assertEqual(quests.where_offered(self.scen, self.st, q2d), ["here"])
+        self.assertEqual(q2d["board"], "巨龍懸賞令")
+        self.assertEqual(quests.where_offered(self.scen, self.st, q2d), ["object:巨龍懸賞令"])
+        self.assertEqual(quests.board_for_ai(self.scen, {**self.st, "location": "神殿"}), "神殿")
 
     def test_quest_disabled_by_default(self):
         data = _paths.copy_data(self)

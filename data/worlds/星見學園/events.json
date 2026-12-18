@@ -1,101 +1,91 @@
 [
-  {
-    "name": "每日重置計數",
-    "check_on": "day",
-    "when": "true",
-    "once": false,
-    "chronicle": false,
-    "effects": {
-      "flags.今日聊天": "=0"
+    {
+        "name": "每日重置計數",
+        "check_on": "day",
+        "when": "true",
+        "once": false,
+        "chronicle": false,
+        "effects": {"flags.今日聊天": "=0"}
+    },
+    {
+        "name": "詩織的晨間問候",
+        "check_on": "enter",
+        "at": ["星見學園教室"],
+        "when": "npcs.白川詩織.好感 >= 35 and time.slot_name == '上學日早上'",
+        "once": true,
+        "effects": {"npcs.白川詩織.心動度": 10},
+        "fact": "剛走進教室，白川詩織便紅著臉遞給你一條剛烤好的餅乾，小聲說這是做多了才順便帶給你的。"
+    },
+    {
+        "name": "陽菜的操場挑戰",
+        "check_on": "enter",
+        "at": ["操場與社團大樓"],
+        "when": "npcs.朝比奈陽菜.好感 >= 35 and player.運動 >= 45",
+        "once": true,
+        "effects": {"npcs.朝比奈陽菜.心動度": 12},
+        "fact": "朝比奈陽菜看到你矯健的身手眼睛一亮，興奮地跑過來拉著你的袖子說想跟你一對一比試短跑！"
+    },
+    {
+        "name": "朔夜的畫冊秘密",
+        "check_on": "enter",
+        "at": ["傳說之樹山丘"],
+        "when": "npcs.九條朔夜.好感 >= 40 and player.藝術 >= 45",
+        "once": true,
+        "effects": {"npcs.九條朔夜.心動度": 12},
+        "fact": "在銀杏樹下，九條朔夜破例把自己的素描本遞給你看——最後一頁畫的正是你在陽光下微笑的側臉。"
+    },
+    {
+        "name": "海風中的占卜",
+        "check_on": "enter",
+        "at": ["海濱公園"],
+        "when": "npcs.如月霧音.好感 >= 40 and player.魅力 >= 45",
+        "once": true,
+        "effects": {"npcs.如月霧音.心動度": 12},
+        "fact": "如月霧音看著海平線上的夕陽，輕聲對你說：「星象顯示，我命定之人就在身邊呢。」說完自己先害羞地低下頭。"
+    },
+    {
+        "name": "放學後的來訪",
+        "kind": "random",
+        "check_on": "slot",
+        "when": "'放學後' in time.crossed and location in ['主角房間', '圖書室']",
+        "chance": 50,
+        "once": false,
+        "cooldown": 2,
+        "effects": {"npcs.朝比奈陽菜.好感": 2},
+        "hint": "在房間或圖書室長時間讀書時，可能會有人來找",
+        "fact": "門口突然探進一顆綁著馬尾的腦袋——朝比奈陽菜晃著手裡的可麗餅，笑嘻嘻地說要拉你出去透透氣。"
+    },
+    {
+        "name": "深夜的訊息",
+        "check_on": "slot",
+        "when": "'夜晚' in time.crossed and npcs.白川詩織.好感 >= 30",
+        "once": true,
+        "effects": {"npcs.白川詩織.心動度": 5},
+        "fact": "手機螢幕亮起，是白川詩織傳來的訊息：「還在讀書嗎？別太晚睡喔。」後面跟著一個小小的晚安貼圖。"
+    },
+    {
+        "name": "千鶴的應援",
+        "check_on": "enter",
+        "at": ["星見商店街"],
+        "when": "max(max(npcs.白川詩織.好感, npcs.朝比奈陽菜.好感), max(npcs.九條朔夜.好感, npcs.如月霧音.好感)) >= 50",
+        "once": true,
+        "effects": {"inv.手作可麗餅": 1},
+        "fact": "葉山千鶴把一份可麗餅塞到你手裡，朝你眨眨眼：「聽說你最近和某人走得很近？這份算我請的，加油啊。」"
+    },
+    {
+        "name": "放學後的雨",
+        "when": "not flags.一起躲雨",
+        "weight": 2,
+        "effects": {"flags.一起躲雨": true},
+        "hint": "突然下起雨，主角和在場的人只能一起躲雨，製造一點獨處的機會",
+        "fact": "天空毫無預警地落下大雨，{player.name}只好躲到最近的屋簷下"
+    },
+    {
+        "name": "神祕的紙條",
+        "when": "not flags.神祕紙條",
+        "weight": 2,
+        "effects": {"flags.神祕紙條": true},
+        "hint": "主角在書包或鞋櫃裡發現一張沒有署名的紙條，不要說破是誰寫的",
+        "fact": "{player.name}在鞋櫃裡發現一張摺得整整齊齊的紙條，上面只寫著：「我一直記得那個約定。」"
     }
-  },
-  {
-    "name": "詩織的晨間問候",
-    "check_on": "enter",
-    "at": [
-      "星見學園教室"
-    ],
-    "when": "npcs.白川詩織.好感 >= 35 and time.slot_name == '上學日早上'",
-    "once": true,
-    "effects": {
-      "npcs.白川詩織.心動度": 10
-    },
-    "fact": "剛走進教室，白川詩織便紅著臉遞給你一條剛烤好的餅乾，小聲說這是做多了才順便帶給你的。"
-  },
-  {
-    "name": "陽菜的操場挑戰",
-    "check_on": "enter",
-    "at": [
-      "操場與社團大樓"
-    ],
-    "when": "npcs.朝比奈陽菜.好感 >= 35 and player.運動 >= 45",
-    "once": true,
-    "effects": {
-      "npcs.朝比奈陽菜.心動度": 12
-    },
-    "fact": "朝比奈陽菜看到你矯健的身手眼睛一亮，興奮地跑過來拉著你的袖子說想跟你一對一比試短跑！"
-  },
-  {
-    "name": "朔夜的畫冊秘密",
-    "check_on": "enter",
-    "at": [
-      "傳說之樹山丘"
-    ],
-    "when": "npcs.九條朔夜.好感 >= 40 and player.藝術 >= 45",
-    "once": true,
-    "effects": {
-      "npcs.九條朔夜.心動度": 12
-    },
-    "fact": "在銀杏樹下，九條朔夜破例把自己的素描本遞給你看——最後一頁畫的正是你在陽光下微笑的側臉。"
-  },
-  {
-    "name": "海風中的占卜",
-    "check_on": "enter",
-    "at": [
-      "海濱公園"
-    ],
-    "when": "npcs.如月霧音.好感 >= 40 and player.魅力 >= 45",
-    "once": true,
-    "effects": {
-      "npcs.如月霧音.心動度": 12
-    },
-    "fact": "如月霧音看著海平線上的夕陽，輕聲對你說：「星象顯示，我命定之人就在身邊呢。」說完自己先害羞地低下頭。"
-  },
-  {
-    "name": "放學後的來訪",
-    "kind": "random",
-    "check_on": "slot",
-    "when": "'放學後' in time.crossed and location in ['主角房間', '圖書室']",
-    "chance": 50,
-    "once": false,
-    "cooldown": 2,
-    "effects": {
-      "npcs.朝比奈陽菜.好感": 2
-    },
-    "hint": "在房間或圖書室長時間讀書時，可能會有人來找",
-    "fact": "門口突然探進一顆綁著馬尾的腦袋——朝比奈陽菜晃著手裡的可麗餅，笑嘻嘻地說要拉你出去透透氣。"
-  },
-  {
-    "name": "深夜的訊息",
-    "check_on": "slot",
-    "when": "'夜晚' in time.crossed and npcs.白川詩織.好感 >= 30",
-    "once": true,
-    "effects": {
-      "npcs.白川詩織.心動度": 5
-    },
-    "fact": "手機螢幕亮起，是白川詩織傳來的訊息：「還在讀書嗎？別太晚睡喔。」後面跟著一個小小的晚安貼圖。"
-  },
-  {
-    "name": "千鶴的應援",
-    "check_on": "enter",
-    "at": [
-      "星見商店街"
-    ],
-    "when": "max(max(npcs.白川詩織.好感, npcs.朝比奈陽菜.好感), max(npcs.九條朔夜.好感, npcs.如月霧音.好感)) >= 50",
-    "once": true,
-    "effects": {
-      "inv.手作可麗餅": 1
-    },
-    "fact": "葉山千鶴把一份可麗餅塞到你手裡，朝你眨眨眼：「聽說你最近和某人走得很近？這份算我請的，加油啊。」"
-  }
 ]

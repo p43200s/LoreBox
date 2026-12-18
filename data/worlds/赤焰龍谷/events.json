@@ -57,5 +57,22 @@
         "when": "npc.location == location and npc.信任 >= 35",
         "effects": {"inv.精靈護符": 1},
         "fact": "莉莉絲從頸間解下一枚刻著月紋的銀護符，塞進{player.name}手裡：「火焰會怕它的。收著吧，別讓我後悔。」"
+    },
+    {
+        "name": "斗篷客的視線",
+        "at": ["橡木酒館", "村莊廣場"],
+        "when": "not flags.見過斗篷客",
+        "weight": 3,
+        "effects": {"flags.見過斗篷客": true},
+        "hint": "有個披著斗篷的陌生人一直在暗處盯著主角，不要說破他的身分",
+        "fact": "角落裡一個披著灰斗篷的人一直盯著{player.name}，視線對上時，他壓低帽簷轉身離開"
+    },
+    {
+        "name": "地鳴",
+        "when": "not flags.地鳴",
+        "weight": 2,
+        "effects": {"flags.地鳴": true},
+        "hint": "火山方向傳來低沉的地鳴，人們開始不安",
+        "fact": "腳下的地面忽然輕輕震動，遠方燼滅火山的方向傳來一聲悶雷般的低鳴"
     }
 ]

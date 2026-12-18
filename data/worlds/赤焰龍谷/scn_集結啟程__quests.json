@@ -16,9 +16,7 @@
         "desc": "巴林抱怨酒館的麥酒淡得像水，想喝一口道地的矮人烈酒。霍格的店裡有賣。",
         "giver": "巴林",
         "start": false,
-        "stages": [
-            {"type": "deliver", "item": "矮人烈酒", "npc": "巴林"}
-        ],
+        "stages": [{"type": "deliver", "item": "矮人烈酒", "npc": "巴林"}],
         "deadline": {"time": 8},
         "fail_when": "not npcs.巴林.alive",
         "effects": {"inv.治療藥水": 1},
@@ -37,5 +35,26 @@
         ],
         "fail_when": "not npcs.巴林.alive",
         "fact": "{player.name}握住屠龍聖劍，劍身的破甲符文映著爐火微微發亮"
+    },
+    {
+        "name": "打聽龍的弱點",
+        "desc": "懸賞令底下有人用炭筆補了一行：「誰查得出那條龍的弱點，重賞。」——字跡和村長的一模一樣。",
+        "start": false,
+        "board": "巨龍懸賞令",
+        "stages": [
+            {"type": "talk", "npc": "莉莉絲", "text": "向精靈元素使莉莉絲打聽古龍的事"},
+            {"type": "talk", "npc": "霍格", "text": "聽聽前冒險者霍格怎麼說"}
+        ],
+        "effects": {"inv.金幣": 10},
+        "fact": "{player.name}把打聽到的消息寫在懸賞令背面，霍格從櫃檯下摸出十枚金幣：「村長交代的。」"
+    },
+    {
+        "name": "老水井的怪聲",
+        "desc": "佈告欄上的新告示：老水井這幾天夜裡會傳出怪聲，請人去北門哨站問問守衛有沒有看到什麼。",
+        "start": false,
+        "board": "佈告欄",
+        "stages": [{"type": "reach", "location": "北門哨站", "text": "到北門哨站問守衛"}],
+        "effects": {"inv.金幣": 5},
+        "fact": "守衛撓撓頭說只是野貓掉進井裡，硬塞了五枚金幣當跑腿費"
     }
 ]

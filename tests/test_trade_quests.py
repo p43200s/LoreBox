@@ -327,13 +327,15 @@ class SampleWorldContentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             quests.accept(self.scen, self.st, "巴林的酒")
         self.assertNotIn("龍鱗之劍", vis)                                        # 隱藏：拿到礦石前看不到
+        board = {o["id"]: o for o in quests.offers(self.scen, self.st)}          # 0.13.0：酒館的懸賞令是布告欄
+        self.assertEqual(board["打聽龍的弱點"]["where"], ["object:巨龍懸賞令"])
         self.go_forge()
         self.assertEqual(quests.where_offered(self.scen, self.st, drink), ["npc:巴林"])
         off = {o["id"]: o for o in quests.offers(self.scen, self.st)}
         self.assertEqual(off["巴林的酒"]["where"], ["npc:巴林"])
         self.assertFalse(off["巴林的酒"]["accepting"])
         quests.accept(self.scen, self.st, "巴林的酒")   # 接下中：任務面板列出（可以取消），offers 標 accepting
-        self.assertTrue(quests.offers(self.scen, self.st)[0]["accepting"])
+        self.assertTrue({o["id"]: o for o in quests.offers(self.scen, self.st)}["巴林的酒"]["accepting"])
         self.assertTrue({q["id"]: q for q in quests.visible(self.scen, self.st)}["巴林的酒"]["accepting"])
 
     def test_forge_shop_and_drink_quest(self):

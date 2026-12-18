@@ -2,7 +2,9 @@
     {
         "name": "邀請同行",
         "hint": "邀請在場、對自己有一定信任的夥伴同行（敵對陣營的人不會答應）",
-        "requires": "npc.stance != '敵對' and npc.信任 >= 20"
+        "requires": "npc.stance != '敵對' and npc.信任 >= 20",
+        "heavy": true,
+        "words": ["邀請", "同行", "加入", "一起去", "跟我走"]
     },
     {
         "name": "喝酒請客",
@@ -20,7 +22,9 @@
         "failure": {
             "effects": {"npc.信任": "4 if flags.今日請客 <= 2 else 0"},
             "fact": "{player.name}請{npc.name}喝酒，對方雖然收下了，但態度仍有些保留"
-        }
+        },
+        "heavy": true,
+        "words": ["請客", "請大家", "我請", "請你喝", "請他喝", "請她喝"]
     },
     {
         "name": "酒館歇息",
@@ -43,7 +47,9 @@
         "cost": {"inv.龍鱗礦石": -1},
         "effects": {"inv.屠龍聖劍": 1, "flags.擁有屠龍聖劍": true},
         "chronicle": true,
-        "fact": "巴林揮動戰鎚在藍火熔爐旁敲打數個時辰，終於為{player.name}鍛造出閃耀寒光的「屠龍聖劍」！"
+        "fact": "巴林揮動戰鎚在藍火熔爐旁敲打數個時辰，終於為{player.name}鍛造出閃耀寒光的「屠龍聖劍」！",
+        "heavy": true,
+        "words": ["鍛造", "打造", "鑄造"]
     },
     {
         "name": "請教劍術",
@@ -102,7 +108,9 @@
         "requires": "inv.金幣 >= 15",
         "cost": {"inv.金幣": -15},
         "effects": {"inv.聖水": 1},
-        "fact": "{player.name}向神殿捐獻了十五枚金幣，換得一瓶祝聖過的聖水"
+        "fact": "{player.name}向神殿捐獻了十五枚金幣，換得一瓶祝聖過的聖水",
+        "heavy": true,
+        "words": ["買", "購買"]
     },
     {
         "name": "祈求祝福",
@@ -142,7 +150,9 @@
         "requires": "npc.id == '伊格尼斯'",
         "effects": {"mode": {"enter": "龍巢決戰", "with": "npc"}},
         "chronicle": true,
-        "fact": "{player.name}直面如山嶽般的遠古紅龍伊格尼斯，生死決戰正式展開！"
+        "fact": "{player.name}直面如山嶽般的遠古紅龍伊格尼斯，生死決戰正式展開！",
+        "heavy": true,
+        "words": ["挑戰", "決戰", "攻擊", "討伐"]
     },
     {
         "name": "破甲斬擊",

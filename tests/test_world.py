@@ -121,10 +121,13 @@ def world_problems() -> list[str]:
          and s.characters["巴林"]["on_give"][0]["items"] == ["矮人烈酒"],
          "貨幣是金幣；巴林賣精鋼長劍（35－信任//10）、矮人圓盾、治療藥水，收到矮人烈酒加信任",
          "test_trade_quests SampleWorldContentTests")
-    need(lambda: [q["id"] for q in s.quests] == ["集結勇士", "巴林的酒", "龍鱗之劍"]
+    need(lambda: [q["id"] for q in s.quests][:3] == ["集結勇士", "巴林的酒", "龍鱗之劍"]
          and s.quests[1].get("start") is False and s.quests[1].get("giver") == "巴林" and s.quests[2].get("hidden"),
          "第一章任務：集結勇士（開局進行中）、巴林的酒（委託人巴林，start false）、龍鱗之劍（隱藏，拿到礦石才接下）",
          "test_trade_quests SampleWorldContentTests")
+    need(lambda: next(q for q in s.quests if q["id"] == "打聽龍的弱點").get("board") == "巨龍懸賞令"
+         and s.meta.get("skeleton") and len(s.meta["skeleton"]["acts"]) == 3,
+         "0.13.0：酒館的巨龍懸賞令是布告欄（打聽龍的弱點）；第一章有三幕的劇情骨架", "test_trade_quests SampleWorldContentTests")
     need(lambda: next(e for e in s.events if e["name"] == "夜半龍嘯").get("interrupt") is False
          and any(e["name"] == "莉莉絲的護符" for e in s.events) and s.items and "use" in next(
              it for it in s.items if it["id"] == "精靈護符"),
