@@ -67,7 +67,7 @@ class ServerTests(unittest.TestCase):
         game = ["turn", "reroll", "undo", "redo", "summon", "summon_cancel", "send_off", "send_off_cancel", "order",
                 "order_cancel", "quest_accept", "quest_accept_cancel", "quest_abandon", "quest_abandon_cancel", "create",
                 "created_remove", "card", "card_blank", "card_import", "export", "suggest", "generate", "load", "new",
-                "relay", "relay_reset", "heartbeat", "debug", "narration"]
+                "relay", "relay_reset", "heartbeat", "debug", "narration", "assist"]
         shop = ["workshop/refs_preview", "workshop/file", "workshop/create", "workshop/rename_id", "workshop/order",
                 "workshop/delete"]
         long = "長" * 5000

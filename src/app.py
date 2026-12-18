@@ -45,6 +45,8 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   GET  /api/saves | /api/scenarios | /api/current | /api/debug/prompt
   POST /api/delete_save {scenario, name}
   POST /api/heartbeat {client, page} | /api/bye {client} | /api/shutdown
+  POST /api/assist {op, scenario, kind, fields | texts, context, n}   工坊的 AI 輔助：fill → {values, notes}、
+                                      names → {names}、polish → {fixes: [{key, label, before, after, reason}]}
   POST /api/generate {kind, idea, context, scenario}   生成器（game_generate.KINDS）→ {kind, fields, notes}；scenario 省略時用目前遊戲的劇本
   POST /api/relay {text} | /api/relay_reset   手動拋接：貼回網頁版 AI 的回應（回合串流收到 relay 時）／下一回合送完整版
   POST /api/narrative/key {key}       連線 API 金鑰存到 data\\secrets.json（空字串＝清除），回傳同 GET /api/config
@@ -1554,7 +1556,7 @@ class Handler(BaseHTTPRequestHandler):
         app = self.app
         # 開新局、讀檔、刪存檔在沒有可玩的劇本時也能用；其他操作需要進行中的遊戲（沒有時回報原因）
         g = app._game if path in ("/api/new", "/api/load", "/api/delete_save", "/api/card_import",
-                                  "/api/generate") else app.game
+                                  "/api/generate", "/api/assist") else app.game
         if path in ("/api/undo", "/api/redo"):
             rec = g.undo() if path == "/api/undo" else g.redo()
             if rec is None:
@@ -1570,6 +1572,20 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 app.frozen = None
             return self.send_json(app.view())
+        if path == "/api/assist":   # 工坊的 AI 輔助（0.13.0）：補齊空白、亂數名稱、潤飾
+            if not app.ready:
+                return self.error(f"模型尚未就緒：{app.engine['message']}")
+            sid = str(body.get("scenario") or "")
+            if not sid:
+                return self.error("這個世界還沒有劇本：先新增一個劇本才能使用 AI")
+            scen = load_scenario(DATA, sid, strict=False)
+            app.freeze(g)
+            try:   # 取樣參數用各項輔助自己的（潤飾要穩定、取名要多樣）
+                return self.send_json(gen.assist(app.llm, scen, body))
+            except gen.GenerateError as e:
+                return self.error(str(e))
+            finally:
+                app.frozen = None
         if path == "/api/generate":
             if not app.ready:
                 return self.error(f"模型尚未就緒：{app.engine['message']}")

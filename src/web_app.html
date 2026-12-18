@@ -386,6 +386,8 @@
             <h2 id="doc-title"></h2>
             <div class="small"><span id="doc-path"></span> <span id="dirty" hidden>・存檔中…</span></div>
           </div>
+          <button type="button" id="btn-ai-fill" class="ai-tool" title="請 AI 補上這個表單空白的欄位（數值參考同一個世界同類資料的範圍）；先預覽，勾選後才寫入，可以撤銷">AI 補齊空白</button>
+          <button type="button" id="btn-ai-polish" class="ai-tool" title="請 AI 檢查風格不符的詞彙、錯字、簡體字；逐條對照，勾選後才寫入，可以撤銷">AI 潤飾</button>
           <button type="button" id="btn-json" class="adv" title="進階：直接編輯整個檔案的 JSON（表單沒有的欄位在這裡改）">{ } JSON</button>
           <span id="doc-msg" class="small"></span>
           <button type="button" id="btn-undo" title="撤銷（Ctrl+Z）">↶ 撤銷</button>
@@ -431,6 +433,15 @@
     <textarea id="ai-preview" rows="10" placeholder="AI 草稿會出現在這裡，套用前可以修改"></textarea>
     <p id="ai-note" class="small"></p>
     <div class="btns"><button type="button" id="ai-close">關閉</button><button type="button" id="ai-apply" class="primary" disabled>套用</button></div>
+  </dialog>
+
+  <!-- AI 補齊空白、潤飾（0.13.0）：逐條預覽，勾選的才寫入（走一般的修改與撤銷） -->
+  <dialog id="dlg-assist" class="long">
+    <h3 id="assist-title">AI 輔助</h3>
+    <p id="assist-note" class="small"></p>
+    <label class="inline small"><input type="checkbox" id="assist-all" checked> 全選</label>
+    <div id="assist-list"></div>
+    <div class="btns"><button type="button" id="assist-close">關閉</button><button type="button" id="assist-apply" class="primary" disabled>套用勾選的</button></div>
   </dialog>
 
   <!-- 條件產生器 -->

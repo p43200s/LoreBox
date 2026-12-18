@@ -514,3 +514,43 @@ class HeavyIntentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkshopAssistTests(unittest.TestCase):
+    """0.13.0 工坊的 AI 輔助：補齊空白（數值夾在範圍內、選項要在清單裡）、亂數名稱（不重複）、潤飾（只留真的有改的）。"""
+
+    def setUp(self):
+        self.scen = load_scenario(_paths.DATA, SID)
+
+    def test_fill_blanks(self):
+        import game_generate as gen
+        fields = [{"key": "brief", "label": "一行簡介", "type": "text"},
+                  {"key": "attrs.力量", "label": "力量", "type": "int", "min": 20, "max": 80},
+                  {"key": "on_defeat", "label": "戰敗時", "type": "choice", "options": [["flee", "逃走"], ["captured", "被俘"]]},
+                  {"key": "agenda.want", "label": "想要", "type": "long"},
+                  {"key": "壞的", "type": "不認得"}]
+        llm = FakeLLM({"brief": "沉默的獵人", "attrs.力量": 999, "on_defeat": "die", "agenda.want": ""})
+        out = gen.fill_blanks(llm, self.scen, "人物", fields, "名稱：獵人")
+        self.assertEqual(out["values"], {"brief": "沉默的獵人", "attrs.力量": 80})   # 夾在範圍內；不在清單的選項、空字串丟掉
+        schema = llm.calls[0]["schema"]
+        self.assertEqual(schema["properties"]["on_defeat"]["enum"], ["flee", "captured"])
+        self.assertNotIn("壞的", schema["properties"])
+        self.assertIn("參考範圍 20～80", llm.calls[0]["msgs"][1]["content"])
+        with self.assertRaises(gen.GenerateError):
+            gen.fill_blanks(FakeLLM(), self.scen, "人物", [])
+        with self.assertRaises(gen.GenerateError):
+            gen.fill_blanks(None, self.scen, "人物", fields)
+
+    def test_names_and_polish(self):
+        import game_generate as gen
+        llm = FakeLLM({"names": ["巴林", "灰燼行者", "灰燼行者", "霜語"]})
+        self.assertEqual(gen.random_names(llm, self.scen, "人物", 4)["names"], ["灰燼行者", "霜語"])   # 已經有的名稱、重複的拿掉
+        texts = {"desc": {"label": "描述", "text": "他拿起手機看了看时间。"}, "brief": {"label": "簡介", "text": "老鐵匠"}}
+        llm = FakeLLM({"fixes": [{"key": "desc", "after": "他抬頭看了看天色。", "reason": "現代用語、簡體字"},
+                                 {"key": "brief", "after": "老鐵匠", "reason": "沒改"},
+                                 {"key": "不存在", "after": "x", "reason": ""}]})
+        out = gen.polish(llm, self.scen, "人物", texts)
+        self.assertEqual([(f["key"], f["before"], f["after"]) for f in out["fixes"]],
+                         [("desc", "他拿起手機看了看时间。", "他抬頭看了看天色。")])
+        with self.assertRaises(gen.GenerateError):
+            gen.assist(llm, self.scen, {"op": "不認得"})

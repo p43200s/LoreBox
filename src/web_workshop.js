@@ -620,6 +620,7 @@ const Forms = (() => {
     done.type = "button";
     done.onclick = () => dlg.close();
     const btns = el("div", "btns");
+    if (tabs && hooks.formTools) btns.append(...hooks.formTools(() => form.node, () => title));   // 人物的詳細資料：AI 補齊、潤飾
     btns.append(done);
     const h = el("h3", null, title);
     dlg.append(h);
@@ -736,6 +737,7 @@ const Forms = (() => {
       if (kind && hooks.names) label.append(" ", hooks.names(() => input, kind));
       if (kind === "expr" && hooks.cond && !f.readonly && /(^|\.)(when|requires|fail_when)$/.test(f.key || "")) label.append(" ", hooks.cond(() => input));
       if (f.ai && hooks.ai && !f.readonly) label.append(" ", hooks.ai(() => input, f));
+      if (f.key === "name" && hooks.dice && !f.readonly && (f.type || "text") === "text") label.append(" ", hooks.dice(() => input));
       row.append(label);
       if (wide) {
         const t = (f.type === "table" ? table : stances)(f, work, changed);
@@ -2036,6 +2038,216 @@ const AIHelp = (() => {
 })();
 Forms.hooks.ai = AIHelp.button;
 
+// === AI 補齊空白、潤飾、亂數名稱（0.13.0）：都先預覽，勾選後才寫進欄位（觸發一般的修改，存檔時記成一步撤銷） ===
+
+const AITools = (() => {
+  const el = LB.el;
+  let rows = [];        // 預覽的每一條：{input, after（輸入框）, check}
+  const SKIP = /(^|\.)(id|when|requires|fail_when|until|exit_when)$/;   // ID 與運算式不交給 AI
+
+  // 表單裡可以填的欄位（不含表格裡的格子）：{input, key, label, kind}
+  function fieldsOf(form) {
+    const out = [];
+    for (const row of form.querySelectorAll(".field[data-fp]")) {
+      if (row.parentElement.closest(".field")) continue;   // 表格、子表單裡的格子
+      const input = row.querySelector(":scope > input, :scope > textarea, :scope > select");
+      if (!input || !input.name || input.disabled || input.readOnly || input.type === "checkbox") continue;
+      if (SKIP.test(input.name) || input.classList.contains("mono")) continue;
+      const label = row.querySelector(":scope > label")?.firstChild?.textContent?.trim() || input.name;
+      const kind = input.tagName === "TEXTAREA" ? "long" : input.tagName === "SELECT" ? "choice" : input.type === "number" ? "int" : "text";
+      out.push({ input, key: input.name, label, kind });
+    }
+    return out;
+  }
+
+  // 參考範圍：同一份清單（或角色表）裡同一個欄位的數值，夾在世界設定的上下限之內
+  function rangeFor(key) {
+    const d = S.doc;
+    const pool = d?.kind === "list" && Array.isArray(d.work) ? d.work : d?.kind === "charsheet" ? d.work.chars || [] : [];
+    const vals = pool.map((x) => Forms.getPath(x?.data ?? x, key)).filter((v) => typeof v === "number");
+    let lo = vals.length ? Math.min(...vals) : undefined, hi = vals.length ? Math.max(...vals) : undefined;
+    const m = /^(attrs|skills|status)\.(.+)$/.exec(key);
+    const sd = m && (S.worldData?.sheet?.[m[1]] || []).find((x) => x && (x.id || makeId(x.name)) === m[2]);
+    if (sd && typeof sd.min === "number") lo = lo === undefined ? sd.min : Math.max(lo, sd.min);
+    if (sd && typeof sd.max === "number") hi = hi === undefined ? sd.max : Math.min(hi, sd.max);
+    return { min: lo, max: hi };
+  }
+
+  // 給 AI 的參考：這個表單已經寫好的文字
+  const contextOf = (fields) => fields.filter((x) => x.input.value.trim() && x.kind !== "choice")
+    .map((x) => `${x.label}：${x.input.value.trim()}`).join("\n").slice(0, 1500);
+
+  function show(title, note) {
+    $("#assist-title").textContent = title;
+    $("#assist-note").textContent = note;
+    $("#assist-list").replaceChildren();
+    $("#assist-apply").disabled = true;
+    rows = [];
+    $("#dlg-assist").showModal();
+  }
+
+  function list(items) {   // items：[{input, label, before, after, reason}]
+    rows = items.map((x) => {
+      const box = el("div", "assist-row");
+      const check = el("input");
+      check.type = "checkbox";
+      check.checked = true;
+      const head = el("label", "assist-head");
+      head.append(check, el("b", null, x.label));
+      if (x.reason) head.append(el("small", null, "　" + x.reason));
+      box.append(head);
+      if (x.before) box.append(el("div", "small assist-before", x.before));
+      let after;
+      if (x.input.tagName === "SELECT") {
+        after = x.input.cloneNode(true);
+        after.removeAttribute("name");
+        after.value = x.after;
+      } else {
+        after = el(x.input.tagName === "TEXTAREA" || String(x.after).length > 40 ? "textarea" : "input");
+        if (after.tagName === "TEXTAREA") after.rows = Math.min(6, Math.max(2, Math.ceil(String(x.after).length / 50)));
+        after.value = x.after;
+      }
+      after.className = "assist-after";
+      box.append(after);
+      $("#assist-list").append(box);
+      return { input: x.input, after, check };
+    });
+    $("#assist-apply").disabled = !rows.length;
+    $("#assist-all").checked = true;
+  }
+
+  async function run(op, getForm, getTitle) {
+    const form = getForm();
+    const fields = form ? fieldsOf(form) : [];
+    const title = getTitle();
+    const sid = AIHelp.scenarioId();
+    if (op === "fill") {
+      const blank = fields.filter((x) => x.input.value === "");
+      show(`AI 補齊空白：${title}`, "");
+      if (!blank.length) return ($("#assist-note").textContent = "這個表單沒有可以補的空白欄位（ID、運算式不交給 AI；角色表請在人物的「詳細」裡使用）。");
+      if (!sid) return ($("#assist-note").textContent = "這個世界還沒有劇本：先新增一個劇本才能使用 AI。");
+      const spec = blank.map((x) => {
+        const f = { key: x.key, label: x.label, type: x.kind };
+        if (x.kind === "choice") f.options = [...x.input.options].filter((o) => o.value !== "").map((o) => [o.value, o.textContent]);
+        if (x.kind === "int") Object.assign(f, rangeFor(x.key), x.input.placeholder ? { hint: `預設 ${x.input.placeholder}` } : {});
+        return f;
+      }).filter((f) => f.type !== "choice" || f.options.length);
+      $("#assist-note").textContent = `AI 正在補 ${spec.length} 個欄位…（要等模型就緒）`;
+      try {
+        const r = await api("/api/assist", { op: "fill", scenario: sid, kind: title, fields: spec, context: contextOf(fields) });
+        const items = blank.filter((x) => r.values[x.key] !== undefined).map((x) => ({ input: x.input, label: x.label, after: String(r.values[x.key]) }));
+        list(items);
+        $("#assist-note").textContent = items.length ? "勾選要套用的欄位（可以先在框裡修改）。" + (r.notes?.length ? `（${r.notes.join("；")}）` : "")
+          : "AI 沒有補上任何欄位，再試一次。";
+      } catch (e) {
+        $("#assist-note").textContent = e.message;
+      }
+    } else {
+      const texts = fields.filter((x) => (x.kind === "text" || x.kind === "long") && x.input.value.trim().length >= 2);
+      show(`AI 潤飾：${title}`, "");
+      if (!texts.length) return ($("#assist-note").textContent = "這個表單沒有可以潤飾的文字。");
+      if (!sid) return ($("#assist-note").textContent = "這個世界還沒有劇本：先新增一個劇本才能使用 AI。");
+      $("#assist-note").textContent = `AI 正在檢查 ${texts.length} 段文字…（要等模型就緒）`;
+      try {
+        const body = Object.fromEntries(texts.map((x) => [x.key, { label: x.label, text: x.input.value }]));
+        const r = await api("/api/assist", { op: "polish", scenario: sid, kind: title, texts: body });
+        const by = Object.fromEntries(texts.map((x) => [x.key, x]));
+        list(r.fixes.filter((f) => by[f.key]).map((f) => ({ input: by[f.key].input, label: f.label, before: f.before, after: f.after, reason: f.reason })));
+        $("#assist-note").textContent = rows.length ? "上面淡色是原文，框裡是建議的寫法；勾選要套用的。" : "沒有需要修改的地方。";
+      } catch (e) {
+        $("#assist-note").textContent = e.message;
+      }
+    }
+  }
+
+  function apply() {
+    for (const r of rows) {
+      if (!r.check.checked || r.after.value === r.input.value) continue;
+      r.input.value = r.after.value;
+      r.input.dispatchEvent(new Event("input", { bubbles: true }));
+      r.input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    $("#dlg-assist").close();
+  }
+
+  // 子視窗（人物的詳細資料）用的兩個按鈕
+  function tools(getForm, getTitle) {
+    return [["fill", "AI 補齊空白"], ["polish", "AI 潤飾"]].map(([op, label]) => {
+      const b = el("button", "ai-tool", label);
+      b.type = "button";
+      b.dataset.op = op;
+      b.onclick = () => run(op, getForm, getTitle);
+      return b;
+    });
+  }
+
+  // 名稱欄位旁的骰子：依世界風格給 5 個名稱，點一個寫進欄位
+  function dice(getInput) {
+    const b = el("button", "mini dice-btn", "🎲");
+    b.type = "button";
+    b.title = "請 AI 依世界風格想 5 個名稱";
+    b.onclick = async () => {
+      const input = getInput();
+      const row = input?.closest(".field");
+      if (!row) return;
+      row.querySelector(".dice-list")?.remove();
+      const box = el("div", "dice-list small", "AI 正在想名稱…");
+      row.append(box);
+      const sid = AIHelp.scenarioId();
+      if (!sid) { box.textContent = "這個世界還沒有劇本：先新增一個劇本才能使用 AI。"; return; }
+      const form = row.closest(".form");
+      try {
+        const r = await api("/api/assist", { op: "names", scenario: sid, kind: $("#doc-title").textContent || "", n: 5,
+          context: form ? contextOf(fieldsOf(form)) : "" });
+        box.replaceChildren(...r.names.map((n) => {
+          const c = el("button", "chip", n);
+          c.type = "button";
+          c.onclick = () => { input.value = n; input.dispatchEvent(new Event("input", { bubbles: true })); box.remove(); };
+          return c;
+        }), Object.assign(el("button", "mini", "✕"), { type: "button", title: "關閉", onclick: () => box.remove() }));
+      } catch (e) {
+        box.textContent = e.message;
+      }
+    };
+    return b;
+  }
+
+  // 目前編輯區的表單：清單是右邊那一筆的表單，其他是整份表單（角色表沒有，請在「詳細」裡用）
+  const docForm = () => $("#doc-body .itemform > .form") || $("#doc-body > .form");
+
+  // 沒有能用 JSON 的 AI 時按鈕停用並說明原因（無 AI、手動拋接、模型還沒載入）；最多 5 秒查一次
+  let checked = 0, why = "";
+  async function refresh() {
+    if (Date.now() - checked > 5000) {
+      checked = Date.now();
+      try {
+        const e = (await api("/api/current")).engine || {};
+        why = e.state !== "ready" ? `AI 還沒就緒：${e.message || e.state}`
+          : e.source === "manual" ? "手動拋接不能使用工坊的 AI 輔助（需要本機模型或連線 API）" : "";
+      } catch (err) {
+        why = err.message;
+      }
+    }
+    root.classList.toggle("no-ai", !!why);
+    for (const b of root.querySelectorAll(".ai-tool")) {
+      b.disabled = !!why;
+      b.title = why || b.dataset.title || (b.dataset.title = b.title);
+    }
+  }
+
+  function bind() {
+    $("#btn-ai-fill").onclick = () => run("fill", docForm, () => $("#doc-title").textContent);
+    $("#btn-ai-polish").onclick = () => run("polish", docForm, () => $("#doc-title").textContent);
+    $("#assist-apply").onclick = apply;
+    $("#assist-close").onclick = () => $("#dlg-assist").close();
+    $("#assist-all").onchange = () => { for (const r of rows) r.check.checked = $("#assist-all").checked; };
+  }
+
+  return { bind, tools, dice, fieldsOf, refresh };
+})();
+Forms.hooks.formTools = AITools.tools;
+Forms.hooks.dice = AITools.dice;
+
 // === 條件產生器：常用的條件用下拉組合，轉成運算式；看得懂的運算式可以切回下拉，看不懂的維持文字 ===
 
 const CondHelp = (() => {
@@ -2698,6 +2910,8 @@ function render() {
   $("#btn-rename").hidden = !d.entity;
   // 角色表是很多個檔案、連接圖只有位置：都不提供 JSON 模式
   $("#btn-json").hidden = d.kind === "charsheet" || d.kind === "map";
+  for (const id of ["#btn-ai-fill", "#btn-ai-polish"]) $(id).hidden = S.mode === "json" || d.kind === "charsheet" || d.kind === "map";
+  AITools.refresh();
   if ($("#btn-json").hidden) S.mode = "form";
   $("#btn-json").classList.toggle("active", S.mode === "json");
   const body = $("#doc-body");
@@ -3581,7 +3795,8 @@ async function reopen(d, seq, patch = {}) {
   const here = () => seq === openSeq && S.view === "edit" && S.world === d.world && S.tab === d.tab;
   if (!here()) return;   // 已經回到首頁或換了世界
   await loadWorlds();
-  if (here()) await openDoc({ ...d, ...patch, work: null });
+  // 讀世界的期間世界被刪除（另一個分頁、測試的清理）時不重開
+  if (here() && S.worlds.some((w) => w.id === d.world)) await openDoc({ ...d, ...patch, work: null });
 }
 
 // 物品表格的 ✕（0.12.0）：有名稱或 ID 的物品先存檔，再選擇怎麼處理用到它的地方；刪好後重新讀取這份清單。
@@ -3799,6 +4014,7 @@ function showValidation(v) {
 
 function bind() {
   AIHelp.bind();
+  AITools.bind();
   CondHelp.bind();
   $("#btn-import-world").onclick = importWorld;
   $("#btn-undo").onclick = () => step(-1);

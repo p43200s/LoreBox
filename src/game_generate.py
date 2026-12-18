@@ -1,14 +1,17 @@
 """生成器（核心目標 ③④）：AI 新增事物、自創主角人設、工坊輔助共用。
 
-AI 只輸出受 JSON Schema 限制的「文字欄位」與「清單選項」，數值一律不經 AI（來自世界的範本或創作者）。
+AI 只輸出受 JSON Schema 限制的「文字欄位」與「清單選項」，遊玩時的數值一律不經 AI（來自世界的範本或創作者）；
+唯一的例外是工坊的「補齊空白」：數值由創作者預覽、勾選後才寫進世界。
 回應格式不對時只取解析得出來的欄位，其餘記在 notes 提示（clean_fields）。
 
-兩種用法：
+三種用法：
 1. generate(llm, scen, kind, idea, ...)：依類別產生一筆草稿（工坊各分頁、開新局的「AI 人設」）。
    類別見 KINDS：character／persona（人物、主角人設）、item、location、quest、setting（世界觀）、
    opening（劇本開場白）、hint（事件的劇情方向）、keyword（關鍵字條目）、locations（從一句概念生成一組地點與出口）。
 2. 回合後整理（build_aftermath_request）：說書人寫完後一次 JSON 呼叫，同時產生劇情建議（可關）與
    本回合新出現的具名人物、物品、地點、委託，交給 game_create.create_entity 建檔（不增加呼叫次數）。
+3. 工坊的 AI 輔助（0.13.0）：fill_blanks（只填空白的欄位，數值夾在參考範圍內）、random_names（依世界風格給幾個名稱）、
+   polish（風格不符、錯字、簡體字的逐條修正）。都只回傳草稿，由工坊預覽、勾選後才寫入。
 """
 import game_create as create
 from game_prompts import action_lines, intent_id, other_action_id
@@ -147,6 +150,18 @@ def _clean(spec: dict, v):
         return v[:spec.get("maxLength", 10_000)], True
     if t == "boolean":
         return (v, True) if isinstance(v, bool) else (None, False)
+    if t == "integer":
+        if isinstance(v, bool):
+            return None, False
+        try:
+            n = round(float(v))
+        except (TypeError, ValueError):
+            return None, False
+        if spec.get("minimum") is not None:
+            n = max(spec["minimum"], n)
+        if spec.get("maximum") is not None:
+            n = min(spec["maximum"], n)
+        return n, True
     if t == "array":
         if not isinstance(v, list):
             return None, False
@@ -172,6 +187,150 @@ def generate(llm, scen: Scenario, kind: str, idea: str = "", context: str = "", 
     if not fields:
         raise GenerateError("AI 的回應沒有可用的內容：" + "；".join(notes))
     return {"kind": kind, "fields": fields, "notes": notes}
+
+
+# === 工坊的 AI 輔助（0.13.0） ===
+
+ASSIST_OPS = ("fill", "names", "polish")
+FILL_TYPES = ("text", "long", "int", "bool", "choice")
+FILL_MAX = 40      # 一次最多補幾個欄位
+POLISH_MAX = 30    # 一次最多檢查幾段文字
+
+
+def _assist_system(scen: Scenario, kind: str, task: str) -> str:
+    return (f"你是互動小說世界的創作助手，正在協助創作者編輯「{kind or '世界資料'}」，只輸出 JSON。\n\n"
+            f"【世界觀】\n{scen.meta.get('setting', '')[:1500]}\n\n"
+            f"【工作】{task}\n"
+            "【要求】使用繁體中文（台灣用語）；內容符合世界觀的時代與風格；不要使用遊戲系統用語。")
+
+
+def _need_json(llm) -> None:
+    import eng_narrative as nar
+    if not nar.can_json(llm):
+        raise GenerateError("目前的敘事來源不能使用 AI 輔助（需要本機模型或連線 API）")
+
+
+def fill_schema(fields: list) -> tuple[dict, list[str], dict]:
+    """fill_blanks 的 Schema 與給模型的欄位說明。fields：[{key, label, type, options?, min?, max?, hint?}]
+    （type 是 FILL_TYPES）。回傳 (schema, 說明行, key→欄位)。"""
+    props, lines, by_key = {}, [], {}
+    for f in fields if isinstance(fields, list) else []:
+        if not isinstance(f, dict) or not isinstance(f.get("key"), str) or f.get("type") not in FILL_TYPES:
+            continue
+        key, t = f["key"][:80], f["type"]
+        label = str(f.get("label") or key)[:40]
+        if key in props or len(props) >= FILL_MAX:
+            continue
+        note = ""
+        if t == "int":
+            spec = {"type": "integer"}
+            lo, hi = f.get("min"), f.get("max")
+            if isinstance(lo, (int, float)) and not isinstance(lo, bool):
+                spec["minimum"] = int(lo)
+            if isinstance(hi, (int, float)) and not isinstance(hi, bool):
+                spec["maximum"] = int(hi)
+            if "minimum" in spec and "maximum" in spec and spec["minimum"] > spec["maximum"]:
+                spec["minimum"], spec["maximum"] = spec["maximum"], spec["minimum"]
+            note = (f"整數，參考範圍 {spec.get('minimum', '?')}～{spec.get('maximum', '?')}"
+                    if "minimum" in spec or "maximum" in spec else "整數")
+        elif t == "bool":
+            spec, note = {"type": "boolean"}, "true 或 false"
+        elif t == "choice":
+            opts = [o for o in f.get("options") or [] if isinstance(o, list) and len(o) == 2]
+            if not opts:
+                continue
+            spec = {"type": "string", "enum": [str(o[0]) for o in opts]}
+            note = "從這些選一個：" + "、".join(f"{o[0]}（{o[1]}）" if str(o[0]) != str(o[1]) else str(o[0]) for o in opts[:30])
+        elif t == "long":
+            spec, note = {"type": "string", "maxLength": 400}, "一兩句到一小段"
+        else:
+            spec, note = {"type": "string", "maxLength": 60}, "簡短"
+        hint = str(f.get("hint") or "")[:80]
+        props[key] = spec
+        by_key[key] = f
+        lines.append(f"- {key}（{label}）：{note}" + (f"；{hint}" if hint else ""))
+    return {"type": "object", "properties": props, "required": list(props)}, lines, by_key
+
+
+def fill_blanks(llm, scen: Scenario, kind: str, fields: list, context: str = "", sampling: dict | None = None) -> dict:
+    """只補空白的欄位：{"values": {key: 值}, "notes"}。數值夾在參考範圍內（同一個世界同類資料的範圍）。"""
+    _need_json(llm)
+    schema, lines, _ = fill_schema(fields)
+    if not lines:
+        raise GenerateError("沒有可以補的空白欄位")
+    system = _assist_system(scen, kind, "補上創作者還沒填的欄位，和已經寫好的內容一致；數值要在參考範圍內。")
+    user = (f"【已經寫好的內容】\n{context[:1500] or '（無）'}\n\n【要補的欄位】\n" + "\n".join(lines)
+            + f"\n\n【已經有的名稱（不要重複）】{'、'.join(sorted(create._all_names(scen))[:80]) or '（無）'}")
+    raw = llm.complete_json([{"role": "system", "content": system}, {"role": "user", "content": user}], schema,
+                            sampling or {"temperature": 0.7, "max_tokens": 1500})
+    values, notes = clean_fields(schema, raw)
+    values = {k: v for k, v in values.items() if v != ""}
+    if not values:
+        raise GenerateError("AI 的回應沒有可用的內容：" + "；".join(notes))
+    return {"values": values, "notes": notes}
+
+
+def random_names(llm, scen: Scenario, kind: str, n: int = 5, context: str = "", sampling: dict | None = None) -> dict:
+    """依世界風格給 n 個名稱候選（不和已經有的名稱重複）：{"names": [...]}。"""
+    _need_json(llm)
+    n = max(1, min(int(n or 5), 10))
+    schema = {"type": "object", "properties": {"names": {"type": "array", "items": NAME, "minItems": n, "maxItems": n}},
+              "required": ["names"]}
+    have = create._all_names(scen)
+    system = _assist_system(scen, kind, f"替這個{kind or '事物'}想 {n} 個名稱，風格各不相同但都符合世界觀。")
+    user = (f"【參考】{context[:600] or '（無）'}\n"
+            f"【已經有的名稱（不要重複）】{'、'.join(sorted(have)[:80]) or '（無）'}")
+    raw = llm.complete_json([{"role": "system", "content": system}, {"role": "user", "content": user}], schema,
+                            sampling or {"temperature": 1.0, "max_tokens": 300})
+    clean, notes = clean_fields(schema, raw)
+    names = list(dict.fromkeys(x for x in clean.get("names", []) if x and x not in have))
+    if not names:
+        raise GenerateError("AI 沒有給出可用的名稱：" + "；".join(notes))
+    return {"names": names}
+
+
+def polish(llm, scen: Scenario, kind: str, texts: dict, sampling: dict | None = None) -> dict:
+    """潤飾與修正詞彙：texts {key: {label, text}} → {"fixes": [{key, label, before, after, reason}]}。
+    只回報需要改的地方（風格不符的詞彙、錯字、簡體字、不通順）；沒有要改的時是空清單。"""
+    _need_json(llm)
+    items = {k[:80]: v for k, v in (texts.items() if isinstance(texts, dict) else [])
+             if isinstance(v, dict) and isinstance(v.get("text"), str) and v["text"].strip()}
+    items = dict(list(items.items())[:POLISH_MAX])
+    if not items:
+        raise GenerateError("沒有可以潤飾的文字")
+    fix = {"type": "object", "properties": {"key": {"type": "string", "enum": list(items)}, "after": LONG,
+                                            "reason": {"type": "string", "maxLength": 60}},
+           "required": ["key", "after", "reason"]}
+    schema = {"type": "object", "properties": {"fixes": {"type": "array", "items": fix, "maxItems": len(items)}},
+              "required": ["fixes"]}
+    system = _assist_system(scen, kind, "檢查下列文字：和世界觀不符的詞彙（例如古代世界出現現代用語）、錯字、簡體字、"
+                                        "不通順的句子。只列需要修改的欄位，after 是改好的整段文字，reason 簡短說明改了什麼；"
+                                        "沒有問題的欄位不要列。不要改變原意，也不要加長。")
+    user = "\n\n".join(f"【{k}（{v.get('label') or k}）】\n{v['text'][:1200]}" for k, v in items.items())
+    raw = llm.complete_json([{"role": "system", "content": system}, {"role": "user", "content": user}], schema,
+                            sampling or {"temperature": 0.3, "max_tokens": 2000})
+    clean, notes = clean_fields(schema, raw)
+    out, seen = [], set()
+    for x in clean.get("fixes", []):
+        k, after = x.get("key"), (x.get("after") or "").strip()
+        if k in items and k not in seen and after and after != items[k]["text"].strip():
+            seen.add(k)
+            out.append({"key": k, "label": items[k].get("label") or k, "before": items[k]["text"], "after": after,
+                        "reason": x.get("reason", "")})
+    return {"fixes": out, "notes": notes}
+
+
+def assist(llm, scen: Scenario, body: dict, sampling: dict | None = None) -> dict:
+    """工坊 AI 輔助的入口（/api/assist）：body {op, kind, fields | texts, context, n}。"""
+    op, kind = body.get("op"), str(body.get("kind") or "")[:20]
+    if op == "fill":
+        return fill_blanks(llm, scen, kind, body.get("fields"), str(body.get("context") or ""), sampling)
+    if op == "names":
+        n = body.get("n") if isinstance(body.get("n"), int) and not isinstance(body.get("n"), bool) else 5
+        return random_names(llm, scen, kind, n, str(body.get("context") or ""), sampling)
+    if op == "polish":
+        return polish(llm, scen, kind, body.get("texts"), sampling)
+    raise GenerateError(f"不認得的輔助「{op}」（{'、'.join(ASSIST_OPS)}）")
 
 
 # === 回合後整理（劇情建議＋新事物偵測） ===

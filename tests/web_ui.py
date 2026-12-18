@@ -795,6 +795,10 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(p.js("[...document.querySelectorAll('#scr-workshop #tabs .tab-group')].map(g => g.dataset.group).join()"),
                          "world,content,play,scenario")
         self.assertEqual(p.js("document.querySelectorAll('#scr-workshop #tabs .tab.invalid').length"), 0)
+        # 0.13.0：工坊的 AI 輔助在沒有 AI 時停用並說明原因，名稱旁的骰子不顯示
+        p.wait("document.querySelector('#scr-workshop #btn-ai-fill').disabled", 10)
+        self.assertIn("AI 還沒就緒", p.js("document.querySelector('#scr-workshop #btn-ai-polish').title"))
+        self.assertTrue(p.js("document.querySelector('#scr-workshop').classList.contains('no-ai')"))
         # 逐一打開每個分頁；有清單的分頁（角色、地點、劇本）再逐一打開左邊的每一項。表單都要畫得出來、沒有錯誤
         opened = 0
         for tab in tabs:
@@ -1057,7 +1061,7 @@ class WebUITests(unittest.TestCase):
         p.js("window.prompt = () => '冰錐術'")
         p.click("#scr-workshop dialog.sub[open] .multi button.add")
         p.wait(f"[...{w}.querySelectorAll('dialog.sub[open] .multi input:checked')].some(c => c.value === '冰錐術')", 5)
-        p.click("#scr-workshop dialog.sub[open] .btns button")
+        p.click("#scr-workshop dialog.sub[open] .btns button.primary")
         wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("moves") == ["火球術", "杖擊", "冰錐術"], "新增招式")
         self.assertIn("冰錐術", [m["name"] for m in json.loads(appinfo.read_text(wdir / "moves.json"))])
         # 欄位預設：「戰鬥」只留陣營、狀態與戰鬥欄；換回「全部欄位」（瀏覽器記住選擇）
@@ -1076,7 +1080,7 @@ class WebUITests(unittest.TestCase):
         p.click(f"#scr-workshop dialog.sub[open] .sub-tabs .chip[data-tab=\"{tabs.index('戰鬥')}\"]")
         self.assertTrue(p.js(f"!!{w}.querySelector('dialog.sub[open] [data-fp=\"moves\"]').offsetParent"))
         p.screenshot(SHOTS / "09_character_detail.png")
-        p.click("#scr-workshop dialog.sub[open] .btns button")
+        p.click("#scr-workshop dialog.sub[open] .btns button.primary")
         wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("brief") == "詳細資料改的簡介", "詳細資料")
         p.wait(f"{w}.querySelector('td[data-fp=\"chars.{i}.brief\"] input').value === '詳細資料改的簡介'", 5)
         p.screenshot(SHOTS / "09_characters.png")
