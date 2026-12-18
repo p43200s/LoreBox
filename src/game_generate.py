@@ -66,8 +66,6 @@ def entity_schema(scen: Scenario, kind: str, menu: dict | None = None) -> dict:
             props["giver"] = {"type": "string", "enum": ["", *menu.get("present", [])]}
             props["stage_type"] = {"type": "string", "enum": list(QUEST_STAGE_TYPES)}
             props["stage_target"] = {"type": "string", "enum": targets}
-            if menu.get("rewards"):
-                props["reward"] = {"type": "string", "enum": ["", *menu["rewards"]]}
     elif kind == "setting":
         props = {"setting": LONG}
     elif kind == "opening":
@@ -193,13 +191,68 @@ def aftermath_menu(scen: Scenario, state: dict) -> dict:
     return menu
 
 
+def _novel_parts(scen: Scenario, state: dict, agendas: list[str]) -> tuple[dict, list[str], str]:
+    """回合後整理的小說系統部分（0.13.0）：伏筆的新增與推進、幕次是否完成、AI 補的人物動機。
+    回傳 (schema 的 properties, 要做的事, user 訊息的補充)。"""
+    import game_hooks as hooks
+    import game_skeleton as skeleton
+    props, rules = {}, []
+    block = hooks.add_block(state, state["turn"])
+    if block:
+        props["new_hook"] = {"type": "string", "maxLength": 0}
+        rules.append("new_hook：給空字串（" + ("伏筆池已滿" if block == "full" else "這一回合不新增伏筆") + "）。")
+    else:
+        props["new_hook"] = {"type": "string", "maxLength": 60}
+        rules.append("new_hook：剛發生的劇情裡新出現、之後值得回收的謎團（25 字內，寫成具體的異狀，例如「村長袖口沾著龍鱗粉」）。"
+                     "只有說不通的事、來歷不明的東西、有人隱瞞或說謊才算；一般的情節發展（有人召集、有人出發、氣氛緊張）不算。"
+                     "沒有就給空字串（大多數回合都沒有）。和【伏筆池】裡的意思相同就不要寫。")
+    active = hooks.active(state)
+    if active:
+        props["hook_progress"] = {"type": "array", "maxItems": 3, "items": {"type": "object", "properties": {
+            "id": {"type": "string", "enum": [h["id"] for h in active]},
+            "stage": {"type": "string", "enum": list(hooks.PROGRESS)}}, "required": ["id", "stage"]}}
+        rules.append("hook_progress：【伏筆池】裡在剛發生的劇情有進展的伏筆。id 照抄；stage：確認（只是提到）、"
+                     "推進（出現新線索或事態升級）、揭曉（真相明確寫出來了）。沒有就給空陣列。")
+    if skeleton.needs_report(state):
+        props["act_complete"] = {"type": "boolean"}
+        rules.append(f"act_complete：目前這一幕的目標（{skeleton.current_act(state)['goal']}）在剛發生的劇情裡已經達成就填 true，否則 false。")
+    if agendas:
+        s40 = {"type": "string", "maxLength": 40}
+        props["agendas"] = {"type": "array", "maxItems": len(agendas), "items": {"type": "object", "properties": {
+            "npc": {"type": "string", "enum": agendas}, "want": s40, "hide": s40, "next": s40},
+            "required": ["npc", "want", "hide", "next"]}}
+        rules.append("agendas：替【需要動機的人物】各寫一份動機（依劇情與人物身分推想，每項 20 字內）："
+                     "want 想要什麼、hide 隱瞞什麼、next 接下來會主動做什麼。")
+    pool = "\n".join(f"- [{h['id']}]（{h['stage']}）{h['text']}" for h in active) or "（無）"
+    extra = f"【伏筆池】\n{pool}\n"
+    if agendas:
+        extra += "【需要動機的人物】" + "；".join(
+            f"{a}（{state['npcs'][a]['name']}{'，' + scen.characters[a]['brief'] if scen.characters.get(a, {}).get('brief') else ''}）"
+            for a in agendas) + "\n"
+    return props, rules, extra
+
+
+def parse_novel(clean: dict) -> dict:
+    """回合後整理的小說系統部分 → {"new_hook", "hook_progress", "act_complete", "agendas": {人物: 動機}}。"""
+    ags = {}
+    for a in clean.get("agendas") or []:
+        if isinstance(a, dict) and a.get("npc"):
+            ag = {k: a[k] for k in ("want", "hide", "next") if isinstance(a.get(k), str) and a[k].strip()}
+            if ag:
+                ags[a["npc"]] = ag
+    return {"new_hook": clean.get("new_hook") or "", "hook_progress": clean.get("hook_progress") or [],
+            "act_complete": clean.get("act_complete") is True, "agendas": ags}
+
+
 def build_aftermath_request(scen: Scenario, state: dict, narration: str, hints: list[dict],
-                            with_suggest: bool, count: int = 3) -> tuple[list[dict], dict, dict, dict] | None:
+                            with_suggest: bool, count: int = 3, novel: list[str] | None = None
+                            ) -> tuple[list[dict], dict, dict, dict] | None:
     """回傳 (messages, schema, options, menu)；沒有要做的事時回傳 None。
-    options：劇情建議的行動 → 可選對象（和 game_suggest 一致）。"""
+    options：劇情建議的行動 → 可選對象（和 game_suggest 一致）。
+    novel：小說系統開著時，需要 AI 補動機的人物 id（可以是空清單）；None 表示小說系統關閉。"""
     menu = aftermath_menu(scen, state)
     kinds = menu["kinds"]
-    if not with_suggest and not kinds:
+    if not with_suggest and not kinds and novel is None:
         return None
     pname = state["player"]["name"]
     props, rules = {}, []
@@ -234,6 +287,11 @@ def build_aftermath_request(scen: Scenario, state: dict, narration: str, hints: 
             "（【已經有的名稱】裡的不算，主角不算，沒有名字的路人、隨口一提的東西也不算）；"
             + ("quests 只列人物明確提出、主角可以接下的委託；" if "quest" in kinds else "")
             + "沒有就給空陣列。文字只照劇情寫，不要編造劇情裡沒有的內容。")
+    novel_extra = ""
+    if novel is not None:
+        nprops, nrules, novel_extra = _novel_parts(scen, state, novel)
+        props.update(nprops)
+        rules += nrules
     schema = {"type": "object", "properties": props, "required": list(props)}
     system = ("你是互動小說的整理員，閱讀剛發生的劇情，只輸出 JSON。\n\n"
               + (f"【可用行動】\n" + "\n".join(lines) + "\n\n" if lines else "")
@@ -246,20 +304,19 @@ def build_aftermath_request(scen: Scenario, state: dict, narration: str, hints: 
     user = (f"【目前情境】{time_text(scen, state)}，{scen.locations[state['location']]['name']}，在場人物：{present}\n"
             + (f"【可引導的方向】\n{hint_text}\n" if with_suggest else "")
             + (f"【已經有的名稱】{'、'.join(names)}\n" if kinds else "")
+            + novel_extra
             + f"\n【剛發生的劇情】\n{narration[-1200:]}")
     return [{"role": "system", "content": system}, {"role": "user", "content": user}], schema, options, menu
 
 
 def entity_fields(kind: str, raw: dict) -> dict:
     """回合後整理的一筆新事物 → create_entity 的 fields（任務的階段由清單選項組成）。"""
-    fields = {k: v for k, v in raw.items() if k not in ("stage_type", "stage_target", "faction", "giver", "reward")}
+    fields = {k: v for k, v in raw.items() if k not in ("stage_type", "stage_target", "faction", "giver")}
     if kind == "character" and raw.get("faction"):
         fields["faction"] = raw["faction"]
     if kind == "quest":
         if raw.get("giver"):
             fields["giver"] = raw["giver"]
-        if raw.get("reward"):
-            fields["reward"] = raw["reward"]
         st, tgt = raw.get("stage_type"), str(raw.get("stage_target") or "")
         kind_, _, rid = tgt.partition(":")
         if st == "reach" and kind_ == "loc":
@@ -273,10 +330,10 @@ def entity_fields(kind: str, raw: dict) -> dict:
     return fields
 
 
-def parse_aftermath(raw, schema: dict, menu: dict) -> tuple[list[dict], list[tuple[str, dict]], list[str]]:
-    """回傳 (建議選項原始資料, [(類別, fields)], notes)。"""
+def parse_aftermath(raw, schema: dict, menu: dict) -> tuple[list[dict], list[tuple[str, dict]], list[str], dict]:
+    """回傳 (建議選項原始資料, [(類別, fields)], notes, 小說系統的回報（parse_novel）)。"""
     clean, notes = clean_fields(schema, raw)
     plural = {"characters": "character", "items": "item", "locations": "location", "quests": "quest"}
     new = [(plural[k], entity_fields(plural[k], x)) for k in plural for x in clean.get(k, [])
            if isinstance(x, dict) and x.get("name")]
-    return clean.get("options", []), new, notes
+    return clean.get("options", []), new, notes, parse_novel(clean)

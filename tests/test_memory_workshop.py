@@ -51,16 +51,16 @@ class MemoryTests(unittest.TestCase):
         self.assertIn("一" * 300, msgs[1]["content"])
         self.assertNotIn("三" * 300, msgs[1]["content"])
         created = [{"id": "ai_甲", "kind": "character", "def": {"name": "甲"}}]
-        text, threads, review = mem.parse_section(
-            {"summary": "摘要", "threads_resolved": ["舊伏筆"], "threads_new": ["新伏筆", ""],
+        text, review = mem.parse_section(
+            {"summary": "摘要",
              "created": [{"id": "ai_甲", "verdict": "drop", "into": ""}, {"id": "不存在", "verdict": "drop"}],
-             "errors": ["寫了拿到劍但背包裡沒有"]}, ["舊伏筆", "另一個"], created, "ai")
-        self.assertEqual((text, threads), ("摘要", ["另一個", "新伏筆"]))
+             "errors": ["寫了拿到劍但背包裡沒有"]}, created, "ai")
+        self.assertEqual(text, "摘要")
         self.assertEqual(review["verdicts"], {"ai_甲": {"verdict": "drop", "into": ""}})
         self.assertEqual(review["errors"], ["寫了拿到劍但背包裡沒有"])
         self.assertFalse(review["applied"])
-        _, _, review = mem.parse_section({"summary": "x", "created": [{"id": "ai_甲", "verdict": "keep"}]}, [],
-                                         created, "touched")
+        _, review = mem.parse_section({"summary": "x", "created": [{"id": "ai_甲", "verdict": "keep"}]},
+                                      created, "touched")
         self.assertEqual(review["verdicts"], {"ai_甲": {"verdict": "drop"}})          # 只看互動紀錄：沒互動就刪
 
     def test_key_hit_with_exclude(self):

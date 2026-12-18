@@ -469,11 +469,12 @@ def _npc_status_line(scen: Scenario, state: dict, cid: str) -> str:
 def build_turn_message(scen: Scenario, state: dict, player_input: str, result: dict,
                        chronicle: str = "", lore: str = "", cards: str = "",
                        absent_only: set[str] | None = None, foreshadow: str = "", nearby: str = "",
-                       corrections: list[str] | None = None, last_said: str = "") -> str:
+                       corrections: list[str] | None = None, last_said: str = "", novel: tuple[str, str] = ("", "")) -> str:
     """last_said：這回合對象上次對主角說的話（last_words），讓人物接著說下去、不忘記也不重複。
     cards：分層時在場人物的完整人物卡。absent_only：容量不足時只列這些不在場人物（None 表示全部）。
     foreshadow：可以暗示、不可說破的方向與未解伏筆（foreshadow_text）。
-    corrections：節檢查找到前面故事和系統狀態對不上的地方（corrections_of），提醒說書人以系統狀態為準。"""
+    corrections：節檢查找到前面故事和系統狀態對不上的地方（corrections_of），提醒說書人以系統狀態為準。
+    novel：小說系統的 (幕後區塊, 本回合提醒)（novel_text；沒有 AI 時不用）。"""
     """本回合的 user 訊息：情境＋大事記＋相關設定（關鍵字）＋玩家輸入＋系統裁定（resolve 之後的狀態）。
     會變動的內容都放在 prompt 尾端，前面的系統設定與歷史才能命中 prompt cache。"""
     if result.get("builtin") == "other":
@@ -542,11 +543,13 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
         + (f"\n【重要經歷（大事記）】\n{chronicle}\n" if chronicle else "")
         + (f"\n【相關設定】\n{lore}\n" if lore else "")
         + (f"\n【可以暗示、不可說破的方向】\n{foreshadow}\n" if foreshadow else "")
+        + (f"\n【故事的幕後（不可說破）】\n{novel[0]}\n" if novel[0] else "")
         + ("\n【更正（以系統狀態為準）】前面的故事有這些地方和系統狀態對不上，之後照上面的情境與隨身物品寫，不要沿用：\n"
            + "\n".join(f"- {c}" for c in corrections) + "\n" if corrections else "")
         + (f"\n{last_said}\n" if last_said else "")
         + f"\n【玩家輸入】{player_input}\n\n"
         f"【本回合裁定（必須遵守）】\n{verdict}\n{facts}\n\n"
+        + (f"【本回合的安排】\n{novel[1]}\n\n" if novel[1] and not result.get("ending") else "")
         + (_ending_instruction(result["ending"]) if result.get("ending") else _continue_instruction(scen, state))
     )
 
@@ -656,16 +659,45 @@ def _crowd_hint(scen: Scenario, state: dict, present: list[str], between: list[s
             + (f"（{'、'.join(hostile)}立場敵對）" if hostile else "") + "，但不要搶走主角的主導。")
 
 
-def foreshadow_text(scen: Scenario, state: dict, hints: list[dict], threads: list[str]) -> str:
-    """每回合訊息尾端的方向：最接近觸發的事件 hint、進行中任務的下一步、未解伏筆。只能暗示、不可說破。"""
+def foreshadow_text(scen: Scenario, state: dict, hints: list[dict]) -> str:
+    """每回合訊息尾端的方向：最接近觸發的事件 hint、進行中任務的下一步。只能暗示、不可說破。
+    （伏筆在 novel_text 的伏筆池，0.13.0 起不再放在節摘要。）"""
     import game_quests as qmod
     lines = [f"- {h['hint']}" for h in hints[:2]]
     for q in scen.quests:
         st = state.get("quests", {}).get(q["id"])
         if st and st["status"] == "active" and st["stage"] + 1 < len(q["stages"]):
             lines.append(f"- 任務「{q['name']}」之後要：{qmod.stage_text(scen, state, q['stages'][st['stage'] + 1])}")
-    lines += [f"- 未解的伏筆：{t}" for t in threads[-3:]]
     return "\n".join(lines)
+
+
+def agenda_of(scen: Scenario, state: dict, cid: str) -> dict | None:
+    """人物的動機：人物卡寫的優先，否則用 AI 補上的（state["agendas"]）。"""
+    card = scen.characters.get(cid, {}).get("agenda")
+    return card if card else state.get("agendas", {}).get(cid)
+
+
+def novel_text(scen: Scenario, state: dict, pick: dict | None = None) -> tuple[str, str]:
+    """小說系統給說書人的兩段（0.13.0）：(幕後區塊, 本回合提醒)。
+    幕後區塊：劇情骨架、伏筆池、在場人物的動機；本回合提醒：導演安排的突發狀況、最舊的逾期伏筆（接在裁定後面，小模型比較會照做）。"""
+    import game_director as director
+    import game_hooks as hooks
+    import game_skeleton as skeleton
+    parts = []
+    if (sk := skeleton.render(state)):
+        parts.append(f"〔劇情骨架〕\n{sk}")
+    parts.append(f"〔伏筆池〕（推進或揭曉時寫得具體；預定轉折的真相只在揭曉時寫出）\n{hooks.render_pool(state)}")
+    lines = []
+    for cid in present_npcs(state):
+        ag = agenda_of(scen, state, cid)
+        if ag:
+            bits = [f"想要{ag['want']}" if ag.get("want") else "", f"隱瞞{ag['hide']}" if ag.get("hide") else "",
+                    f"接下來會{ag['next']}" if ag.get("next") else ""]
+            lines.append(f"- {state['npcs'][cid]['name']}：" + "；".join(b for b in bits if b))
+    if lines:
+        parts.append("〔在場人物的動機〕（讓他們依動機主動行事，隱瞞的事不要直接說出）\n" + "\n".join(lines))
+    remind = [x for x in (director.instruction(pick), hooks.overdue_reminder(state)) if x]
+    return "\n".join(parts), "\n".join(remind)
 
 
 _SENTENCE_END = "。！？!?…」』）～—"

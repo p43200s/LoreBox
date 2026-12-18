@@ -29,8 +29,8 @@ state = {
     "overrides": {"cards": {"<id>": {"brief", "desc"}}},  # 玩家改過的人物卡文字（Game 另存一份，撤回、讀檔後蓋回來）
     # 小說系統（0.13.0）：
     "visited": ["<地點id>"],                    # 去過的地點（路線圖只畫這些和它們的鄰居）
-    "hooks": [{"id": "H1", "text", "truth"?, "stage", "created", "progressed", "act"?, "archived"}],   # 伏筆池（game_hooks）
-    "director": {"quiet", "last_event", "recent"},   # 敘事導演（game_director）：連續停滯回合、上次事件的回合、最近的事件
+    "hooks": [{"id": "H1", "text", "truth"?, "stage", "created", "progress", "act"?, "archived", "seen"}],   # 伏筆池（game_hooks）
+    "director": {"quiet", "last_event", "recent", "seed"?},   # 敘事導演（game_director）：連續停滯回合、上次事件的回合、最近的事件、亂數種子
     "skeleton": {conflict, goal, acts, twists} 或 None, "act": 1,   # 劇情骨架與目前幕次（game_skeleton；None＝還沒規劃）
     "agendas": {"<人物id>": {"want", "hide", "next"}},   # AI 補的動機（創作者在人物卡寫的 agenda 不複製到這裡）
 }
@@ -132,6 +132,8 @@ def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", lega
     }
     if legacy:
         apply_legacy(scen, state, legacy)
+    import game_skeleton
+    game_skeleton.plant_twists(state)   # 劇本骨架的預定轉折各建立一條伏筆（AI 規劃的骨架由 Game.plan_skeleton 埋）
     refresh_npc_locations(scen, state)
     update_ages(scen, state)
     roll_weather(scen, state, rng)

@@ -12,6 +12,8 @@ import game_geo as geo  # noqa: E402
 import game_heavy as heavy  # noqa: E402
 import game_hooks as hooks  # noqa: E402
 import game_skeleton as skeleton  # noqa: E402
+import sys_appinfo as appinfo  # noqa: E402
+from game_game import Game  # noqa: E402
 from game_rules import director_events, fire_director_event, resolve  # noqa: E402
 from game_scenario import load_scenario  # noqa: E402
 from game_state import build_ctx, new_state  # noqa: E402
@@ -57,14 +59,14 @@ class HookTests(unittest.TestCase):
         hooks.apply(st, 1, "神殿的鐘不再響了", [])
         _, notes = hooks.apply(st, 2, "森林裡有人吹笛", [])
         self.assertIn("太近", notes[0])
-        _, notes = hooks.apply(st, 3, "神殿的鐘不再響", [])
+        _, notes = hooks.apply(st, 4, "神殿的鐘不再響", [])
         self.assertIn("重複", notes[0])
         for i, t in enumerate(["森林裡有人吹笛", "鐵匠的女兒失蹤了", "北門的守衛換人了", "地圖缺了一角"]):
-            hooks.apply(st, 3 + 2 * i, t, [])
+            hooks.apply(st, 4 + 3 * i, t, [])
         self.assertEqual(len(hooks.active(st)), hooks.MAX_ACTIVE)
-        _, notes = hooks.apply(st, 20, "龍蛋孵化了", [])
+        _, notes = hooks.apply(st, 30, "龍蛋孵化了", [])
         self.assertIn("已滿", notes[0])
-        st["turn"] = 20
+        st["turn"] = 30
         self.assertIn("伏筆池已滿", hooks.render_pool(st))
 
     def test_overdue_and_dormant(self):
@@ -239,6 +241,144 @@ class MapViewTests(unittest.TestCase):
         if cal.ticks:
             self.assertEqual(geo.cost_text(self.scen, 1), f"1{cal.tick_unit}")
             self.assertEqual(geo.cost_text(self.scen, cal.per_slot), "1時段")
+
+
+class FakeLLM:
+    """complete_json 依序回傳 replies；stream 回傳固定的故事並記下訊息。"""
+    kind = "local"
+    can_json = True
+
+    def __init__(self, *replies):
+        self.replies, self.calls, self.streamed, self.last_stats = list(replies), [], [], {}
+
+    def complete_json(self, msgs, schema, sampling):
+        self.calls.append({"msgs": msgs, "schema": schema})
+        return self.replies.pop(0) if self.replies else {}
+
+    def stream(self, msgs, sampling, on_token, stop=None):
+        self.streamed.append(msgs)
+        on_token("說書人的故事。")
+        return "說書人的故事。"
+
+
+class FakeRelay(FakeLLM):
+    """手動拋接：不能做 JSON 呼叫；貼回的回應帶【伏筆】區塊。"""
+    kind = "manual"
+    can_json = False
+
+    def __init__(self, block):
+        super().__init__()
+        self.extra, self.asked, self.block, self.last_blocks, self.last_notes = {}, [], block, {}, []
+
+    def stream(self, msgs, sampling, on_token, stop=None):
+        self.asked.append(dict(self.extra))
+        self.extra = {}
+        self.last_blocks = {"伏筆": self.block}
+        return super().stream(msgs, sampling, on_token, stop)
+
+
+class GameNovelTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = appinfo.default_config()
+        self.scen = load_scenario(_paths.DATA, SID)
+
+    def look(self, g):
+        a = next(a for a in g.scen.actions if a.get("builtin") == "look")
+        return {"action": a["id"], "target": "self"}
+
+    def test_no_ai_disables_novel(self):
+        g = Game(self.scen, None, self.cfg)
+        self.assertFalse(g.novel)
+        g.play("", lambda t: None, forced=self.look(g))
+        self.assertNotIn("director", g.turns[-1])
+        self.assertEqual(g.state["director"]["quiet"], 0)
+
+    def test_aftermath_hooks_agendas_and_undo(self):
+        g = Game(self.scen, FakeLLM(), self.cfg)
+        self.assertIn("seed", g.state["director"])
+        g.play("", lambda t: None, forced=self.look(g))
+        g.llm.replies = [{"new_hook": "莉莉絲的信封上有龍爪印", "hook_progress": []}]
+        out = g.after_turn(suggest=False)
+        self.assertIn("新增伏筆 H1", out["notes"])
+        sch = g.llm.calls[-1]["schema"]["properties"]
+        self.assertIn("new_hook", sch)
+        self.assertNotIn("hook_progress", sch)                                 # 還沒有伏筆時不問推進
+        self.assertEqual(g.turns[-1]["state"]["hooks"][0]["text"], "莉莉絲的信封上有龍爪印")   # 也寫進最新快照
+        self.assertTrue(g.turns[-1]["hooks_moved"])
+        # 第二回合：莉莉絲連續兩回合在場、人物卡沒寫動機 → 請 AI 補；伏筆可以推進（但冷卻中不能新增）
+        lily = next(c for c in g.state["npcs"] if g.state["npcs"][c]["name"] == "莉莉絲")
+        g.play("", lambda t: None, forced=self.look(g))
+        g.llm.replies = [{"new_hook": "又一條", "hook_progress": [{"id": "H1", "stage": "確認"}],
+                          "agendas": [{"npc": lily, "want": "找到失散的族人", "hide": "她偷過王國的地圖", "next": "打聽北方的消息"}]}]
+        out = g.after_turn(suggest=False)
+        sch = g.llm.calls[-1]["schema"]["properties"]
+        self.assertEqual(sch["new_hook"]["maxLength"], 0)                     # 冷卻中
+        self.assertEqual(sch["agendas"]["items"]["properties"]["npc"]["enum"], [lily])
+        self.assertEqual(g.state["agendas"][lily]["want"], "找到失散的族人")
+        self.assertEqual(len(g.state["hooks"]), 1)
+        msg = g._fit_budget(g.turns[-1], "", [])[-1]["content"]
+        self.assertIn("莉莉絲：想要找到失散的族人", msg)
+        self.assertIn("隱瞞她偷過王國的地圖", msg)
+        g.undo()
+        self.assertNotIn(lily, g.state.get("agendas", {}))
+        self.assertEqual(len(g.state["hooks"]), 1)
+        g.undo()
+        self.assertEqual(g.state["hooks"], [])
+
+    def test_director_card_goes_to_narrator(self):
+        g = Game(self.scen, FakeLLM(), self.cfg)
+        g.play("", lambda t: None, forced=self.look(g))
+        for seed in range(100):
+            g.state["director"].update(quiet=5, seed=seed)
+            if director.decide(g.scen, g.state, director_events(g.scen, g.state)):
+                break
+        g.play("", lambda t: None, forced=self.look(g))
+        pick = g.turns[-1]["director"]
+        self.assertEqual(pick["kind"], "card")
+        self.assertIn("【本回合的安排】", g.llm.streamed[-1][-1]["content"])
+        self.assertIn(pick["text"], g.llm.streamed[-1][-1]["content"])
+        self.assertEqual(g.state["director"]["quiet"], 0)
+        self.assertEqual(g.state["director"]["last_event"], g.state["turn"])
+        self.assertEqual(g.debug_state(g.turns[-1])["director"], pick)
+
+    def test_act_until_and_report(self):
+        sk = {"acts": [{"goal": "看清自己", "until": f"turn >= 1"}, {"goal": "第二幕"}, {"goal": "終幕"}],
+              "twists": [{"text": "鏡子裡多了一個影子", "truth": "影子是龍", "act": 2}]}
+        self.scen.meta["skeleton"] = sk
+        g = Game(self.scen, FakeLLM(), self.cfg)
+        self.assertEqual(g.state["hooks"][0]["act"], 2)                           # 開局就埋下預定轉折
+        try:
+            g.play("", lambda t: None, forced=self.look(g))
+        finally:
+            del self.scen.meta["skeleton"]
+        self.assertEqual(g.state["act"], 2)
+        self.assertTrue(g.turns[-1]["act_advanced"])
+        g.llm.replies = [{"new_hook": "", "act_complete": True}]
+        g.after_turn(suggest=False)
+        self.assertIn("act_complete", g.llm.calls[-1]["schema"]["properties"])   # 第二幕沒寫 until：由整理回報
+        self.assertEqual(g.state["act"], 3)
+
+    def test_planning_in_background(self):
+        llm = FakeLLM({"conflict": "龍", "goal": "封印", "acts": [{"goal": "一"}, {"goal": "二"}, {"goal": "三"}],
+                       "twists": [{"text": "巴林的鐵砧有裂痕", "truth": "裂痕是龍爪", "act": 2, "refs": ["巴林"]}]})
+        g = Game(self.scen, llm, self.cfg)
+        g.start_planning()
+        g.wait_memory()
+        self.assertEqual(len(g.state["skeleton"]["acts"]), 3)
+        self.assertEqual(g.initial_state["skeleton"], g.state["skeleton"])     # 撤回到開局也還在
+        self.assertEqual(g.state["hooks"][0]["truth"], "裂痕是龍爪")
+        g.play("", lambda t: None, forced=self.look(g))
+        g.start_planning()                                                      # 已經開始玩：不再規劃
+        self.assertIsNone(g._mem_thread)
+
+    def test_manual_relay_block(self):
+        g = Game(self.scen, FakeRelay("新伏筆：酒館地窖傳來敲門聲\n推進：無"), self.cfg)
+        g.play("", lambda t: None, forced=self.look(g))
+        self.assertIn("伏筆", g.llm.asked[-1])
+        self.assertEqual(g.state["hooks"][0]["text"], "酒館地窖傳來敲門聲")
+        self.assertEqual(g.turns[-1]["state"]["hooks"], g.state["hooks"])
+        self.assertEqual(hooks.parse_relay("- 揭曉：H2、H3\n新伏筆：甲"), ("甲", [{"id": "H2", "stage": "揭曉"},
+                                                                              {"id": "H3", "stage": "揭曉"}]))
 
 
 if __name__ == "__main__":

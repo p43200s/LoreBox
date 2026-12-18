@@ -448,7 +448,7 @@ class GameTests(unittest.TestCase):
         self.assertEqual(g.sections[1]["title"], f"第 2 節・{time_text(g.scen, last)}・{loc}")
         self.assertEqual(g.sections[0]["title"], "第 1 節")                      # 開場白沒有狀態快照
         self.assertEqual(g.sections[0]["review"]["verdicts"], {})
-        self.assertEqual(g.sections[1]["threads"], ["伏筆1", "伏筆2"])                  # 未解伏筆逐節累積
+        self.assertNotIn("threads", g.sections[1])                                  # 0.13.0：伏筆改由伏筆池管理
         self.assertEqual(g.digest, {"upto_section": 2, "early": None, "text": "摘要1\n摘要2"})   # 每節只寫自己的摘要
         self.assertEqual(g.memory_status()["summary_count"], 2)
         path = g.save(_paths.temp_dir(self) / f"{SID}__s.json")
@@ -461,7 +461,6 @@ class GameTests(unittest.TestCase):
         g.undo()                                                                 # 剩 2 份紀錄：第二節（到 2）退回
         self.assertEqual(len(g.sections), 1)
         self.assertEqual(g.digest, {"upto_section": 1, "early": None, "text": "摘要1"})
-        self.assertEqual(g.memory_status()["threads"], ["伏筆1"])
         g.redo()
         g.redo()
         self.assertEqual(len(g.sections), 2)

@@ -16,17 +16,21 @@ from eng_llm import LLMClient, LLMError
 import game_cards as cards
 import game_combat as combat
 import game_create as create
+import game_director as director
 import game_export
 import game_generate as gen
+import game_hooks as hooks
 import game_memory as mem
 import game_quests as quests
 import game_rules as rules
+import game_skeleton as skeleton
 import game_suggest as sug
 import sys_appinfo as appinfo
 import sys_saves as saves
-from game_prompts import (build_intent_request, build_narrator_messages, build_turn_message, foreshadow_text, guard_go,
-                          guard_look, layered, locations_layered, nearby_text, normalize_intent, normalize_item, other_action_id, plain_narration,
-                          present_cards_text, route_step, trim_to_sentence,
+from game_expr import ExprError, evaluate
+from game_prompts import (agenda_of, build_intent_request, build_narrator_messages, build_turn_message, foreshadow_text,
+                          guard_go, guard_look, layered, locations_layered, nearby_text, normalize_intent, normalize_item,
+                          novel_text, other_action_id, plain_narration, present_cards_text, route_step, trim_to_sentence,
                           clean_narration, last_said_text)
 from game_rules import InvalidAction, resolve
 from game_scenario import Scenario, effect_target, is_tag, load_scenario, narration_settings
@@ -45,6 +49,8 @@ class Game:
         self.llm = llm
         self.cfg = cfg
         self.initial_state = state or new_state(scen, player_name, protagonist, legacy, custom=custom)
+        if state is None:   # 敘事導演的亂數種子：每一局不同，同一局重播結果相同
+            self.initial_state["director"]["seed"] = random.randrange(2**31)
         self.legacy_dir: Path = appinfo.LEGACY   # 結局時傳承包寫到這裡（測試可改）
         self.state = copy.deepcopy(self.initial_state)
         self.upgraded_from: int | None = None   # 讀檔時從哪個舊版本升級上來（UI 可提示）
@@ -71,6 +77,7 @@ class Game:
         self._mem_thread: threading.Thread | None = None
         # 撤回的回合（最近撤回的在最後）與撤回前的摘要，給「重做」用；任何其他改變都會清空。不寫進存檔
         self.redo_stack: list[dict] = []
+        self._planned: tuple | None = None   # 背景規劃好、還沒套用的劇情骨架（start_planning）
 
     @property
     def state(self) -> dict:
@@ -81,6 +88,50 @@ class Game:
         """換掉整份狀態（開局、撤回、重做、讀檔、裁定失敗還原）時，AI 新增的事物要重新疊到 scen 上。"""
         self._state = value
         create.sync(self.scen, value)
+
+    @property
+    def novel(self) -> bool:
+        """小說系統（伏筆池、敘事導演、劇情骨架、人物動機，0.13.0）：沒有 AI 時整個停用。"""
+        return self.llm is not None
+
+    def _check(self, src) -> bool:
+        """用目前狀態判斷運算式（幕次的 until）；運算式錯誤時當作不成立。"""
+        try:
+            return bool(evaluate(src, build_ctx(self.scen, self.state)))
+        except ExprError:
+            return False
+
+    def start_planning(self) -> None:
+        """開新局後，劇本沒寫骨架時在背景請 AI 規劃一份（只在還沒開始玩、能做 JSON 呼叫時）。
+        模型呼叫在背景執行緒；結果由 wait_memory（每回合開始時）套用，預定轉折各建一條伏筆。失敗時照常玩，沒有骨架。"""
+        if not self.novel or not nar.can_json(self.llm) or self.state.get("skeleton") or len(self.turns) > 1:
+            return
+        msgs, schema = skeleton.plan_request(self.scen, self.state), skeleton.plan_schema()
+        sampling = {**self.cfg["sampling"].get("summary", {}), "temperature": 0.7, "max_tokens": 900}
+        llm = self.llm
+
+        def work():
+            try:
+                self._planned = skeleton.clean_plan(llm.complete_json(msgs, schema, sampling), self.scen)
+            except Exception as e:   # noqa: BLE001  規劃失敗不影響遊戲
+                self.memory_log.append(f"骨架規劃失敗：{e}")
+
+        self._mem_thread = threading.Thread(target=work, daemon=True)
+        self._mem_thread.start()
+
+    def _apply_plan(self) -> None:
+        planned, self._planned = self._planned, None
+        if not planned or len(self.turns) > 1 or self.state.get("skeleton"):
+            return
+        sk, notes = planned
+        if sk is None:
+            self.memory_log.append("骨架規劃失敗：" + "；".join(notes))
+            return
+        self.state["skeleton"] = sk
+        skeleton.plant_twists(self.state)
+        self._commit()
+        self.memory_log.append(f"AI 規劃了劇情骨架：{len(sk['acts'])} 幕、{len(sk['twists'])} 個預定轉折"
+                               + (f"（{'；'.join(notes)}）" if notes else ""))
 
     def _at(self, state: dict) -> dict:
         """回合開始當下的時間與地點（故事區的分隔線、匯出故事都用它）。day、loc_id 給分隔線判斷跨日與移動。"""
@@ -149,8 +200,12 @@ class Game:
             # 背景完成的節檢查在回合開始時套用，處理結果屬於這一回合（回合不成立就一起還原，撤回這一回合時重新套用）
             reviewed = self._apply_reviews()
             at = self._at(self.state)
+            present_before = set(present_npcs(self.state))
             # 先讓送客的人離開、安排出場的人到，意圖解析才認得目前在場的人
             arrivals = rules.process_send_offs(self.scen, self.state) + rules.process_summons(self.scen, self.state)
+            # 敘事導演：玩家停滯夠久時安排一個事件（世界事件跟著這一回合結算；通用牌給說書人當寫作指示）
+            pick = director.decide(self.scen, self.state, rules.director_events(self.scen, self.state)) \
+                if self.novel else None
             intent = dict(forced, source="command") if forced else self.parse_intent(text, mode)
             intent["target"] = intent.get("target") or "self"
             kind, _, who = intent["target"].partition(":")
@@ -158,7 +213,8 @@ class Game:
                 intent["target"] = f"npc:{who}"
             seed = random.randrange(2**31)
             result = resolve(self.scen, self.state, intent["action"], intent["target"], random.Random(seed),
-                             player_input=text, arrivals=arrivals, item=intent.get("item"), goal=intent.get("goal"))
+                             player_input=text, arrivals=arrivals, item=intent.get("item"), goal=intent.get("goal"),
+                             director_event=pick["id"] if pick and pick["kind"] == "event" else None)
             intent["item"] = result["item"]   # 只有一件可用時由規則自動選定；寫進紀錄，重播一致
             goal = intent.get("goal")
             if goal and goal in self.scen.locations and self.state["location"] != goal:   # 說書人才不會寫成已經抵達
@@ -167,6 +223,16 @@ class Game:
                                        f"（敘事停在{now}，不可寫進入或抵達{far}，也不可描寫{far}裡面的景象與人物）")
             record = {"turn": self.state["turn"], "input": text, "at": at, "intent": intent, "seed": seed,
                       "result": result, "narration": ""}
+            if self.novel:
+                if pick and pick["kind"] == "event" and pick["id"] not in result["events"]:
+                    pick = None   # 結算時條件已經不成立
+                advanced = skeleton.check_until(self.state, self._check) and skeleton.advance(self.state, self.state["turn"])
+                director.update(self.state, self.state["turn"], moved=at["loc_id"] != self.state["location"],
+                                new_chars=bool(set(present_npcs(self.state)) - present_before), progressed=advanced,
+                                changed=bool(result["deltas"]), pick=pick)
+                record["director"] = pick
+                if advanced:
+                    record["act_advanced"] = True
             if before_narrate:
                 before_narrate(record)
             record["narration"] = self._narrate(record, on_token, stop)
@@ -179,6 +245,7 @@ class Game:
         self.load_notes = []   # 玩了一回合，讀檔時的調整說明不再提示
         self._mark_reviews(reviewed, len(self.turns) - 1)
         self._relay_section(record)
+        self._relay_novel(record)
         if result.get("ending"):
             self.save_legacy(record)
         if not defer_memory:
@@ -202,16 +269,18 @@ class Game:
         sampling = {**self.cfg["sampling"]["narrate"], "max_tokens": self._reply_tokens(ending)}
         rng = None
         kind = getattr(self.llm, "kind", "local")
-        if kind == "manual":   # 手動拋接沒有背景摘要：需要壓縮成新的一節時，請網頁版 AI 附上節摘要
+        if kind == "manual":   # 手動拋接沒有背景摘要：需要壓縮成新的一節時，請網頁版 AI 附上節摘要；伏筆每回合附上
             rng = mem.pending_chunk(len(self.turns), self.sections, self.mem_cfg)
-            if rng:
-                self.llm.extra = mem.relay_section_request(rng, mem.section_chars(self.mem_cfg))
+            self.llm.extra = {**(mem.relay_section_request(rng, mem.section_chars(self.mem_cfg)) if rng else {}),
+                              "伏筆": hooks.RELAY_REQUEST}
         text = self.llm.stream(msgs, sampling, on_token, stop)
         st = self.llm.last_stats
         if kind == "manual":
             record["relay"] = {"notes": list(self.llm.last_notes)}
             if rng and self.llm.last_blocks.get("節摘要"):
                 record["_relay_section"] = {"range": list(rng), "text": self.llm.last_blocks["節摘要"]}
+            if self.llm.last_blocks.get("伏筆"):
+                record["_relay_hooks"] = self.llm.last_blocks["伏筆"]
         # 清掉亂碼與結尾問玩家的句子；寫到上限被截斷時收在最後一個完整的句子
         # （已經顯示的部分，畫面以 done 的正文為準）。結局也收，只是不截太多；手動拋接是使用者貼回來的完整回覆，只清不截。
         world = msgs[0]["content"] if msgs and msgs[0].get("role") == "system" else ""
@@ -273,7 +342,8 @@ class Game:
         window = self.turns[mem.window_start(self.sections):]
         budget, trimmed = self.prompt_budget(bool(record["result"].get("ending"))), []
 
-        foreshadow = foreshadow_text(scen, st, sug.pick_hints(scen, st), mem.threads_of(self.sections))
+        foreshadow = foreshadow_text(scen, st, sug.pick_hints(scen, st))
+        novel = novel_text(scen, st, record.get("director")) if self.novel else ("", "")
         corrections = mem.corrections_of(self.sections)
         last_said = last_said_text(self.turns, st, record["result"].get("target") or "")
 
@@ -282,7 +352,7 @@ class Game:
                 scen, st, record["input"], record["result"],
                 chronicle=mem.format_chronicle(st, n_chron), lore=mem.format_lore(lore),
                 cards=cards, absent_only=absent_only, foreshadow=foreshadow, nearby=nearby, corrections=corrections,
-                last_said=last_said)
+                last_said=last_said, novel=novel)
             return build_narrator_messages(scen, st, window, self.summary, turn_msg, layer, loc_layer)
 
         while True:
@@ -613,14 +683,16 @@ class Game:
             return out
         self.wait_memory()
         hints = sug.pick_hints(self.scen, self.state) if suggest else []
-        req = gen.build_aftermath_request(self.scen, self.state, self.turns[-1]["narration"], hints, suggest, count)
+        need = self._agenda_needed() if self.novel else None
+        req = gen.build_aftermath_request(self.scen, self.state, self.turns[-1]["narration"], hints, suggest, count,
+                                          novel=need)
         if req is None:
             return out
         msgs, schema, options, menu = req
         sampling = self.cfg["sampling"].get("suggest", {"temperature": 0.8, "max_tokens": 400})
         sampling = {**sampling, "max_tokens": max(int(sampling.get("max_tokens", 400)), 700) if menu["kinds"] else sampling.get("max_tokens", 400)}
         raw = self.llm.complete_json(msgs, schema, sampling)
-        opts, new, notes = gen.parse_aftermath(raw, schema, menu)
+        opts, new, notes, report = gen.parse_aftermath(raw, schema, menu)
         if suggest:
             self.suggestions = [{**s, "action": self._real_action(s["action"])}
                                 for s in sug.normalize_suggestions({"options": opts}, options, self.state,
@@ -632,10 +704,47 @@ class Game:
                 notes.append(f"{create.KIND_LABEL[kind]}「{fields.get('name', '')}」沒有建立：{e}")
         if out["created"]:
             self.turns[-1]["created"] = out["created"]
+        if need is not None:
+            notes += self._apply_novel(report, any(c["kind"] == "character" for c in out["created"]))
         out["suggestions"], out["notes"] = self.suggestions, notes
         self.last_suggest_info = {"hints": hints, "seconds": round(self.llm.last_stats.get("seconds", 0), 2),
                                   "created": [c["name"] for c in out["created"]], "notes": notes}
         return out
+
+    def _agenda_needed(self) -> list[str]:
+        """需要 AI 補動機的人物：人物卡沒寫、還沒補過，而且連續 2 回合以上在場（每回合最多 2 位）。"""
+        prev = self.turns[-2].get("state") if len(self.turns) > 2 else None
+        if not prev:
+            return []
+        before = set(present_npcs(prev))
+        return [c for c in present_npcs(self.state)
+                if c in before and self.state["npcs"][c].get("alive", True) and not agenda_of(self.scen, self.state, c)][:2]
+
+    def _apply_novel(self, report: dict, new_chars: bool = False) -> list[str]:
+        """套用小說系統的回報（回合後整理或手動拋接的【伏筆】）：伏筆、幕次、動機。寫進目前狀態與最新快照。"""
+        rec, st, turn = self.turns[-1], self.state, self.state["turn"]
+        moved, notes = hooks.apply(st, turn, report.get("new_hook"), report.get("hook_progress") or [])
+        advanced = bool(report.get("act_complete")) and skeleton.needs_report(st) and skeleton.advance(st, turn)
+        for cid, ag in (report.get("agendas") or {}).items():
+            if cid in st["npcs"] and not agenda_of(self.scen, st, cid):
+                st.setdefault("agendas", {})[cid] = ag
+                notes.append(f"補上{st['npcs'][cid]['name']}的動機")
+        if advanced:
+            notes.append(f"進入第 {st['act']} 幕")
+            rec["act_advanced"] = True
+        if moved or advanced or new_chars:
+            st.setdefault("director", {})["quiet"] = 0
+        rec["hooks_moved"] = moved
+        rec["novel_notes"] = notes
+        self._commit()
+        return notes
+
+    def _relay_novel(self, record: dict) -> None:
+        """手動拋接：網頁版 AI 附了【伏筆】區塊時套用（沒有回合後整理，動機與幕次不由它回報）。"""
+        text = record.pop("_relay_hooks", None)
+        if text and self.novel:
+            new, progress = hooks.parse_relay(text)
+            self._apply_novel({"new_hook": new, "hook_progress": progress})
 
     # === 劇情建議 ===
 
@@ -681,9 +790,8 @@ class Game:
         start, end = rng
         chunk = copy.deepcopy(self.turns[start:end])
         created = copy.deepcopy(self._chunk_created(chunk))
-        threads = mem.threads_of(self.sections)
         mode = mc.get("review", "ai")
-        msgs, schema = mem.build_section_request(self.scen, self.state, chunk, self.summary, threads, created,
+        msgs, schema = mem.build_section_request(self.scen, self.state, chunk, self.summary, created,
                                                  mem.section_chars(mc), with_review=mode != "touched")
         sampling = self.cfg["sampling"].get("summary", {"temperature": 0.3, "max_tokens": 1500})
         llm = self.llm
@@ -692,13 +800,13 @@ class Game:
             t0 = time.monotonic()
             try:
                 raw = llm.complete_json(msgs, schema, sampling)
-                text, new_threads, review = mem.parse_section(raw, threads, created, mode)
+                text, review = mem.parse_section(raw, created, mode)
                 if not text:
                     raise LLMError("摘要為空")
                 with self._mem_lock:
                     if mem.window_start(self.sections) != start or len(self.turns) < end:   # 期間撤回了
                         return
-                    sec = mem.make_section(self.scen, self.sections, start, end, chunk[-1], text, new_threads, review)
+                    sec = mem.make_section(self.scen, self.sections, start, end, chunk[-1], text, review)
                     self.sections = [*self.sections, sec]
                     self.digest = mem.digest_of(self.sections, self.digest.get("early"))
                     upto = mem.condense_range(self.digest, self.sections, mc["summary_max_chars"])
@@ -731,11 +839,10 @@ class Game:
             return
         chunk = self.turns[start:end]
         created = self._chunk_created(chunk)
-        threads = mem.threads_of(self.sections)
-        _, new_threads, review = mem.parse_section({}, threads, created, "touched")
+        _, review = mem.parse_section({}, created, "touched")
         with self._mem_lock:
             self.sections = [*self.sections, mem.make_section(self.scen, self.sections, start, end, chunk[-1],
-                                                              got["text"], new_threads, review)]
+                                                              got["text"], review)]
             self.digest = mem.digest_of(self.sections, self.digest.get("early"))
         self.memory_log.append(f"第 {start}～{end - 1} 回合壓縮成第 {len(self.sections)} 節（手動拋接）")
 
@@ -760,6 +867,8 @@ class Game:
         while t is not None and t.is_alive():
             t.join(0.2)  # 分段等待，讓 Ctrl+C 仍可中斷
         self._mem_thread = None
+        if self._planned:
+            self._apply_plan()
 
     def memory_status(self) -> dict:
         start = mem.window_start(self.sections)
@@ -769,7 +878,7 @@ class Game:
             "summary_count": len(self.sections),
             "sections": [{"from": s["from"], "to": s["to"], "title": s["title"], "text": s.get("text", ""),
                           "review": s.get("review")} for s in self.sections],
-            "threads": mem.threads_of(self.sections),
+            "hooks": hooks.for_player(self.state),
             "busy": self._mem_thread is not None and self._mem_thread.is_alive(),
             "chronicle": self.state.get("chronicle", []),
             "log": self.memory_log[-5:],
@@ -787,14 +896,21 @@ class Game:
         out = {"turn": st["turn"], "time": time_text(scen, st), "location": st["location"],
                "present": present_npcs(st), "party": list(st.get("party", [])),
                "mode": (st.get("mode") or {}).get("id"), "ending": (st.get("ending") or {}).get("name"),
-               "quests": {q: v["status"] for q, v in st.get("quests", {}).items() if v.get("status") != "pending"}}
+               "quests": {q: v["status"] for q, v in st.get("quests", {}).items() if v.get("status") != "pending"},
+               "act": st.get("act", 1), "acts": len(skeleton.acts(st)),
+               "hooks": [{k: h[k] for k in ("id", "text", "stage", "created", "progress", "archived", "act", "seen") if k in h}
+                         for h in st.get("hooks", [])],
+               "director": {k: v for k, v in (st.get("director") or {}).items() if k != "seed"},
+               "agendas": dict(st.get("agendas", {}))}
         if rec:
             r = rec["result"]
             out.update(input=rec["input"], intent=rec["intent"], action=r["action_name"], target=r["target_name"],
                        outcome=(r.get("check") or {}).get("outcome"), facts=r["facts"],
                        deltas=[{"who": d["who"], "label": d["label"], "before": d["before"], "after": d["after"]}
                                for d in r["deltas"]],
-                       chars=len(rec.get("narration") or ""), created=[c["name"] for c in rec.get("created", [])])
+                       chars=len(rec.get("narration") or ""), created=[c["name"] for c in rec.get("created", [])],
+                       director=rec.get("director"), novel_notes=rec.get("novel_notes", []),
+                       act_advanced=bool(rec.get("act_advanced")))
         return out
 
     # === 存讀檔 ===

@@ -9,16 +9,15 @@
 回合壓進摘要。中間幾回合的 prompt 前綴保持不變，llama-server 的 prompt cache 才能持續命中。
 
 每次壓縮的那一段回合是一「節」（章＝劇本）。存檔存節的列表與給說書人的合併摘要：
-    sections: [{from, to, title, text, threads, review}]
+    sections: [{from, to, title, text, review}]
         turns[from:to] 是這一節；title 由程式產生；text 是這一節自己的摘要；
-        threads 是這一節結束時的「未解伏筆」清單（撤回時跟著節退回，不另外存）；
         review 是節檢查：{"verdicts": {生成物 id: {verdict, into}}, "errors": [...], "applied": bool, "created": [...]}，
         verdicts 在背景產生、下一回合開始時才由 game_create.apply_review 套用（applied 變 true，created 是實際的處理，
         applied_at 是套用時開始的那一回合：處理結果寫在那一回合的快照，撤回它時檢查改回還沒套用）。
     digest:   {upto_section, early, text}
         說書人收到的前情摘要：各節摘要接起來；超過 summary_max_chars 時，最舊的幾節再壓成一段「較早的經過」
         early = {"upto": k, "text"}（涵蓋前 k 節，偶爾一次額外呼叫）。
-節的壓縮是一次 JSON 呼叫（build_section_request）：摘要、伏筆的新增與回收、生成物的判定、錯誤清單。
+節的壓縮是一次 JSON 呼叫（build_section_request）：摘要、生成物的判定、錯誤清單（伏筆 0.13.0 起由 game_hooks 的伏筆池管理）。
 摘要一律照系統狀態寫、不記物品增減（物品只以【主角隨身物品】為準），錯誤不延續到下一節。
 """
 from game_expr import ExprError, evaluate
@@ -36,7 +35,6 @@ DEFAULT_MEMORY_CFG = {
     "full_locations_max": 8,  # 地點超過這個數目時，系統 prompt 只放名稱清單，附近地點的描述放每回合訊息
     "review": "ai",           # 節檢查生成物：ai 由模型判定（程式做最後決定）；touched 只看互動紀錄（小模型判定不好時）
 }
-THREADS_MAX = 6               # 未解伏筆最多留幾條
 
 
 def estimate_tokens(msgs: list[dict]) -> int:
@@ -82,11 +80,6 @@ def trim_sections_after_undo(sections: list[dict], n_turns: int) -> list[dict]:
     return out
 
 
-def threads_of(sections: list[dict]) -> list[str]:
-    """目前的未解伏筆（最後一節結束時的清單）。"""
-    return list(sections[-1].get("threads") or []) if sections else []
-
-
 def corrections_of(sections: list[dict]) -> list[str]:
     """最後一節的節檢查找到「故事和系統狀態對不上」的地方（review.errors），放進之後幾回合的說書人訊息，
     直到下一節為止（說書人才知道要照系統狀態寫，不會沿用錯的內容）。"""
@@ -106,10 +99,9 @@ def section_title(scen: Scenario, number: int, last_turn: dict) -> str:
 
 
 def make_section(scen: Scenario, sections: list[dict], start: int, end: int, last_turn: dict, text: str,
-                 threads: list[str] | None = None, review: dict | None = None) -> dict:
+                 review: dict | None = None) -> dict:
     return {"from": start, "to": end, "title": section_title(scen, len(sections) + 1, last_turn),
-            "text": text, "threads": list(threads if threads is not None else threads_of(sections)),
-            "review": review}
+            "text": text, "review": review}
 
 
 def digest_of(sections: list[dict], early: dict | None = None) -> dict:
@@ -269,18 +261,13 @@ def section_chars(cfg: dict) -> int:
     return max(120, cfg["summary_max_chars"] // 4)
 
 
-def build_section_request(scen: Scenario, state: dict, chunk: list[dict], digest_text: str, threads: list[str],
+def build_section_request(scen: Scenario, state: dict, chunk: list[dict], digest_text: str,
                           created: list[dict], max_chars: int, with_review: bool = True) -> tuple[list[dict], dict]:
     """節的壓縮與檢查（一次 JSON 呼叫）。created：這一節還沒檢查過的生成物 [{"id","kind","def"}]。
     回傳 (messages, schema)。"""
     import game_items as items
     props: dict = {"summary": {"type": "string", "maxLength": max_chars * 2}}
     todo = [f"summary：這一段的摘要（{max_chars} 字內）。規則：\n{SUMMARY_RULES}"]
-    props["threads_resolved"] = {"type": "array", "items": {"type": "string", "enum": threads}, "maxItems": len(threads)} \
-        if threads else {"type": "array", "items": {"type": "string"}, "maxItems": 0}
-    props["threads_new"] = {"type": "array", "items": {"type": "string", "maxLength": 40}, "maxItems": 3}
-    todo.append("threads_resolved：【未解伏筆】裡在這一段得到解答或結束的（照抄）；"
-                "threads_new：這一段新埋下、之後值得回收的伏筆或懸念（每條 25 字內，沒有就給空陣列）。")
     if with_review and created:
         ids = [x["id"] for x in created]
         same_kind = sorted({*ids, *[i for i in _ids_of_kinds(scen, {x["kind"] for x in created})]})
@@ -301,7 +288,6 @@ def build_section_request(scen: Scenario, state: dict, chunk: list[dict], digest
     held = items.held_text(scen, last) or "（沒有）"
     made = "\n".join(f"- {x['id']}（{x['kind']}）：{x['def'].get('name', '')}" for x in created) or "（無）"
     user = (f"【前情摘要】\n{digest_text or '（故事剛開始）'}\n\n"
-            f"【未解伏筆】\n" + ("\n".join(f"- {t}" for t in threads) or "（無）") + "\n\n"
             f"【系統狀態（這一段結束時）】地點：{loc}；主角目前隨身物品：{held}\n\n"
             + (f"【這一段新出現的事物】\n{made}\n\n" if with_review and created else "")
             + f"【這一段新的劇情】\n{chunk_lines(scen, chunk)}")
@@ -321,14 +307,10 @@ def _ids_of_kinds(scen: Scenario, kinds: set[str]) -> list[str]:
     return out
 
 
-def parse_section(raw: dict, threads: list[str], created: list[dict], mode: str) -> tuple[str, list[str], dict]:
-    """節壓縮的結果 → (摘要, 新的未解伏筆清單, review)。mode 是 touched 時不看模型的判定：沒互動過的一律 drop。"""
+def parse_section(raw: dict, created: list[dict], mode: str) -> tuple[str, dict]:
+    """節壓縮的結果 → (摘要, review)。mode 是 touched 時不看模型的判定：沒互動過的一律 drop。"""
     raw = raw if isinstance(raw, dict) else {}
     summary = str(raw.get("summary") or "").strip()
-    done = {str(t) for t in raw.get("threads_resolved") or [] if isinstance(t, str)}
-    new = [str(t).strip() for t in raw.get("threads_new") or [] if isinstance(t, str) and str(t).strip()]
-    out_threads = [t for t in threads if t not in done] + [t for t in new if t not in threads]
-    out_threads = out_threads[-THREADS_MAX:]
     verdicts = {}
     if mode == "touched":
         verdicts = {x["id"]: {"verdict": "drop"} for x in created}
@@ -338,7 +320,7 @@ def parse_section(raw: dict, threads: list[str], created: list[dict], mode: str)
                 verdicts[v["id"]] = {"verdict": v.get("verdict", "keep"), "into": v.get("into", "")}
     errors = [str(e).strip() for e in raw.get("errors") or [] if isinstance(e, str) and str(e).strip()]
     review = {"verdicts": verdicts, "errors": errors, "applied": False, "created": []}
-    return summary, out_threads, review
+    return summary, review
 
 
 def relay_section_request(chunk_range: tuple[int, int], max_chars: int) -> dict:

@@ -1228,18 +1228,19 @@ def mark_visited(state: dict) -> None:
 
 def resolve(scen: Scenario, state: dict, action_id: str, target: str | None,
             rng: random.Random, player_input: str = "", arrivals: list[str] | None = None,
-            item: str | None = None, goal: str | None = None) -> dict:
+            item: str | None = None, goal: str | None = None, director_event: str | None = None) -> dict:
     """執行一回合的行動裁定，直接修改 state，回傳本回合的裁定結果（給說書人與顯示用）。
     target 是對象 ref（見本模組開頭）；沒有對象的行動傳 "self"。
     item 是組合互動（行動有 with_item）時玩家選的物品 id；只有一件可用時可以不給。其他行動忽略 item。
     arrivals 是回合開始時 process_summons、process_send_offs 產生的事實。
     goal 是「前往」的最終目的地（自動尋路，0.12.0）：走完第一站後沿耗時最短的路線繼續走，
-    每一站觸發進入事件，被打斷（有敘事的事件、開戰、倒下）就停在那一站；一回合最多 MAX_HOPS 站。"""
+    每一站觸發進入事件，被打斷（有敘事的事件、開戰、倒下）就停在那一站；一回合最多 MAX_HOPS 站。
+    director_event 是敘事導演這一回合抽到的世界事件（game_director，寫了 weight 的事件），和一般事件一起觸發。"""
     state[HOOKED] = []
     state[combat.TMP] = {"facts": [], "fallen": [], "cover": {}}
     state[quests.TMP] = {"facts": [], "talked": [], "given": []}
     try:
-        out = _resolve(scen, state, action_id, target, rng, player_input, arrivals, item, goal)
+        out = _resolve(scen, state, action_id, target, rng, player_input, arrivals, item, goal, director_event)
         mark_visited(state)   # 事件、效果把主角帶走時也算去過
         return out
     finally:
@@ -1249,7 +1250,8 @@ def resolve(scen: Scenario, state: dict, action_id: str, target: str | None,
 
 
 def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rng: random.Random,
-             player_input: str, arrivals: list[str] | None, item: str | None, goal: str | None = None) -> dict:
+             player_input: str, arrivals: list[str] | None, item: str | None, goal: str | None = None,
+             director_event: str | None = None) -> dict:
     target = target or "self"
     action = find_action(scen, state, action_id)
     if action is None:
@@ -1417,6 +1419,8 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
     if new_day:
         facts += _calendar_facts(scen, state, after, prev_day)
     events = events_mid + _fire_events(scen, state, rng, seg_day, entered and not stopped_here, seg_crossed, deltas, facts)
+    if director_event and fire_director_event(scen, state, director_event, rng, deltas, facts):
+        events.append(director_event)
     weather_now = current_weather(scen, state)   # 跨時段重骰、事件或行動覆寫、走進固定天氣的地點
     if weather_now != weather_before and weather_now:
         facts.append(f"天氣由「{weather_before}」轉為「{weather_now}」" if weather_before else f"天氣：{weather_now}")

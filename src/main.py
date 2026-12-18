@@ -404,6 +404,7 @@ def main() -> int:
                     return 1
                 legacy = game_export.read_legacy(found[0]["path"])
             game = Game(scen, llm, cfg, protagonist=args.protagonist, player_name=args.name.strip()[:20], legacy=legacy)
+            game.start_planning()
     except (ValueError, FileNotFoundError) as e:
         print(e)
         if server:

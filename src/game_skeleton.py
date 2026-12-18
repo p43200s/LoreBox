@@ -128,3 +128,25 @@ def clean_plan(raw, scen) -> tuple[dict | None, list[str]]:
     sk = {"conflict": _text(raw.get("conflict")), "goal": _text(raw.get("goal")), "acts": plan_acts,
           "twists": twists[:PLAN_TWISTS[1]]}
     return sk, notes
+
+
+def plan_request(scen, state: dict) -> list[dict]:
+    """開局時請 AI 規劃骨架的訊息（JSON 呼叫，Schema 是 plan_schema）。"""
+    chars = "、".join(f"{c.get('name', cid)}" + (f"（{c['brief']}）" if c.get("brief") else "")
+                      for cid, c in scen.characters.items() if cid != state["player"]["id"]) or "（無）"
+    locs = "、".join(loc.get("name", lid) for lid, loc in scen.locations.items()) or "（無）"
+    facs = "、".join(f.get("name", "") for f in scen.world.get("factions") or [] if isinstance(f, dict)) or "（無）"
+    system = (
+        "你是長篇互動小說的結構規劃師，替接下來的故事規劃骨架，只輸出 JSON。\n"
+        f"- conflict：核心衝突（30 字內）；goal：主角的終局目標（30 字內）。\n"
+        f"- acts：{PLAN_ACTS[0]}～{PLAN_ACTS[1]} 幕，每幕一個 goal（這一幕要達成的事，20 字內），由近到遠。\n"
+        f"- twists：{PLAN_TWISTS[0]}～{PLAN_TWISTS[1]} 個預定轉折。text 是開局就能埋下的具體線索或異狀（25 字內，不說破）；"
+        "truth 是揭曉時的真相（40 字內）；act 是第幾幕起才能揭曉（建議第 2 幕以後）；"
+        "refs 列出 text 與 truth 用到的人物、地點、陣營名稱，**只能用下面列出的名稱**，不可以自創新角色。\n"
+        "- 骨架只是方向：玩家的行動優先，轉折要能從不同的路線自然出現。")
+    user = (f"【世界觀】{scen.world.get('setting', '')}\n"
+            + (f"【劇本】{scen.meta.get('description', '')}\n" if scen.meta.get("description") else "")
+            + f"【開場】{scen.opening_for(state['player']['id'])[:400]}\n"
+            f"【主角】{state['player']['name']}\n"
+            f"【人物】{chars}\n【地點】{locs}\n【陣營】{facs}")
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]

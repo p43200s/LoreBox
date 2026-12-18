@@ -476,7 +476,7 @@ class SectionTests(unittest.TestCase):
         self.assertIn("【更正（以系統狀態為準）】", msg)
         self.assertLess(msg.index("- 寫了拿到劍"), msg.index("【玩家輸入】"))
         self.assertNotIn("寫了拿到劍", g._fit_budget(g.turns[-1], "", [])[0]["content"])   # 系統 Prompt 不變
-        self.assertEqual(g.memory_status()["threads"], ["詩人留下的謎語"])
+        self.assertEqual(g.memory_status()["hooks"], [])                           # 0.13.0：節摘要不再產生伏筆
         self.assertFalse(create.entries(g.state))
         # 0.11.0：節列表給畫面的樣子（處理結果帶名稱）；匯出以節為小標題
         import app as webapp
@@ -590,11 +590,13 @@ class SectionTests(unittest.TestCase):
                 seen["msgs"], seen["sampling"] = msgs, sampling
                 return "她回頭看了你一眼。「明天再說吧。」然後她轉身走向"
         g.llm = LLM()
-        g.sections = [{"from": 0, "to": 1, "title": "第 1 節", "text": "x", "threads": ["神秘的信"], "review": None}]
+        import game_hooks
+        game_hooks.new_hook(g.state, "神秘的信", 0)
         rec = g.play("", lambda t: None, forced=self.forced())
         last = seen["msgs"][-1]["content"]
         self.assertIn("【可以暗示、不可說破的方向】", last)
-        self.assertIn("未解的伏筆：神秘的信", last)
+        self.assertIn("【故事的幕後（不可說破）】", last)                         # 0.13.0：伏筆池
+        self.assertIn("[H1]（埋下，1 回合沒推進）神秘的信", last)
         self.assertIn("結尾留下一個還沒解開的疑問", last)
         from game_scenario import narration_settings
         cap = int(narration_settings(g.scen)["length"]["max"] * 1.5) + 80

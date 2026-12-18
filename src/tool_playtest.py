@@ -184,7 +184,26 @@ def summarize(name: str, recs: list[dict]) -> dict:
             "repeat8_median": statistics.median([r.get("repeat8", 0) for r in recs]) if recs else 0,
             "seconds_median": statistics.median(secs) if secs else 0,
             "chars_median": statistics.median(chars) if chars else 0,
-            "errors": sum(1 for r in recs if r.get("error"))}
+            "errors": sum(1 for r in recs if r.get("error")), **novel_summary(recs)}
+
+
+def novel_summary(recs: list[dict]) -> dict:
+    """小說系統的自動檢查（0.13.0）：伏筆推進率（有回報的回合裡伏筆推進或新增的比例）、新增與揭曉的伏筆數、
+    導演安排的次數、最後到第幾幕。舊的實測紀錄沒有這些欄位時是空的。"""
+    rs = [r for r in recs if "hooks_moved" in r and r["hooks_moved"] is not None]
+    last = next((r for r in reversed(recs) if "hooks" in r), {})
+    hs = last.get("hooks") or []
+    return {"hook_rate": round(sum(1 for r in rs if r["hooks_moved"]) / len(rs), 2) if rs else None,
+            "hooks_total": len(hs), "hooks_revealed": sum(1 for h in hs if h.get("archived")),
+            "director_events": sum(1 for r in recs if r.get("director")),
+            "act": f"{last.get('act', 1)}／{last['acts']}" if last.get("acts") else ""}
+
+
+def novel_line(s: dict) -> str:
+    if s.get("hook_rate") is None:
+        return ""
+    return (f"伏筆推進率 {s['hook_rate']:.0%}，伏筆 {s['hooks_total']} 條（揭曉 {s['hooks_revealed']}），"
+            f"導演安排 {s['director_events']} 次" + (f"，到第 {s['act']} 幕" if s.get("act") else ""))
 
 
 def write_report(folder: Path, name: str, recs: list[dict]) -> dict:
@@ -202,7 +221,9 @@ def write_report(folder: Path, name: str, recs: list[dict]) -> dict:
     head = [f"{name}：{s['turns']} 回合，錯誤 {s['errors']}",
             "檢查：" + "、".join(f"{k} {v}" for k, v in s["counts"].items()),
             f"對話回合 {s['talk_turns']}，反問比例 {s['deflect_rate']:.0%}；重複中位 {s['repeat8_median']:.1%}；"
-            f"每回合秒數中位 {s['seconds_median']}；字數中位 {s['chars_median']}", ""]
+            f"每回合秒數中位 {s['seconds_median']}；字數中位 {s['chars_median']}"]
+    head += [novel_line(s)] if novel_line(s) else []
+    head.append("")
     (folder / f"{name}.txt").write_text("\n".join(head + lines) + "\n", encoding="utf-8")
     return s
 
@@ -292,6 +313,7 @@ def run_world(sid: str, llm, cfg: dict, folder: Path, turns: int) -> list[dict]:
     from game_game import Game
     from game_scenario import load_scenario
     g = Game(load_scenario(appinfo.DATA, sid), llm, cfg)
+    g.start_planning()
     g.legacy_dir = folder / "legacy"
     info = scen_info(g.scen)
     recs: list[dict] = []
@@ -315,7 +337,12 @@ def run_world(sid: str, llm, cfg: dict, folder: Path, turns: int) -> list[dict]:
                        target_kind=res.get("target_kind", ""), facts=res["facts"], deltas=res["deltas"],
                        intent=r["intent"], narration=r["narration"], stats=r.get("narrate_stats"),
                        created=[c.get("name") for c in r.get("created", [])], sections=len(g.sections),
-                       location=g.state["location"])
+                       location=g.state["location"],
+                       # 小說系統（0.13.0）：伏筆有沒有推進或新增、導演安排、幕次、伏筆池
+                       hooks_moved=g.turns[-1].get("hooks_moved"), director=g.turns[-1].get("director"),
+                       act=g.state.get("act", 1), acts=len((g.state.get("skeleton") or {}).get("acts") or []),
+                       hooks=[{k: h.get(k) for k in ("id", "text", "stage", "archived")} for h in g.state.get("hooks", [])],
+                       novel_notes=g.turns[-1].get("novel_notes", []))
         except Exception as e:   # noqa: BLE001  記下來繼續
             rec["error"] = f"{type(e).__name__}: {e}"
         rec["wall"] = round(time.monotonic() - t0, 1)
@@ -389,6 +416,8 @@ def write_summary(folder: Path, sums: list[dict]) -> None:
                      f"反問比例 {s['deflect_rate']:.0%}、重複中位 {s['repeat8_median']:.1%}、"
                      f"秒數中位 {s['seconds_median']}、字數中位 {s['chars_median']}")
         lines.append("  " + "、".join(f"{k} {v}" for k, v in s["counts"].items()))
+        if novel_line(s):
+            lines.append("  " + novel_line(s))
     lines += judge_lines(folder)
     (folder / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (folder / "summary.json").write_text(json.dumps(sums, ensure_ascii=False, indent=1), encoding="utf-8")

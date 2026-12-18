@@ -24,7 +24,7 @@ PROGRESS = ("確認", "推進", "揭曉")
 
 MAX_ACTIVE = 5              # 同時進行中的伏筆（不含還沒到幕次的預定轉折）
 MAX_AGE = 5                 # 幾回合沒推進就算逾期
-MIN_NEW_GAP = 2             # 兩條新伏筆之間至少隔幾回合（預定轉折不算）
+MIN_NEW_GAP = 3             # 兩條新伏筆之間至少隔幾回合（預定轉折不算；0.13.0 實測小模型每 2 回合就埋一條瑣碎的，改成 3）
 MIN_PROGRESS_GAP = 2        # 同一條伏筆兩次推進之間至少隔幾回合
 DUPLICATE = 0.5             # 和既有伏筆（含已封存）相似度達到這個值就拒絕
 MATCH = 0.45                # hook_progress 用文字指涉伏筆時，最低相似度
@@ -71,15 +71,15 @@ def age(h: dict, turn: int) -> int:
 
 
 def overdue(state: dict, turn: int | None = None) -> list[dict]:
-    """拖太久沒推進的伏筆，最舊的在前。turn 預設是下一回合（組 Prompt 時問的是下一回合）。"""
-    t = state["turn"] + 1 if turn is None else turn
+    """拖太久沒推進的伏筆，最舊的在前。turn 預設是目前的回合（說書人的 Prompt 在本回合裁定之後才組）。"""
+    t = state["turn"] if turn is None else turn
     out = [h for h in active(state) if not dormant(h, state) and age(h, t) > MAX_AGE]
     return sorted(out, key=lambda h: h.get("progress", 0))
 
 
 def add_block(state: dict, turn: int | None = None) -> str | None:
     """新增伏筆會被拒絕的原因（"full"／"cooldown"），可以新增時回傳 None。"""
-    t = state["turn"] + 1 if turn is None else turn
+    t = state["turn"] if turn is None else turn
     if sum(1 for h in active(state) if not dormant(h, state)) >= MAX_ACTIVE:
         return "full"
     created = [h.get("created", 0) for h in state.get("hooks", []) if h.get("act") is None]
@@ -180,6 +180,27 @@ def apply(state: dict, turn: int, new: str | None, progress: list) -> tuple[bool
     return moved, notes
 
 
+RELAY_REQUEST = ("每行一項：「新伏筆：」接這段新埋下、之後值得回收的懸念（25 字內）；「推進：」或「揭曉：」接伏筆池的編號（例如 H2）。"
+                 "都沒有就寫「無」")
+
+
+def parse_relay(text: str) -> tuple[str, list[dict]]:
+    """手動拋接貼回的【伏筆】區塊 → (new_hook, hook_progress)。"""
+    new, progress = "", []
+    for line in str(text or "").splitlines():
+        key, _, val = line.strip().lstrip("-・* ").partition("：")
+        if not val:
+            key, _, val = key.partition(":")
+        val = val.strip()
+        if not val:
+            continue
+        if key.strip() == "新伏筆" and not new:
+            new = val
+        elif key.strip() in ("推進", "揭曉", "確認"):
+            progress += [{"id": x, "stage": key.strip()} for x in re.split(r"[、,，\s]+", val) if x]
+    return new, progress
+
+
 def wake_act(state: dict, turn: int) -> None:
     """進入新的一幕：剛解除閘門的預定轉折從現在開始計算年齡（不會一進新幕就全部逾期）。"""
     for h in active(state):
@@ -216,7 +237,7 @@ def render_pool(state: dict) -> str:
     hs = active(state)
     if not hs:
         return "（目前沒有進行中的伏筆，可以視情況埋下一條。）"
-    t = state["turn"] + 1
+    t = state["turn"]
     lines = []
     for h in hs:
         truth = f"（幕後真相，揭曉時以此為準：{h['truth']}）" if h.get("truth") else ""

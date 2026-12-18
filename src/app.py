@@ -989,7 +989,7 @@ class App:
             "can_redo": len(g.redo_stack),   # 撤回後可以重做的回合數
             "memory": {"window": ms["window"], "summary": ms["summary"], "summary_count": ms["summary_count"],
                        "busy": ms["busy"], "chronicle": ms["chronicle"], "log": ms["log"], "error": ms["error"],
-                       "sections": [section_view(scen, x) for x in ms["sections"]], "threads": ms["threads"]},
+                       "sections": [section_view(scen, x) for x in ms["sections"]], "threads": [h["text"] for h in ms["hooks"] if not h["done"]]},
             "suggestions": g.suggestions,
             "settings": self.settings_view(),
             "engine": self.engine,
@@ -1687,6 +1687,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(str(e))
             app.game = game
             app.load_problem = ""
+            game.start_planning()   # 劇本沒寫骨架時在背景請 AI 規劃（第一回合開始前套用）
             return self.send_json(app.view())
         return self.error("not found", 404)
 
