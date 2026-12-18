@@ -791,7 +791,9 @@ class WebUITests(unittest.TestCase):
         # 驗證結果（{ok, errors:[{file, path, field_path, msg}]}）：範例世界通過，分頁沒有紅點
         p.wait("document.querySelector('#scr-workshop #val-summary').textContent.startsWith('驗證通過')", 10)
         tabs = p.js("[...document.querySelectorAll('#scr-workshop #tabs .tab')].map(b => b.dataset.tab)")
-        self.assertEqual(len(tabs), 15)
+        self.assertEqual(len(tabs), 14)   # 0.13.0：「AI 新增」移到世界設定的進階
+        self.assertEqual(p.js("[...document.querySelectorAll('#scr-workshop #tabs .tab-group')].map(g => g.dataset.group).join()"),
+                         "world,content,play,scenario")
         self.assertEqual(p.js("document.querySelectorAll('#scr-workshop #tabs .tab.invalid').length"), 0)
         # 逐一打開每個分頁；有清單的分頁（角色、地點、劇本）再逐一打開左邊的每一項。表單都要畫得出來、沒有錯誤
         opened = 0
@@ -806,7 +808,7 @@ class WebUITests(unittest.TestCase):
                         p.wait(f"document.querySelector('#scr-workshop button.node[data-key=\"{k}\"]').classList.contains('active')", 10)
                     # 清單：打開第一筆的表單（分頁剛切換時，上一個分頁的清單可能還在畫面上，元素隨時會被換掉）
                     p.js("document.querySelector('#scr-workshop .litem')?.click()")
-                    if tab in ("world", "rules", "calendar", "factions", "actions", "generate", "quests"):
+                    if k is None or k == keys[0]:   # 每個分頁一張（0.13.0 版面整理前後對照）
                         p.screenshot(SHOTS / f"06_workshop_{tab}.png")
                     opened += 1
                     self.no_errors(p)

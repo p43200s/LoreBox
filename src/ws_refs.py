@@ -21,7 +21,7 @@ KIND_LABEL = {"character": "人物", "location": "地點", "item": "物品"}
 # 同一個 ID 可以同時是人物、地點與物品（例如人物「白鴉」和物品「白鴉」）。依欄位推斷引用指向的種類，
 # 改 ID、刪除時只動同種類的引用；推不出種類的照舊處理，但標成「需要確認」（unsure）讓創作者自己看。
 
-LOC_KEYS = ("where", "default", "location", "home", "at")
+LOC_KEYS = ("where", "default", "location", "home", "at", "board")   # board：任務的布告欄（地點，或環境物）
 CHR_KEYS = ("from", "npc", "giver", "cast", "party", "about", "protagonist", "character", "enemy", "with", "for")
 ITEM_KEYS = ("item", "items", "currency", "inventory", "shop", "with_item", "drops", "inv")
 KEY_PARENTS = {**{k: "item" for k in ("with_item", "inventory", "items", "inv", "shop", "drops")},

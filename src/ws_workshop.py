@@ -134,6 +134,11 @@ def _entities(wd: Path, kind: str, scenario: str | None) -> list[dict]:
             item = {"id": info["id"], "name": _name_of(p, fallback), "path": p.name}
             if kind == "character":
                 item["minor"] = _is_minor(p)
+            if kind == "location":   # 環境物（任務的布告欄可以選）
+                obj = _read_json_safe(p)
+                objs = [o for o in obj.get("objects") or [] if isinstance(o, dict)]
+                pairs = [(str(o.get("id") or make_id(o.get("name") or "")), str(o.get("name") or o.get("id") or "")) for o in objs]
+                item["objects"] = [[i, n or i] for i, n in pairs if i]
             out.append(item)
     if kind == "character":   # 人物照 world.json 的 order.characters（地點照檔名）
         by_id = {x["id"]: x for x in out}

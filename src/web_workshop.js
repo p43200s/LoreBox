@@ -688,14 +688,34 @@ const Forms = (() => {
 
   // 依 schema 產生整份表單。回傳 {node, errors()}：errors() 列出格式錯誤的欄位。
   // ns 區分折疊狀態（world、character、list.actions…）
+  // 輸入框的三種寬度（0.13.0）：短（數字）、中（下拉、一行的值）、長（多行文字、清單）；欄位可以寫 size 指定
+  function sizeOf(f) {
+    if (f.size) return f.size;
+    const t = f.type || "text";
+    if (t === "int") return "s";
+    if (["textarea", "lines", "csv"].includes(t)) return "l";
+    if (t === "select") return "m";
+    if (t === "text" || t === "value") return f.mono || f.expr || String(f.placeholder ?? "").length > 16 ? "l" : "m";
+    return "";
+  }
+  // 標籤欄寬度：依同一區塊最長的標籤（中文一字約 13px、英數約 7px，有說明圖示再加一點），介於 64～220px
+  const labelPx = (f) => [...String(f.label || "")].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 13.5 : 7.5), 0)
+    + (f.note && f.note.length > 24 ? 20 : 0) + (f.ai ? 26 : 0) + (exprKind(f) ? 26 : 0);
+  const fitLabels = (group, widths) => {
+    if (widths.length) group.style.setProperty("--lw", `${Math.round(Math.min(220, Math.max(64, ...widths) + 10))}px`);
+  };
+
   function build(schema, work, onChange, ns = "form") {
     const root = el("div", "form");
     const checks = [];
     const refreshers = [];
     const changed = () => { for (const r of refreshers) r(); onChange(); };
     let group = root;
+    let widths = [];
     for (const f of schema) {
       if (f.type === "section") {
+        fitLabels(group, widths);
+        widths = [];
         group = el("fieldset");
         const lg = el("legend", null, f.label);
         if (f.note) lg.append(" ", LB.info(f.note));
@@ -705,6 +725,7 @@ const Forms = (() => {
         continue;
       }
       const wide = f.type === "table" || f.type === "stances";
+      if (!wide) widths.push(labelPx(f));
       const row = el("div", "field" + (wide ? " wide" : ""));
       row.dataset.fp = f.key;
       const label = el("label", null, f.label);
@@ -724,6 +745,8 @@ const Forms = (() => {
       } else {
         const c = control(f, getPath(work, f.key), (v) => { setPath(work, f.key, v); changed(); });
         c.input.name = f.key;
+        const size = sizeOf(f);
+        if (size) c.input.classList.add("w-" + size);
         input = c.input;
         checks.push(c.check);
         row.append(c.input);
@@ -735,6 +758,7 @@ const Forms = (() => {
       if (f.note && !longNote) row.append(el("div", "small note", f.note));
       group.append(row);
     }
+    fitLabels(group, widths);
     return { node: root, errors: () => checks.map((c) => c()).filter(Boolean) };
   }
 
@@ -899,14 +923,26 @@ const Editors = (() => {
       { key: "description", label: "簡介", type: "textarea", rows: 2, note: "顯示在劇本清單，不給說書人" },
       { key: "setting", label: "世界觀", type: "textarea", rows: 6, optional: false, note: "每回合都會給說書人", ai: { kind: "setting", pick: "setting" } },
 
-      { type: "section", label: "說書人", tab: "world", note: "說書人（AI）寫故事的方式。劇本可以再覆寫。" },
-      { key: "narration.style", label: "說書人口氣", type: "textarea", rows: 3 },
+      { type: "section", label: "說書人", tab: "world", note: "說書人（AI）寫故事的方式。劇本可以再覆寫；玩家也可以在遊戲裡換風格與視角（只影響那一局）。" },
+      { key: "narration.preset", label: "預設風格", type: "select", options: () => S.styles || [], empty: "（不用預設風格）",
+        note: "內建的文風與寫作規則；下面的「說書人口氣」會接在後面" },
+      { key: "narration.style", label: "說書人口氣", type: "textarea", rows: 3, placeholder: "例如：冷靜克制，多寫環境聲音" },
+      { key: "narration.view", label: "視角", type: "select", options: [["omniscient", "全知：可以寫人物內心與遠處發生的事"]],
+        empty: "限知（預設）：只寫主角看得到、聽得到的" },
+      { key: "narration.backstage", label: "幕後場景", type: "bool", default: true,
+        note: "全知時每 3 回合多寫一段主角不在場的場景，顯示在正文下方" },
       { key: "narration.person", label: "敘事人稱", type: "select", options: [["second", "第二人稱（用「你」稱呼主角）"]],
         empty: "第三人稱（預設）" },
       { key: "narration.length.min", label: "每回合最少字數", type: "int", placeholder: 150 },
       { key: "narration.length.max", label: "每回合最多字數", type: "int", placeholder: 350 },
       { key: "narration.rules", label: "額外的寫作規則（每行一條）", type: "lines", rows: 3,
         note: "接在內建的寫作規則後面，例如「人物說話帶點古風」「不要描寫血腥細節」" },
+
+      { type: "section", label: "敘事導演", tab: "world",
+        note: "有 AI 說書人時，導演追蹤伏筆、在劇情平淡時安排事件或給說書人一張「劇情牌」（只是寫作指示，不改數值）。寫了權重的事件只由導演挑選。" },
+      { key: "director.enabled", label: "啟用", type: "bool", default: true },
+      { key: "director.pacing", label: "節奏", type: "select", options: [["緩", "緩：比較少安排事件"], ["快", "快：常常安排事件"]],
+        empty: "中（預設）" },
 
       { type: "section", label: "曆法", tab: "calendar", note: "有月份時一年天數＝各月天數相加。" },
       { key: "calendar.era", label: "紀元名稱", placeholder: "例如：永寧" },
@@ -1012,7 +1048,7 @@ const Editors = (() => {
   // AI 新增事物（world.json 的 generate）：只有開關；數量上限與新事物的數值由程式決定
   function generateFields(ctx) {
     return [
-      { type: "section", label: "AI 新增事物", tab: "generate",
+      { type: "section", label: "進階：AI 新增事物", tab: "world", folded: true,
         note: "說書人寫到新登場的事物時，程式依這裡的開關建檔（只存在那一局的存檔，可以「另存為新世界」）。數量上限與數值由程式決定：人物用屬性的初始值、物品只用內建原型（雜物、線索、鑰匙）、地點的前往耗時沿用附近的路。" },
       { key: "generate.character", label: "允許 AI 新增人物", type: "bool", default: true },
       { key: "generate.item", label: "允許 AI 新增物品", type: "bool", default: true },
@@ -1065,6 +1101,11 @@ const Editors = (() => {
         note: factionOpts(ctx).length ? "第一個勾的是主要陣營" : "世界設定還沒有陣營" },
       summonField,
       ...customFields(ctx, "character", "描述"),
+      { type: "section", label: "動機", folded: true,
+        note: "人物想要什麼、隱瞞什麼、接下來會主動做什麼：讓說書人寫出主動的人物。空白的重要人物連續登場 2 回合後由 AI 補上（只存在那一局）。" },
+      { key: "agenda.want", label: "想要", type: "textarea", rows: 2, placeholder: "例如：找回被龍奪走的家傳戰錘" },
+      { key: "agenda.hide", label: "隱瞞", type: "textarea", rows: 2, placeholder: "例如：其實曾經背叛過王國騎士團" },
+      { key: "agenda.next", label: "接下來會", type: "textarea", rows: 2, placeholder: "例如：打聽主角的來歷，試探能不能同行" },
     ];
     for (const [group, label] of [["attrs", "能力值"], ["skills", "技能"], ["status", "狀態"]]) {
       out.push({ type: "section", label, note: "空白表示使用世界的預設值（顯示為淡色）。" });
@@ -1194,6 +1235,19 @@ const Editors = (() => {
       { key: "name", label: "劇本名稱", optional: false },
       { key: "description", label: "簡介", type: "textarea", rows: 2 },
       { key: "opening", label: "開場白", type: "textarea", rows: 8, optional: false, note: "可用 {player.name} 等寫法", ai: { kind: "opening", pick: "opening" } },
+
+      { type: "section", label: "劇情骨架", tab: "skeleton",
+        note: "整個故事的主要衝突、主角的目標與幕次。空白時，有 AI 說書人的話開局由 AI 規劃（只存在那一局）。幕次寫了結束條件就由程式判定，沒寫由 AI 判斷這一幕的目標是否達成。" },
+      { key: "skeleton.conflict", label: "主要衝突", type: "textarea", rows: 2, placeholder: "例如：紅龍伊格尼斯盤據龍谷，王國懸賞屠龍者" },
+      { key: "skeleton.goal", label: "主角的目標", type: "textarea", rows: 2, placeholder: "例如：集結夥伴，討伐紅龍，重振家族榮光" },
+      { key: "skeleton.acts", label: "幕次（最多 6 幕）", type: "table",
+        columns: [{ key: "goal", label: "這一幕的目標", width: "55%" },
+          { key: "until", label: "結束條件（選填，運算式）", title: "成立時進入下一幕，例如 quests.集結勇士.status == 'done'" }] },
+      { key: "skeleton.twists", label: "預定轉折", type: "table",
+        note: "每個轉折是一條伏筆：先暗示「玩家看到的」，到了指定的幕才揭曉「真相」。人物、地點、陣營要用世界裡有的名稱。",
+        columns: [{ key: "text", label: "玩家看到的（伏筆）", width: "34%" },
+          { key: "truth", label: "真相（揭曉時）", width: "40%" },
+          { key: "act", label: "第幾幕起揭曉", type: "int", width: "90px" }] },
 
       { type: "section", label: "出場人物", tab: "cast",
         note: "列出要出場的世界人物；整個清單留空時，世界的所有人物都出場。劇本專屬人物一律出場。"
@@ -1445,6 +1499,10 @@ const Editors = (() => {
       { key: "time", label: "耗時（時段）", type: "value", placeholder: ctx.world.default_action_time ?? 1, note: "可以寫運算式" },
       { key: "ticks", label: "耗時（刻）", type: "value", placeholder: ctx.world.default_action_ticks ?? 0, note: "和時段相加；兩個都空白時用世界預設" },
       { key: "requires", label: "可用條件", mono: true, placeholder: "例如 npc.好感 >= 15" },
+      { key: "heavy", label: "重行動", type: "bool",
+        note: "會改變狀態的行動（例如邀請同行、買賣）：玩家打字時要明確寫出動作，否則先問「要執行嗎？」，避免只是聊到就觸發" },
+      { key: "words", label: "明確的動詞", type: "csv", placeholder: "例如：雇用, 招募",
+        note: "重行動的玩家輸入要含這些詞之一才直接執行；沒寫時用行動名稱" },
       fx("cost", "代價（不論成敗）"),
       { type: "section", label: "綁定技能",
         note: "綁定後：技能不到最低值時不能用，檢定多加技能加值，用了技能會成長。「修練」（對象勾「技能」）不選技能，用玩家選的技能，填成長倍率即可。全部留空＝不綁定。" },
@@ -1494,6 +1552,8 @@ const Editors = (() => {
       { key: "when", label: "條件", mono: true, optional: false, placeholder: "例如 npcs.莉莉絲.信任 >= 45" },
       { key: "chance", label: "機率（%）", type: "value", note: "可以寫運算式" },
       { key: "once", label: "只觸發一次", type: "bool", default: true },
+      { key: "weight", label: "導演權重", type: "int", placeholder: "不由導演挑選",
+        note: "寫了就不會自己觸發，改由敘事導演在劇情平淡時挑選（條件成立的才是候選，權重越高越常被挑）" },
       { key: "cooldown", label: "冷卻天數", type: "int", note: "可重複事件觸發後隔幾天才能再觸發" },
       { key: "npc", label: "事件中的 npc", type: "select", options: ctx.characters },
       { type: "section", label: "結果" },
@@ -1610,7 +1670,8 @@ const Editors = (() => {
       { key: "giver", label: "委託人", type: "select", options: ctx.characters, empty: "（無）" },
       { key: "start", label: "什麼時候接下", type: "value", placeholder: "沒寫＝開局就進行中",
         note: "true＝開局就進行中；運算式＝條件成立時接下；false＝委託：玩家在委託人面前或任務板接下（也可以用效果 quests.<ID>: start 接下）" },
-      { key: "board", label: "任務板（地點）", type: "select", options: ctx.locations, empty: "（無）", note: "start 是 false 時，玩家在這個地點也能接下" },
+      { key: "board", label: "布告欄", type: "select", options: [...ctx.locations, ...(ctx.objects || [])], empty: "（無）",
+        note: "start 是 false 時，玩家在這個地點（或點這個環境物的「查看委託」）也能接下" },
       { key: "hidden", label: "接下之前玩家看不到", type: "bool" },
       { key: "stages", label: "階段", type: "table", optional: false,
         columns: [{ key: "type", label: "類型", type: "select", options: STAGE_TYPES, width: "18%", init: "custom" },
@@ -2163,6 +2224,7 @@ Forms.hooks.cond = CondHelp.button;
 
 async function loadWorlds(selectWorld) {
   S.worlds = await api("/api/workshop/worlds");
+  if (!S.styles) S.styles = (await api("/api/workshop/styles")).styles;   // 說書人的預設風格 [[鍵, 名稱]]
   const want = selectWorld || S.world;
   if (want !== S.world) {
     S.world = want;
@@ -2177,26 +2239,28 @@ const docKey = (d) => `${d.path}#${d.part || d.list || d.kind}`;
 const histKey = (d) => `${d.world}/${d.path}`;
 
 // 上方分頁。single：整頁就是一個檔案（世界設定的四頁是 world.json 的不同段落）；其他分頁左邊有清單
+// 分頁分成四組（0.13.0）：世界、內容、玩法、劇本
+const TAB_GROUPS = [["world", "世界"], ["content", "內容"], ["play", "玩法"], ["scenario", "劇本"]];
 const TABS = [
-  { id: "world", label: "世界設定", single: { path: "world.json", kind: "world", part: "world" } },
-  { id: "rules", label: "規則", single: { path: "world.json", kind: "world", part: "rules" } },
-  { id: "calendar", label: "季節", single: { path: "world.json", kind: "world", part: "calendar" } },
-  { id: "factions", label: "陣營", single: { path: "world.json", kind: "world", part: "factions" } },
-  { id: "generate", label: "AI 新增", single: { path: "world.json", kind: "world", part: "generate" } },
-  { id: "characters", label: "角色", single: { path: "#characters", kind: "charsheet" } },
-  { id: "locations", label: "地點" },
-  { id: "items", label: "物品", single: { path: "items.json", kind: "list", list: "items" } },
-  { id: "moves", label: "招式", single: { path: "moves.json", kind: "list", list: "moves" } },
-  { id: "enemies", label: "敵人", single: { path: "enemies.json", kind: "list", list: "enemies" } },
-  { id: "actions", label: "行動", single: { path: "actions.json", kind: "list", list: "actions" } },
-  { id: "events", label: "事件", single: { path: "events.json", kind: "list", list: "events" } },
-  { id: "keywords", label: "關鍵字", single: { path: "keywords.json", kind: "list", list: "keywords" } },
-  { id: "quests", label: "任務", single: { path: "quests.json", kind: "list", list: "quests" } },
-  { id: "scenarios", label: "劇本" },
+  { id: "world", group: "world", label: "世界設定", single: { path: "world.json", kind: "world", part: "world" } },
+  { id: "rules", group: "world", label: "規則", single: { path: "world.json", kind: "world", part: "rules" } },
+  { id: "calendar", group: "world", label: "季節", single: { path: "world.json", kind: "world", part: "calendar" } },
+  { id: "factions", group: "world", label: "陣營", single: { path: "world.json", kind: "world", part: "factions" } },
+  { id: "characters", group: "content", label: "角色", single: { path: "#characters", kind: "charsheet" } },
+  { id: "locations", group: "content", label: "地點" },
+  { id: "items", group: "content", label: "物品", single: { path: "items.json", kind: "list", list: "items" } },
+  { id: "moves", group: "content", label: "招式", single: { path: "moves.json", kind: "list", list: "moves" } },
+  { id: "enemies", group: "content", label: "敵人", single: { path: "enemies.json", kind: "list", list: "enemies" } },
+  { id: "actions", group: "play", label: "行動", single: { path: "actions.json", kind: "list", list: "actions" } },
+  { id: "events", group: "play", label: "事件", single: { path: "events.json", kind: "list", list: "events" } },
+  { id: "keywords", group: "play", label: "關鍵字", single: { path: "keywords.json", kind: "list", list: "keywords" } },
+  { id: "quests", group: "play", label: "任務（世界）", title: "所有劇本共用的任務；只屬於某個劇本的任務在「劇本」分頁的「劇本任務」",
+    single: { path: "quests.json", kind: "list", list: "quests" } },
+  { id: "scenarios", group: "scenario", label: "劇本" },
 ];
 // world.json 的哪些段落（表單的 section）在哪個分頁；驗證錯誤也依欄位路徑標到分頁上
 const WORLD_PART_OF = (fp) => /^calendar\b/.test(fp) ? "calendar" : /^factions\b/.test(fp) ? "factions"
-  : /^generate\b/.test(fp) ? "generate" : /^(dice|sheet|fields|modes|combat|trade)\b/.test(fp) ? "rules" : "world";
+  : /^(dice|sheet|fields|modes|combat|trade)\b/.test(fp) ? "rules" : "world";
 
 // 檔案（與驗證錯誤的欄位路徑）屬於哪個分頁
 function tabOf(file, fp = "") {
@@ -2218,12 +2282,19 @@ function treeItem(label, path, kind, extra = {}) {
 
 function renderTabs() {
   const bad = invalidTabs();
-  $("#tabs").replaceChildren(...TABS.map((t) => {
-    const b = el("button", "tab" + (t.id === S.tab ? " active" : "") + (bad.has(t.id) ? " invalid" : ""), t.label);
-    b.type = "button";
-    b.dataset.tab = t.id;
-    b.onclick = () => showTab(t.id);
-    return b;
+  $("#tabs").replaceChildren(...TAB_GROUPS.map(([gid, glabel]) => {
+    const box = el("span", "tab-group");
+    box.dataset.group = gid;
+    box.append(el("small", "tab-glabel", glabel));
+    for (const t of TABS.filter((x) => x.group === gid)) {
+      const b = el("button", "tab" + (t.id === S.tab ? " active" : "") + (bad.has(t.id) ? " invalid" : ""), t.label);
+      b.type = "button";
+      b.dataset.tab = t.id;
+      if (t.title) b.title = t.title;
+      b.onclick = () => showTab(t.id);
+      box.append(b);
+    }
+    return box;
   }));
 }
 
@@ -2314,7 +2385,7 @@ async function aiLocations() {
 }
 
 // === 劇本分頁：左邊是劇本清單，編輯區上方是子分頁 ===
-const SCN_SUBS = [["basic", "基本與開場白"], ["cast", "出場與主角"], ["start", "開局"], ["endings", "結局"],
+const SCN_SUBS = [["basic", "基本與開場白"], ["skeleton", "劇情骨架"], ["cast", "出場與主角"], ["start", "開局"], ["endings", "結局"],
   ["relations", "人際關係"], ["local", "劇本專屬行動"], ["events", "劇本專屬事件"], ["quests", "劇本任務"], ["continue", "章節接續"]];
 
 // 子分頁對應的檔案（劇本專屬預設打開劇本行動，其他專屬檔案在第二排選）
@@ -2512,6 +2583,8 @@ function context(doc) {
     scenario: doc.scenario || "",
     items: S.items,
     moves: S.moves,
+    // 環境物（布告欄用）：「名稱（地點）」
+    objects: [...w.locations, ...(scen ? scen.locations : [])].flatMap((l) => (l.objects || []).map(([id, name]) => [id, `${name}（${l.name}）`])),
     self: entityId(doc.path),
   };
 }

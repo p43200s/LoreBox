@@ -418,7 +418,10 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 /* 編輯世界的上方列：返回、世界名稱、分頁、回主選單 */
 #scr-workshop #ws-top { display: flex; align-items: center; gap: 12px; padding: 8px 14px 0; background: var(--panel); border-bottom: 1px solid var(--line); }
 #scr-workshop #ws-top h1 { margin: 0 6px 6px 0; font-size: 17px; color: var(--accent); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
-#scr-workshop #tabs { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; }
+#scr-workshop #tabs { display: flex; flex-wrap: wrap; gap: 2px 14px; min-width: 0; align-items: flex-end; }
+#scr-workshop #tabs .tab-group { display: inline-flex; align-items: flex-end; gap: 2px; padding-left: 10px; border-left: 1px solid var(--line); }
+#scr-workshop #tabs .tab-group:first-child { border-left: none; padding-left: 0; }
+#scr-workshop #tabs .tab-glabel { color: var(--muted); font-size: 11px; align-self: center; margin-right: 4px; }
 #scr-workshop #tabs .tab { border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; background: none; padding: 5px 12px 6px;
   color: var(--muted); margin-bottom: -1px; }
 #scr-workshop #tabs .tab:hover { color: var(--text); }
@@ -481,13 +484,13 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop #dirty { color: var(--accent); }
 #scr-workshop .form fieldset { border: 1px solid var(--line); border-radius: 4px; background: var(--panel); margin: 0 0 14px; padding: 4px 14px 12px; }
 #scr-workshop .form legend { color: var(--accent); font-weight: bold; padding: 0 4px; }
-#scr-workshop .form .field { display: grid; grid-template-columns: 170px 1fr; gap: 2px 12px; align-items: start; margin: 7px 0; }
+#scr-workshop .form .field { display: grid; grid-template-columns: var(--lw, 170px) 1fr; gap: 2px 12px; align-items: start; margin: 7px 0; }
 #scr-workshop .form .field > label { padding-top: 4px; font-size: 13px; }
 #scr-workshop .form .field.wide { grid-template-columns: 1fr; }
 #scr-workshop .form .field.wide > label { padding-top: 0; font-weight: bold; }
 #scr-workshop .form .field .note { grid-column: 2; }
 #scr-workshop .form .field.wide .note { grid-column: 1; }
-#scr-workshop .form .field.has-long { grid-template-columns: 170px minmax(0, 860px) auto; justify-content: start; }
+#scr-workshop .form .field.has-long { grid-template-columns: var(--lw, 170px) minmax(0, 860px) auto; justify-content: start; }
 #scr-workshop .form .field .expr-msg { grid-column: 2; }
 /* 運算式：即時檢查的錯誤、「{…}」可用名稱、「⤢」大視窗 */
 #scr-workshop .expr-bad { border-color: var(--bad) !important; text-decoration: underline wavy var(--bad); text-underline-offset: 3px; }
@@ -511,10 +514,11 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 .ac-pop .small { color: var(--muted); font-size: 12px; }
 #scr-workshop .form input[type=text], #scr-workshop .form input[type=number], #scr-workshop .form select, #scr-workshop .form textarea { width: 100%; padding: 3px 6px;
   border: 1px solid var(--line); border-radius: 3px; background: var(--input-bg); }
-/* 單獨一欄的輸入框不要拉到整個畫面寬：數字、下拉短一點，文字、多行文字到閱讀寬度為止（表格裡的格子不受影響） */
-#scr-workshop .form .field > :is(input[type=number], select) { max-width: 320px; }
-#scr-workshop .form .field > input[type=text] { max-width: 640px; }
-#scr-workshop .form .field > textarea { max-width: 860px; }
+/* 單獨一欄的輸入框不要拉到整個畫面寬（表格裡的格子不受影響）。三種寬度（0.13.0）：短＝數字、中＝下拉與一行的值、
+   長＝多行文字與清單；欄位定義可以寫 size 指定，沒有寬度類別的用中等 */
+#scr-workshop .form .field > :is(input, select, textarea) { max-width: 24em; }
+#scr-workshop .form .field > :is(input, select, textarea).w-s { max-width: 9em; }
+#scr-workshop .form .field > :is(input, select, textarea).w-l { max-width: 860px; }
 #scr-workshop .form input:disabled { background: var(--bg); color: var(--muted); }
 #scr-workshop .form input[type=checkbox] { width: 16px; height: 16px; margin: 5px 0 0; }
 #scr-workshop .form textarea { resize: vertical; line-height: 1.5; }

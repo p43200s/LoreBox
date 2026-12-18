@@ -1296,6 +1296,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(ws_templates.list_templates())
         if name == "worlds":
             return self.send_json(workshop.tree(DATA))
+        if name == "styles":   # 說書人的預設風格（default_styles.py）
+            return self.send_json({"styles": [[k, v["label"]] for k, v in styles().items()]})
         if name == "file":
             return self.send_json(workshop.read(DATA, q.get("world", ""), q.get("path", "")))
         if name == "files":   # 一次讀多個檔案（角色表）：paths 用逗號分隔
