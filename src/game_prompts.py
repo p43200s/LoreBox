@@ -140,7 +140,7 @@ def build_intent_request(scen: Scenario, state: dict, player_input: str, last_na
                    "target 選那個時段（slot:時段）；只是稍等一下就選 here。")
         rule += 1
     ctx = last_narration[-400:] if last_narration else "（故事剛開始）"
-    present = "、".join(state["npcs"][c]["name"] + (f"（{ident}）" if (ident := _identity(scen, state, c)) else "")
+    present = "、".join(state["npcs"][c]["name"] + (f"（{ident}）" if (ident := _intent_identity(scen, state, c)) else "")
                        for c in present_npcs(state)) or "無"
     focus = "、".join(state["npcs"][c]["name"] for c in state.get("focus", []) if c in state["npcs"])
     user = (f"【目前情境】{time_text(scen, state)}，{scen.locations[state['location']]['name']}，在場人物：{present}\n"
@@ -292,7 +292,8 @@ def guard_focus(scen: Scenario, state: dict, action: str, target: str, text: str
         return action, target, ""
     cid = target[4:]
     c = card(scen, state, cid)
-    names = [state["npcs"].get(cid, {}).get("name", ""), cid, *(c.get("aliases") or []), _identity(scen, state, cid)]
+    names = [state["npcs"].get(cid, {}).get("name", ""), cid, *(c.get("aliases") or []), _identity(scen, state, cid),
+             "" if relations.is_known(scen, state, cid) else relations.alias_of(scen, state, cid)]
     if any(_mentions(text, n) for n in names if isinstance(n, str) and n):
         return action, target, ""
     fname = state["npcs"][focus]["name"]
@@ -597,6 +598,7 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
         + (f"【從這裡可前往】{exits}\n" if exits else "")
         + (f"【這裡看得到的東西】{things}\n" if things else "")
         + f"【在場人物現況】{who}\n"
+        + (f"【主角還不認識的人】{strangers}\n" if (strangers := strangers_text(scen, state, present)) else "")
         + (f"【同行】{party}（跟著主角一起行動）\n" if party else "")
         + (f"【主角正在交談的對象】{focus}\n" if focus else "")
         + (f"【目前的局面】{mode}（直到裁定寫出「結束了」為止都在這個局面中）\n" if mode else "")
@@ -714,6 +716,22 @@ def plain_narration(scen: Scenario, state: dict, result: dict) -> str:
 
 
 # === 懸念與伏筆、旁人反應 ===
+
+def _intent_identity(scen: Scenario, state: dict, cid: str) -> str:
+    """意圖解析的人物身分：不認識的人加上玩家看到的稱呼（0.15.0），玩家輸入「蒙面人」時才對得上。"""
+    ident = _identity(scen, state, cid)
+    if relations.is_known(scen, state, cid):
+        return ident
+    return "、".join(x for x in (f"玩家稱他「{relations.alias_of(scen, state, cid)}」", ident) if x)
+
+
+def strangers_text(scen: Scenario, state: dict, present: list[str]) -> str:
+    """【主角還不認識的人】（0.15.0）：真名＝稱呼，提醒說書人用稱呼或外貌指稱，對方自報姓名前不寫出真名。"""
+    out = [f"{state['npcs'][c]['name']}＝「{relations.alias_of(scen, state, c)}」"
+           for c in present if not relations.is_known(scen, state, c)]
+    return ("、".join(out) + "（主角還不知道他們的名字：文中用稱呼或外貌指稱；"
+            "只有對方自我介紹、或被別人叫出名字時才寫出真名）") if out else ""
+
 
 def _identity(scen: Scenario, state: dict, cid: str) -> str:
     """人物的身分：簡介的第一個短句（「酒館老闆」）。不在場人物列給說書人，避免編出同名的別人；

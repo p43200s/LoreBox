@@ -35,6 +35,9 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/save_as_world {name}      原世界＋這一局保留下來的 AI 新增事物另存成新世界 {world}（原世界不動）
   POST /api/create {kind, fields}     建立 AI 新增事物（character／item／location／quest）→ {created: {id, fact…}, view}
   POST /api/created_remove {id}       移除一項 AI 新增事物（依賴它的 AI 任務一起移除）→ {removed: [名稱], view}
+  POST /api/entity_add {kind, fields} | {kind: "character", card}   玩家新增人物、物品、地點（0.15.0）→ {created, view}
+  POST /api/known {id}                玩家標記「知道這個人的名字了」（0.15.0）→ view
+  POST /api/edit {kind, id, values}   玩家修改物品、地點、任務（文字、物品數量、AI 事物的出口與任務進度；0.15.0）→ view
   GET  /api/cards                     data/cards 的人物卡 {cards: [{file, name, world, brief, time}]}
   GET  /api/card_blank?scenario=<劇本>  自創主角的空白人物卡 {card, fields}（fields 是 sheet.desc 的描述欄位）
   POST /api/card_import {file, scenario}   人物卡轉成這個劇本的自創主角人物卡 {card, notes}（跨世界只帶文字）
@@ -324,6 +327,36 @@ def location_desc(scen, state: dict) -> str:
 
 
 STORY_PAGE = 40   # 畫面資料一次帶的回合數；更早的回合由 /api/turns 往前載入
+
+# 認識與稱呼（0.15.0）：給畫面的資料裡，主角還不認識的人的真名換成稱呼。只換這些欄位裡的文字（id、ref 不動），
+# 正文（narration）、玩家輸入、幕後場景不換：說書人自己決定什麼時候寫出名字。
+MASK_KEYS = {"name", "label", "text", "facts", "target_name", "brief", "reason", "with", "focus", "title", "fact",
+             "summary", "hint", "why", "giver", "move_name", "withdrawn", "via", "cause", "changes", "rejected", "notes",
+             "novel_notes", "desc", "chronicle", "log", "suggestions", "options", "party", "summons", "send_offs"}
+MASK_SKIP = {"narration", "input", "backstage", "settings", "engine", "intent", "lore", "id", "ref"}
+
+
+def stranger_table(scen, state: dict) -> dict[str, str]:
+    """{真名: 稱呼}：主角還不認識的人（名字至少兩個字才換，避免換到一般用字）。"""
+    return {n["name"]: relations.alias_of(scen, state, c) for c, n in state["npcs"].items()
+            if len(n.get("name", "")) >= 2 and not relations.is_known(scen, state, c)}
+
+
+def mask_names(obj, table: dict[str, str], on: bool = False):
+    """把 obj 裡 MASK_KEYS 欄位（含底下的清單與物件）的文字換掉真名；回傳新的物件。"""
+    if not table:
+        return obj
+    if isinstance(obj, str):
+        if not on:
+            return obj
+        for real in sorted(table, key=len, reverse=True):
+            obj = obj.replace(real, table[real])
+        return obj
+    if isinstance(obj, list):
+        return [mask_names(x, table, on) for x in obj]
+    if isinstance(obj, dict):
+        return {k: v if k in MASK_SKIP else mask_names(v, table, on or k in MASK_KEYS) for k, v in obj.items()}
+    return obj
 
 
 def turn_view(rec: dict) -> dict:
@@ -844,9 +877,9 @@ class App:
                     edges.append({"from": a, "to": b, "text": text, "stance": st, "conflicted": torn})
         stances = [{"a": x["id"], "b": y["id"], "stance": relations.faction_stance(scen, x["id"], y["id"])}
                    for i, x in enumerate(scen.factions.values()) for y in list(scen.factions.values())[i + 1:]]
-        return {"nodes": nodes, "edges": edges,
-                "factions": [{"id": f["id"], "name": f["name"]} for f in scen.factions.values()],
-                "stances": [x for x in stances if x["stance"] != "中立"]}
+        return self.masked({"nodes": nodes, "edges": edges,
+                            "factions": [{"id": f["id"], "name": f["name"]} for f in scen.factions.values()],
+                            "stances": [x for x in stances if x["stance"] != "中立"]})
 
     def narration_view(self) -> dict:
         """遊戲裡的說書人設定（0.13.0）：目前的 preset、view、backstage，世界原本的值，與可選的預設風格。"""
@@ -895,8 +928,9 @@ class App:
         ctx = build_ctx(scen, s)
         out = [{"ref": "self", "kind": "self", "name": s["player"]["name"], "desc": ""},
                {"ref": "here", "kind": "here", "name": loc["name"], "desc": location_desc(scen, s)}]
+        brief = lambda c: card(scen, s, c).get("brief", "") if relations.is_known(scen, s, c) else gen._looks(scen, s, c)  # noqa: E731
         out += [{"ref": make_ref("npc", c), "kind": "npc", "name": s["npcs"][c]["name"],
-                 "desc": scen.characters[c].get("brief", "")} for c in present_npcs(s)]
+                 "desc": brief(c)} for c in present_npcs(s)]
         out += [{"ref": f"foe:{f}", "kind": "foe", "name": h["name"],
                  "desc": scen.enemies.get(h["enemy"], {}).get("brief", "")}
                 for f, h in s.get("foes", {}).items() if h.get("out") is None]
@@ -910,7 +944,7 @@ class App:
         out += [{"ref": make_ref("item", i), "kind": "item", "name": cat[i]["name"], "count": n,
                  "desc": cat[i].get("desc", "")} for i, n in s.get("inv", {}).items() if i in cat]
         out += [{"ref": make_ref("absent", c), "kind": "absent", "name": s["npcs"][c]["name"],
-                 "desc": scen.characters[c].get("brief", "")} for c in absent_npcs(s)]
+                 "desc": brief(c)} for c in absent_npcs(s)]
         return out
 
     def combat_view(self) -> dict | None:
@@ -953,8 +987,13 @@ class App:
 
     def view(self) -> dict:
         """畫面資料（同時記成 last_view，回合進行中的讀取請求回傳它）。"""
-        self.last_view = self._view()
+        self.last_view = self.masked(self._view())
         return self.last_view
+
+    def masked(self, obj, state: dict | None = None):
+        """不認識的人的真名換成稱呼（0.15.0，mask_names）。"""
+        g = self.game
+        return mask_names(obj, stranger_table(g.scen, state or g.state))
 
     def _view(self) -> dict:
         g, s, scen = self.game, self.game.state, self.game.scen
@@ -966,10 +1005,12 @@ class App:
                 continue
             rel = relations.to_player(scen, s, cid)
             # 不在場人物不給位置（保留巧遇感）
+            known = relations.is_known(scen, s, cid)
             npcs.append({"id": cid, "ref": make_ref("npc" if cid in present else "absent", cid),
                          "name": npc["name"], "present": cid in present, "focus": cid in s.get("focus", []),
                          "minor": bool(scen.characters[cid].get("minor")),
-                         "brief": card(scen, s, cid).get("brief", ""),
+                         "known": known,   # 0.15.0：不認識的人顯示稱呼、不給簡介（簡介可能說出身分）
+                         "brief": card(scen, s, cid).get("brief", "") if known else gen._looks(scen, s, cid),
                          "summoned": any(q["npc"] == cid for q in s.get("summons", [])),
                          # 不能安排出場的原因（在場的人不必算）
                          "summon_block": None if cid in present else summon_block(scen, s, cid),
@@ -1081,6 +1122,12 @@ class App:
                "path": "player" if cid == pid else f"npcs.{cid}",
                "factions": faction_list(scen, h.get("factions")),
                "faction_options": [{"id": f["id"], "name": f["name"]} for f in scen.factions.values()]}
+        out["known"] = cid == pid or relations.is_known(scen, s, cid)
+        if not out["known"]:   # 0.15.0：不認識的人只看得到外表類的描述，不給簡介
+            looks = {f["id"] for f in gen.looks_fields(scen)}
+            out["alias"] = relations.alias_of(scen, s, cid)
+            out["brief"] = ""
+            out["desc"] = [d for d in out["desc"] if d["id"] in looks]
         if cid == pid:
             cat = items.catalog(scen)
             inv = s.get("inv", {})
@@ -1093,7 +1140,7 @@ class App:
             # 身上的物品（隱藏的不列）
             out["inv"] = [{"id": i, "name": cat[i]["name"], "count": n} for i, n in (h.get("inv") or {}).items()
                           if n > 0 and i in cat and not cat[i].get("hidden")]
-        return out
+        return self.masked(out, s)
 
     def edit_card(self, body: dict) -> dict:
         """修改人物：文字（brief、desc）與數值（stats）一起送來時，先檢查數值、全部通過才一起套用。"""
@@ -1276,7 +1323,9 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     raise InvalidAction("before 必須是整數") from None
                 start = max(0, before - STORY_PAGE)
-                return self.send_json({"turns": [turn_view(t) for t in turns[start:before]], "from": start})
+                return self.send_json({"turns": app.masked([turn_view(t) for t in turns[start:before]],
+                                                           fz["state"] if fz and fz["game"] is g else None),
+                                       "from": start})
             if path == "/api/card":
                 cid = self.query().get("id", "")
                 fz = app.frozen
@@ -1750,6 +1799,21 @@ class Handler(BaseHTTPRequestHandler):
             names = g.remove_created(str(body.get("id") or ""))
             app.autosave()
             return self.send_json({"removed": names, "view": app.view()})
+        if path == "/api/entity_add":   # 玩家新增人物、物品、地點（0.15.0）
+            fields, card_ = body.get("fields") or {}, body.get("card")
+            if not isinstance(fields, dict) or (card_ is not None and not isinstance(card_, dict)):
+                return self.error("fields、card 必須是物件")
+            out = g.add_entity(str(body.get("kind") or ""), fields, card_)
+            app.autosave()
+            return self.send_json({"created": out, "view": app.view()})
+        if path == "/api/known":   # 知道這個人的名字了（0.15.0）
+            g.mark_known(str(body.get("id") or ""))
+            app.autosave()
+            return self.send_json(app.view())
+        if path == "/api/edit":   # 玩家修改物品、地點、任務（0.15.0）
+            g.edit_entity(str(body.get("kind") or ""), str(body.get("id") or ""), body.get("values"))
+            app.autosave()
+            return self.send_json(app.view())
         if path == "/api/card_import":
             p = CARDS / str(body.get("file") or "")
             if not p.is_file() or p.resolve().parent != CARDS.resolve():
@@ -1900,11 +1964,11 @@ class Handler(BaseHTTPRequestHandler):
                     if mode not in INPUT_MODES:
                         raise InvalidAction(f"不認得的輸入模式「{mode}」")
                     rec = g.play(text, on_token, forced=forced, stop=stop, defer_memory=True, mode=mode,
-                                 before_narrate=lambda r: send({"type": "verdict", "turn": turn_view(r)}),
+                                 before_narrate=lambda r: send({"type": "verdict", "turn": app.masked(turn_view(r))}),
                                  on_event=on_event)
                 # 回合已經定案：之後產生建議、整理記憶、存檔時，別的讀取請求拿回合結束後的畫面
                 app.freeze(g)
-                send({"type": "done", "turn": turn_view(rec)})
+                send({"type": "done", "turn": app.masked(turn_view(rec))})
                 if not stop.is_set():   # 回合後整理：劇情建議＋AI 新增事物的偵測（一次呼叫）
                     auto = app.settings_view()["suggestions"] == "auto"
                     if auto and getattr(app.llm, "can_json", False):
@@ -1912,11 +1976,11 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         after = g.after_turn(suggest=auto)
                         if auto:
-                            send({"type": "suggestions", "options": after["suggestions"]})
+                            send({"type": "suggestions", "options": app.masked({"text": after["suggestions"]})["text"]})
                         if after["created"]:
                             send({"type": "created", "items": after["created"]})
                         if after.get("changes"):
-                            send({"type": "changes", "turn": turn_view(g.turns[-1])})
+                            send({"type": "changes", "turn": app.masked(turn_view(g.turns[-1]))})
                         if after.get("backstage"):
                             send({"type": "backstage", "backstage": after["backstage"]})
                     except Exception as e:   # 回合本身已經成立：任何錯誤都只提示，照樣整理記憶與存檔

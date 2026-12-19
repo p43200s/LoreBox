@@ -614,6 +614,104 @@ class Game:
         self._commit()
         return out
 
+    def add_entity(self, kind: str, fields: dict, card: dict | None = None) -> dict:
+        """玩家在遊戲中新增人物、物品、地點（0.15.0，見 create.add_by_player）。撤回回合不會拿掉它（新增的是目前狀態），
+        但撤回到更早、或讀更早的存檔時就沒有了。"""
+        try:
+            out = create.add_by_player(self.scen, self.state, kind, fields, card)
+        except create.CreateError as e:
+            raise InvalidAction(str(e)) from e
+        self._commit()
+        return out
+
+    def mark_known(self, cid: str) -> None:
+        """玩家手動標記「知道這個人的名字了」（0.15.0）。"""
+        if cid not in self.state["npcs"]:
+            raise InvalidAction(f"沒有「{cid}」這個人物")
+        known = self.state.setdefault("known", [])
+        if cid not in known:
+            known.append(cid)
+            self._commit()
+
+    QUEST_OPS = ("next", "done", "fail")
+
+    def edit_entity(self, kind: str, eid: str, values: dict) -> dict:
+        """玩家在遊戲中修改物品、地點、任務（0.15.0）。
+        文字（name、desc）：存在這一局的 overrides（和人物卡一樣撤回時不還原），空字串＝恢復原本的。
+        數量（物品的 count）：照修改數值的規則（撤回時一起還原）。
+        結構只限 AI 或玩家新增的事物（撤回時一起還原）：地點的 exits（相連的地點 id 清單）、任務的 quest_op
+        （next 進到下一個階段、done 完成、fail 失敗；只對進行中的任務）。回傳 {"name"}。"""
+        if kind not in create.EDIT_KINDS:
+            raise InvalidAction(f"不能修改「{kind}」")
+        obj = create.edit_target(self.scen, kind, eid)
+        if obj is None:
+            raise InvalidAction(f"沒有「{eid}」")
+        if not isinstance(values, dict):
+            raise InvalidAction("修改的內容必須是物件")
+        made = create.find(self.state, eid)
+        if ("exits" in values or "quest_op" in values) and made is None:
+            raise InvalidAction("世界原本就有的地點與任務只能改名稱與描述")
+        text = {k: str(values[k]).strip() for k in create.TEXT_EDIT_KEYS if k in values}
+        if text.get("name"):
+            if text["name"] != obj.get("name") and text["name"] in create._all_names(self.scen):
+                raise InvalidAction(f"已經有叫「{text['name']}」的人物、物品、地點或任務")
+            if len(text["name"]) > create.NAME_MAX:
+                raise InvalidAction(f"名稱最多 {create.NAME_MAX} 個字")
+        if "count" in values:
+            if kind != "item":
+                raise InvalidAction("只有物品可以改數量")
+            self.edit_stats({f"inv.{eid}": values["count"]})
+        if "exits" in values:
+            if kind != "location":
+                raise InvalidAction("只有地點可以改出口")
+            self._edit_exits(made, values["exits"])
+        if "quest_op" in values:
+            if kind != "quest" or values["quest_op"] not in self.QUEST_OPS:
+                raise InvalidAction("任務只能進到下一個階段（next）、完成（done）或失敗（fail）")
+            self._edit_quest(eid, values["quest_op"])
+        if text:
+            ov = self.state.setdefault("overrides", {"cards": {}}).setdefault(kind + "s", {})
+            cur = {**ov.get(eid, {}), **text}
+            cur = {k: v for k, v in cur.items() if v}
+            if cur:
+                ov[eid] = cur
+            else:
+                ov.pop(eid, None)
+        create.sync(self.scen, self.state)
+        self._commit()
+        return {"name": create.edit_target(self.scen, kind, eid).get("name", eid)}
+
+    def _edit_exits(self, made: dict, exits) -> None:
+        """AI 或玩家新增的地點：相連的地點改成 exits（出口一律雙向；耗時沿用原本的）。至少要連著一個地點。"""
+        if not (isinstance(exits, list) and all(isinstance(x, str) for x in exits)):
+            raise InvalidAction("出口必須是地點 id 的清單")
+        lid = made["id"]
+        exits = list(dict.fromkeys(x for x in exits if x != lid))
+        bad = [x for x in exits if x not in self.scen.locations]
+        if bad:
+            raise InvalidAction(f"沒有地點「{'、'.join(bad)}」")
+        if not exits:
+            raise InvalidAction("地點至少要連著一個地方，不然到不了")
+        link = made.get("link") or {}
+        cost = {k: link[k] for k in ("time", "ticks") if k in link} or create._usual_exit_cost(self.scen, exits[0])
+        made["def"]["exits"] = [{"to": x, **cost} for x in exits]
+        if link.get("from") not in exits:
+            made["link"] = {}
+
+    def _edit_quest(self, qid: str, op: str) -> None:
+        q = quests.by_id(self.scen)[qid]
+        st = self.state.get("quests", {}).get(qid)
+        if not st or st["status"] != "active":
+            raise InvalidAction("只有進行中的任務可以改進度")
+        if op == "next":
+            st["stage"] += 1
+            if st["stage"] >= len(q["stages"]):
+                op = "done"
+        if op == "done":
+            st["status"], st["stage"] = "done", len(q["stages"])
+        elif op == "fail":
+            st["status"] = "failed"
+
     def review_created(self, review: dict) -> list[dict]:
         """節檢查：套用 AI 對生成物的建議（程式做最後決定，見 create.apply_review）。"""
         out = create.apply_review(self.scen, self.state, review)
@@ -794,8 +892,10 @@ class Game:
         self.wait_memory()
         hints = sug.pick_hints(self.scen, self.state) if suggest else []
         need = self._agenda_needed() if self.novel else None
+        strangers = [c for c in present_npcs(self.state) if not relations.is_known(self.scen, self.state, c)]
         req = gen.build_aftermath_request(self.scen, self.state, self.turns[-1]["narration"], hints, suggest, count,
-                                          novel=need, transfers=self._want_transfers(), adjust=adjust.enabled(self.scen))
+                                          novel=need, transfers=self._want_transfers(), adjust=adjust.enabled(self.scen),
+                                          strangers=strangers)
         if req is None:
             return out
         msgs, schema, options, menu = req
@@ -816,7 +916,9 @@ class Game:
             self.turns[-1]["created"] = out["created"]
         if need is not None:
             notes += self._apply_novel(report, any(c["kind"] == "character" for c in out["created"]))
-        out["changes"] = self._apply_changes(report)
+        self._apply_names(report, strangers)
+        self._apply_changes(report)
+        out["changes"] = list(self.turns[-1].get("changes", []))
         notes += self._plan_day()
         out["suggestions"], out["notes"] = self.suggestions, notes
         self.last_suggest_info = {"hints": hints, "seconds": round(self.llm.last_stats.get("seconds", 0), 2),
@@ -842,6 +944,27 @@ class Game:
         self._commit()
         names = [self.state["npcs"][c]["name"] for c, p in got.items() if p["slots"]]
         return ([f"AI 排好了{'、'.join(names)}的行程"] if names else []) + notes
+
+    def _apply_names(self, report: dict, strangers: list[str]) -> None:
+        """回合後整理的認識與稱呼（0.15.0）：得知名字的人加進 known；AI 取的稱呼檢查後存進 epithets
+        （不能含真名的兩個字以上）。記在最後一回合的 names，畫面顯示「得知了〇〇的名字」。"""
+        st, rec = self.state, self.turns[-1]
+        learned = [c for c in dict.fromkeys(report.get("names_learned") or []) if c in strangers]
+        for c in learned:
+            st.setdefault("known", []).append(c)
+        given = {}
+        for x in report.get("epithets") or []:
+            cid, text = x.get("id"), relations.clean_alias(x.get("text"))
+            real = st["npcs"].get(cid, {}).get("name", "")
+            if cid in strangers and cid not in learned and text and not any(real[i:i + 2] in text for i in range(len(real) - 1)) \
+                    and real not in text:
+                given[cid] = text
+        st.setdefault("epithets", {}).update(given)
+        if not learned and not given:
+            return
+        rec["names"] = {"learned": learned, "epithets": given}
+        rec["changes"] = rec.get("changes", []) + [f"得知了{st['npcs'][c]['name']}的名字" for c in learned]
+        self._commit()
 
     def _want_transfers(self) -> bool:
         """這一回合要不要請 AI 回報東西換手：世界開著，而且規則沒有動過物品（買賣類的自訂行動、贈送、撿起、搜刮

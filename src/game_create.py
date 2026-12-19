@@ -249,6 +249,7 @@ def create_entity(scen: Scenario, state: dict, kind: str, fields: dict) -> dict:
     sync(scen, state)
     if kind == "character":
         state["npcs"][eid] = npc_entry(scen, eid, scen.characters[eid])
+        state.setdefault("known", []).append(eid)   # AI 只建劇情裡有名字的人物：主角已經聽過名字（0.15.0）
         from game_state import refresh_npc_locations
         refresh_npc_locations(scen, state)
     elif kind == "quest":

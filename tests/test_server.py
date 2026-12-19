@@ -67,7 +67,7 @@ class ServerTests(unittest.TestCase):
         game = ["turn", "reroll", "undo", "redo", "summon", "summon_cancel", "send_off", "send_off_cancel", "order",
                 "order_cancel", "quest_accept", "quest_accept_cancel", "quest_abandon", "quest_abandon_cancel", "create",
                 "created_remove", "card", "card_blank", "card_import", "export", "suggest", "generate", "load", "new",
-                "relay", "relay_reset", "heartbeat", "debug", "narration", "assist"]
+                "relay", "relay_reset", "heartbeat", "debug", "narration", "assist", "entity_add", "known", "edit"]
         shop = ["workshop/refs_preview", "workshop/file", "workshop/create", "workshop/rename_id", "workshop/order",
                 "workshop/delete"]
         long = "長" * 5000
@@ -263,6 +263,29 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(res["view"]["created"], [])
         with self.assertRaises(ApiError):
             self.api("/api/created_remove", {"id": cid})
+
+    def test_a6_player_edits_and_strangers(self):
+        """0.15.0：遊戲中新增人物、物品、地點；修改物品、地點；不認識的人在畫面上顯示稱呼、可以手動標記認識。"""
+        self.api("/api/new", {"scenario": _paths.SID})
+        res = self.api("/api/entity_add", {"kind": "item", "fields": {"name": "舊懷錶", "desc": "停在三點", "count": 2}})
+        iid = res["created"]["id"]
+        self.assertIn(iid, [t["ref"][5:] for t in res["view"]["things"] if t["kind"] == "item"])
+        res = self.api("/api/entity_add", {"kind": "location", "fields": {"name": "秘密小屋"}})
+        lid = res["created"]["id"]
+        res = self.api("/api/entity_add", {"kind": "character", "card": {"name": "神秘旅人", "gender": "男"}})
+        self.assertTrue(next(n for n in res["view"]["npcs"] if n["id"] == res["created"]["id"])["known"])
+        st = self.api("/api/edit", {"kind": "item", "id": iid, "values": {"name": "金懷錶", "count": 5}})
+        it = next(t for t in st["things"] if t["ref"] == f"item:{iid}")
+        self.assertEqual((it["name"], it["count"]), ("金懷錶", 5))
+        with self.assertRaises(ApiError):                                  # 世界原本的地點不能改出口
+            self.api("/api/edit", {"kind": "location", "id": st["location"]["id"], "values": {"exits": [lid]}})
+        st = self.api("/api/edit", {"kind": "location", "id": st["location"]["id"], "values": {"name": "改名的地方"}})
+        self.assertEqual(st["location"]["name"], "改名的地方")
+        cid = st["npcs"][0]["id"]
+        st = self.api("/api/known", {"id": cid})
+        self.assertTrue(next(x for x in st["npcs"] if x["id"] == cid)["known"])
+        with self.assertRaises(ApiError):
+            self.api("/api/known", {"id": "沒有這個人"})
 
     def test_a2_card_summon_export(self):
         """人物檢視與修改、安排出場佇列、回合的 at、故事匯出、開新局預覽、全域預設。"""

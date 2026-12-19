@@ -14,6 +14,7 @@ AI 只輸出受 JSON Schema 限制的「文字欄位」與「清單選項」，�
    polish（風格不符、錯字、簡體字的逐條修正）。都只回傳草稿，由工坊預覽、勾選後才寫入。
 """
 import game_create as create
+import game_relations as relations
 from game_prompts import action_lines, intent_id, other_action_id
 from game_rules import available_actions
 from game_scenario import Scenario
@@ -405,14 +406,17 @@ def parse_novel(clean: dict) -> dict:
 
 def build_aftermath_request(scen: Scenario, state: dict, narration: str, hints: list[dict],
                             with_suggest: bool, count: int = 3, novel: list[str] | None = None,
-                            transfers: bool = False, adjust: bool = False) -> tuple[list[dict], dict, dict, dict] | None:
+                            transfers: bool = False, adjust: bool = False,
+                            strangers: list[str] | None = None) -> tuple[list[dict], dict, dict, dict] | None:
     """回傳 (messages, schema, options, menu)；沒有要做的事時回傳 None。
     options：劇情建議的行動 → 可選對象（和 game_suggest 一致）。
     novel：小說系統開著時，需要 AI 補動機的人物 id（可以是空清單）；None 表示小說系統關閉。
-    transfers：要不要回報東西換手（0.14.0，game_transfer）。adjust：要不要提議敘事數值的調整（0.14.0，game_adjust）。"""
+    transfers：要不要回報東西換手（0.14.0，game_transfer）。adjust：要不要提議敘事數值的調整（0.14.0，game_adjust）。
+    strangers：主角還不認識的在場人物（0.15.0）：回報這回合得知了誰的名字，替還沒有稱呼的人取稱呼。"""
+    strangers = list(strangers or [])
     menu = aftermath_menu(scen, state)
     kinds = menu["kinds"]
-    if not with_suggest and not kinds and novel is None and not transfers and not adjust:
+    if not with_suggest and not kinds and novel is None and not transfers and not adjust and not strangers:
         return None
     pname = state["player"]["name"]
     props, rules = {}, []
@@ -458,6 +462,22 @@ def build_aftermath_request(scen: Scenario, state: dict, narration: str, hints: 
         import game_adjust as adj
         props["adjust"] = adj.schema(scen, state)
         rules.append(adj.rule(scen, state))
+    stranger_text = ""
+    if strangers:
+        props["names_learned"] = {"type": "array", "maxItems": len(strangers), "items": {"type": "string", "enum": strangers}}
+        rules.append("names_learned：【主角還不認識的在場人物】裡，在「剛發生的劇情」中主角得知了真名的人"
+                     "（對方自我介紹、被別人叫出名字、看到名牌）；只是見面或說過話不算。沒有就給空陣列。")
+        unnamed = [c for c in strangers if not (state.get("epithets") or {}).get(c)]
+        if unnamed:
+            props["epithets"] = {"type": "array", "maxItems": len(unnamed), "items": {
+                "type": "object", "properties": {"id": {"type": "string", "enum": unnamed},
+                                                 "text": {"type": "string", "maxLength": relations.ALIAS_MAX}},
+                "required": ["id", "text"]}}
+            rules.append("epithets：替還沒有稱呼的陌生人各取一個 2～6 字的稱呼，依外貌、打扮或劇情裡的樣子"
+                         "（例如「蒙面人」「長髮少女」「戴眼鏡的店員」），不可以用真名或真名裡的字。")
+        stranger_text = "【主角還不認識的在場人物】" + "；".join(
+            f"{c}（真名{state['npcs'][c]['name']}，目前稱呼「{relations.alias_of(scen, state, c)}」"
+            + (f"，{_looks(scen, state, c)}" if _looks(scen, state, c) else "") + "）" for c in strangers) + "\n"
     schema = {"type": "object", "properties": props, "required": list(props)}
     system = ("你是互動小說的整理員，閱讀剛發生的劇情，只輸出 JSON。\n\n"
               + (f"【可用行動】\n" + "\n".join(lines) + "\n\n" if lines else "")
@@ -471,6 +491,7 @@ def build_aftermath_request(scen: Scenario, state: dict, narration: str, hints: 
             + (f"【可引導的方向】\n{hint_text}\n【劇情脈絡】\n{plot_context(scen, state)}\n" if with_suggest else "")
             + (f"【已經有的名稱】{'、'.join(names)}\n" if kinds else "")
             + novel_extra
+            + stranger_text
             + (f"【身上的東西】{transfer.holdings_text(scen, state) or '（都沒有）'}\n" if transfers else "")
             + (f"【目前的關係與狀態】{adj.values_text(scen, state) or '（無）'}\n" if adjust else "")
             + f"\n【剛發生的劇情】\n{narration[-1200:]}")
@@ -505,4 +526,20 @@ def parse_aftermath(raw, schema: dict, menu: dict) -> tuple[list[dict], list[tup
     new = [(plural[k], entity_fields(plural[k], x)) for k in plural for x in clean.get(k, [])
            if isinstance(x, dict) and x.get("name")]
     return clean.get("options", []), new, notes, {**parse_novel(clean), "transfers": clean.get("transfers") or [],
-                                       "adjust": clean.get("adjust") or []}
+                                       "adjust": clean.get("adjust") or [],
+                                       "names_learned": clean.get("names_learned") or [],
+                                       "epithets": clean.get("epithets") or []}
+
+
+LOOK_WORDS = ("外", "長相", "打扮", "穿著", "衣著", "體型", "容貌", "look", "appear")
+
+
+def looks_fields(scen: Scenario) -> list[dict]:
+    """描述欄位裡講外表的那幾個（名稱或 id 有「外」「長相」「打扮」…）：不認識的人只看得到這些（0.15.0）。"""
+    return [f for f in scen.desc_defs if any(w in (f.get("name", "") + f["id"]).lower() for w in LOOK_WORDS)]
+
+
+def _looks(scen: Scenario, state: dict, cid: str) -> str:
+    from game_state import card
+    desc = card(scen, state, cid).get("desc") or {}
+    return "；".join(f"{f['name']}：{desc[f['id']][:60]}" for f in looks_fields(scen) if desc.get(f["id"]))

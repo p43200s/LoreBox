@@ -171,5 +171,99 @@ class PlayerMadeTests(unittest.TestCase):
         self.assertNotIn("沒有的物品", g.state["overrides"]["items"])
 
 
+class GameEditTests(unittest.TestCase):
+    """Game 層：修改物品、地點、任務；回合後整理的認識與稱呼；畫面資料換掉真名。"""
+
+    def setUp(self):
+        from test_novel import FakeLLM
+        self.cfg = appinfo.default_config()
+        self.scen = load_scenario(_paths.DATA, _paths.SID)
+        self.g = Game(self.scen, FakeLLM(), self.cfg)
+
+    def look(self):
+        a = next(a for a in self.g.scen.actions if a.get("builtin") == "look")
+        self.g.play("", lambda t: None, forced={"action": a["id"], "target": "self"})
+
+    def stranger(self):
+        """清掉一位在場人物和主角的關係，讓他變成陌生人（沒有在場人物時找不在場的）。"""
+        st, pid = self.g.state, self.g.state["player"]["id"]
+        from game_state import present_npcs
+        here = present_npcs(st)
+        cid = (here or list(st["npcs"]))[0]
+        st["rel"].get(cid, {}).pop(pid, None)
+        st["rel"].get(pid, {}).pop(cid, None)
+        self.assertFalse(relations.is_known(self.g.scen, st, cid))
+        return cid, bool(here)
+
+    def test_edit_text_structure_and_undo(self):
+        g = self.g
+        self.look()
+        item = g.scen.items[0]
+        with self.assertRaises(Exception):
+            g.edit_entity("location", g.state["location"], {"exits": [g.state["location"]]})
+        g.edit_entity("item", item["id"], {"name": "新名字", "desc": "新的描述"})
+        self.assertEqual(item["name"], "新名字")
+        g.undo()                                     # 文字覆寫撤回不還原
+        self.assertEqual(create.edit_target(g.scen, "item", item["id"])["name"], "新名字")
+        g.edit_entity("item", item["id"], {"name": ""})   # 空字串＝恢復原本的
+        self.assertNotEqual(create.edit_target(g.scen, "item", item["id"])["name"], "新名字")
+        loc = g.add_entity("location", {"name": "林間空地"})["id"]
+        other = next(x for x in g.scen.locations if x not in (loc, g.state["location"]))
+        g.edit_entity("location", loc, {"exits": [other]})
+        made = create.find(g.state, loc)
+        self.assertEqual([x["to"] for x in made["def"]["exits"]], [other])
+        self.assertEqual(made["link"], {})           # 原本連著的地點不在清單裡：連結拿掉
+        with self.assertRaises(Exception):
+            g.edit_entity("location", loc, {"exits": []})
+
+    def test_aftermath_names(self):
+        g = self.g
+        self.look()
+        cid, here = self.stranger()
+        if not here:
+            self.skipTest("開場沒有在場人物")
+        real = g.state["npcs"][cid]["name"]
+        g.llm.replies = [{"names_learned": [], "epithets": [{"id": cid, "text": "斗篷客"}]}]
+        g.after_turn(suggest=False)
+        sch = g.llm.calls[-1]["schema"]["properties"]
+        self.assertIn("names_learned", sch)
+        self.assertIn("【主角還不認識的在場人物】", g.llm.calls[-1]["msgs"][1]["content"])
+        self.assertEqual(relations.display_name(g.scen, g.state, cid), "斗篷客")
+        self.look()
+        prompt = "\n".join(m["content"] for m in g.llm.streamed[-1])
+        self.assertIn(f"{real}＝「斗篷客」", prompt)
+        g.llm.replies = [{"names_learned": [cid], "epithets": []}]
+        out = g.after_turn(suggest=False)
+        self.assertTrue(relations.is_known(g.scen, g.state, cid))
+        self.assertIn(f"得知了{real}的名字", out["changes"])
+        g.undo()
+        self.assertFalse(relations.is_known(g.scen, g.state, cid))   # 撤回那一回合：又不認識了
+
+    def test_epithet_cannot_use_real_name(self):
+        g = self.g
+        self.look()
+        cid, here = self.stranger()
+        if not here:
+            self.skipTest("開場沒有在場人物")
+        real = g.state["npcs"][cid]["name"]
+        g.llm.replies = [{"epithets": [{"id": cid, "text": real[:2] + "大人"}]}]
+        g.after_turn(suggest=False)
+        self.assertNotIn(cid, g.state.get("epithets", {}))
+
+    def test_mask_view(self):
+        import app
+        g = self.g
+        cid, _ = self.stranger()
+        real = g.state["npcs"][cid]["name"]
+        table = app.stranger_table(g.scen, g.state)
+        self.assertIn(real, table)
+        view = {"npcs": [{"id": cid, "name": real}], "turns": [{"narration": f"{real}來了", "facts": [f"和{real}交談"]}]}
+        out = app.mask_names(view, table)
+        self.assertEqual(out["npcs"][0]["id"], cid)              # id 不動
+        self.assertNotEqual(out["npcs"][0]["name"], real)
+        self.assertEqual(out["turns"][0]["narration"], f"{real}來了")   # 正文不動
+        self.assertNotIn(real, out["turns"][0]["facts"][0])
+
+
 if __name__ == "__main__":
     unittest.main()
