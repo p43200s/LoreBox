@@ -333,6 +333,7 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-game .chip.secret { background: var(--secret-bg); color: var(--secret); }
 #scr-game .outcome-crit, #scr-game .outcome-success { color: var(--good); font-weight: bold; }
 #scr-game .outcome-failure, #scr-game .outcome-fumble { color: var(--bad); font-weight: bold; }
+#scr-game .outcome-partial { color: var(--warn, #b8860b); font-weight: bold; }
 #scr-game .narration { font-size: var(--story-size, 16px); line-height: 1.9; }
 #scr-game .narration p { margin: 0 0 .8em; }
 #scr-game .narration .speech { color: var(--speech); }
@@ -916,3 +917,7 @@ html[data-theme="dark"] { --tone-love: #e07aa3; --tone-plot: #7ba6e6; --tone-lif
 #dlg-env #env-narration label { display: grid; grid-template-columns: 170px 1fr; align-items: center; gap: 2px 12px; margin: 6px 0; font-size: 13px; }
 #dlg-env #env-narration select { min-width: 0; padding: 3px 4px; margin: 0; }
 #dlg-env #env-narration label.inline { display: flex; gap: 6px; align-items: flex-start; }
+
+/* 數值的「AI 調整」欄（0.14.0）：勾選＋一回合上限 */
+.aistep { display: inline-flex; align-items: center; gap: 4px; }
+.aistep input[type="number"] { width: 4.5em; }

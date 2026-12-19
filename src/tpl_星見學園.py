@@ -786,12 +786,20 @@
                 'relation': [
                     {
                         'name': '好感',
+                        'ai': {'step': 5},
                         'min': -30,
                         'max': 100,
                         'init': 0,
                         'tiers': [[-30, '冷漠疏離'], [0, '普通同學'], [25, '友善朋友'], [50, '心動在意'], [75, '深愛眷戀']],
                     },
-                    {'name': '心動度', 'min': 0, 'max': 100, 'init': 0, 'hidden': True},
+                    {
+                        'name': '心動度',
+                        'ai': {'step': 5},
+                        'min': 0,
+                        'max': 100,
+                        'init': 0,
+                        'hidden': True,
+                    },
                 ],
             },
             'generate': {'character': True, 'item': True, 'location': True, 'quest': True},

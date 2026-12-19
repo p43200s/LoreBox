@@ -286,6 +286,42 @@ class QuestValidationTests(unittest.TestCase):
             self.assertIn(msg, err)
 
 
+class AdjustTests(Base):
+    """0.14.0：敘事數值（game_adjust）的上限、手動拋接的【數值】區塊與格式檢查。"""
+
+    def test_step_and_open_stats(self):
+        import game_adjust as adjust
+        self.assertEqual(adjust.step_of({"min": -50, "max": 100, "ai": True}), 15)
+        self.assertEqual(adjust.step_of({"min": 0, "max": 100, "ai": {"step": 4}}), 4)
+        self.assertEqual(adjust.step_of({"min": 0, "max": 100}), 0)
+        self.assertEqual(adjust.step_of({"type": "tag", "options": [{"name": "a"}], "ai": True}), 0)
+        self.assertEqual(list(adjust.open_stats(self.scen)), ["信任"])
+
+    def test_parse_relay_and_apply(self):
+        import game_adjust as adjust
+        rows = adjust.parse_relay(self.scen, self.st, "巴林→主角：信任 +3（被逗笑了）\n亂寫的一行\n巴林：力氣 +2")
+        self.assertEqual(rows, [{"who": "巴林", "stat": "信任", "toward": "player", "delta": 3, "why": "被逗笑了"}])
+        before = self.rel("巴林")
+        done, rej, deltas = adjust.apply(self.scen, self.st, rows)
+        self.assertEqual(self.rel("巴林"), before + 3)
+        self.assertEqual(done[0]["text"], "巴林對" + self.st["player"]["name"] + "的信任 +3（被逗笑了）")
+        self.assertEqual(rej, [])
+
+    def test_ai_stat_errors(self):
+        data = _paths.copy_data(self)
+
+        def bad(w):
+            w["sheet"]["relation"][0]["ai"] = {"step": 0}
+            w["sheet"]["attrs"][0]["ai"] = "yes"
+            next(x for x in w["sheet"]["status"] if x.get("type") == "tag")["ai"] = True
+        edit(data, "world.json", bad)
+        with self.assertRaises(ValueError) as cm:
+            load_scenario(data, SID)
+        err = str(cm.exception)
+        for msg in ("ai.step", "ai（AI 可依劇情調整）", "標籤型狀態不能開放 AI 調整"):
+            self.assertIn(msg, err)
+
+
 class SampleWorldContentTests(unittest.TestCase):
     """範例世界本身的任務、贈禮實際走一遍（不改世界）。"""
 

@@ -331,6 +331,51 @@ class GameNovelTests(unittest.TestCase):
         g.undo()
         self.assertEqual(g.state["inv"]["金幣"], gold)
 
+    def test_aftermath_adjust(self):
+        """0.14.0：回合後整理依劇情提議數值調整 → 夾在 step 內套用、記在回合上；不在場的對象不套用；撤回一起還原。"""
+        import game_relations as relations
+        g = Game(self.scen, FakeLLM(), self.cfg)
+        g.play("", lambda t: None, forced=self.look(g))
+        lily = next(c for c in g.state["npcs"] if g.state["npcs"][c]["name"] == "莉莉絲")
+        pid = g.state["player"]["id"]
+        before = relations.get(g.scen, g.state, lily, pid)["信任"]
+        g.llm.replies = [{"adjust": [{"who": lily, "stat": "信任", "toward": "player", "delta": 9, "why": "主角替她解圍"},
+                                     {"who": lily, "stat": "信任", "toward": "player", "delta": 3, "why": "重複"},
+                                     {"who": "伊格尼斯", "stat": "信任", "toward": "player", "delta": 2, "why": "不在場"}]}]
+        out = g.after_turn(suggest=False)
+        call = g.llm.calls[-1]
+        self.assertEqual(call["schema"]["properties"]["adjust"]["items"]["properties"]["stat"]["enum"], ["信任"])
+        self.assertIn("【目前的關係與狀態】", call["msgs"][1]["content"])
+        self.assertEqual(relations.get(g.scen, g.state, lily, pid)["信任"], before + 5)    # 夾在 step 5
+        self.assertTrue(any("信任 +5（主角替她解圍）" in c for c in out["changes"]))
+        self.assertEqual(len(g.turns[-1]["adjust"]), 1)                                   # 同一個數值只算一次
+        self.assertTrue(g.turns[-1]["rejected"])                                          # 伊格尼斯不在場
+        self.assertEqual(relations.get(g.scen, g.turns[-1]["state"], lily, pid)["信任"], before + 5)   # 最新快照
+        g.play("", lambda t: None, forced=self.look(g))
+        self.assertIn("【會隨劇情變化的數值】信任", "\n".join(m["content"] for m in g.llm.streamed[-1]))
+        g.undo()
+        g.undo()
+        self.assertEqual(relations.get(g.scen, g.state, lily, pid)["信任"], before)
+
+    def test_ai_verdict_for_other(self):
+        """0.14.0：「其他」由 AI 裁定：意圖解析一起回答 outcome，說書人照結果寫；對象不在場一律失敗；關掉就不問。"""
+        g = Game(self.scen, FakeLLM(), self.cfg)
+        g.play("", lambda t: None, forced=self.look(g))
+        other = next(a["id"] for a in g.scen.actions if a.get("builtin") == "other")
+        lily = next(c for c in g.state["npcs"] if g.state["npcs"][c]["name"] == "莉莉絲")
+        g.llm.replies = [{"action": other, "target": f"npc:{lily}", "outcome": "部分成功", "why": "她半信半疑"}]
+        g.play("我說服莉莉絲帶我去龍谷", lambda t: None)
+        self.assertIn("outcome", g.llm.calls[-1]["schema"]["properties"])
+        self.assertEqual(g.turns[-1]["result"]["verdict"], {"outcome": "部分成功", "why": "她半信半疑"})
+        self.assertIn("AI 裁定：部分成功——她半信半疑", "\n".join(m["content"] for m in g.llm.streamed[-1]))
+        g.llm.replies = [{"action": other, "target": "self", "outcome": "無需判定", "why": ""}]
+        g.play("我隨口哼歌", lambda t: None)
+        self.assertNotIn("verdict", g.turns[-1]["result"])
+        g.scen.world["ai"] = {"verdict": False}
+        g.llm.replies = [{"action": other, "target": "self"}]
+        g.play("我隨口哼歌", lambda t: None)
+        self.assertNotIn("outcome", g.llm.calls[-1]["schema"]["properties"])
+
     def test_aftermath_hooks_agendas_and_undo(self):
         g = Game(self.scen, FakeLLM(), self.cfg)
         self.assertIn("seed", g.state["director"])

@@ -1101,6 +1101,7 @@
                 'relation': [
                     {
                         'name': '信任',
+                        'ai': {'step': 5},
                         'min': -50,
                         'max': 100,
                         'init': 0,

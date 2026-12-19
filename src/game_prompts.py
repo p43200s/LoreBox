@@ -5,6 +5,7 @@
 """
 import re
 
+import game_adjust as adjust
 import game_combat as combat
 import game_geo as geo
 import game_items as items
@@ -17,6 +18,23 @@ from game_scenario import NARRATION_DEFAULTS, Scenario, is_tag, narration_settin
 from game_state import build_ctx, card, current_weather, present_npcs, season_info, slot_name, time_text
 
 OUTCOME_TEXT = {"crit": "大成功", "success": "成功", "failure": "失敗", "fumble": "大失敗"}
+VERDICTS = ("無需判定", "成功", "部分成功", "失敗")   # 「其他」行動的 AI 裁定（意圖解析一起回答）
+
+
+def verdict_of(scen: Scenario, state: dict, raw: dict, target: str) -> dict | None:
+    """意圖解析回答的 outcome、why → {"outcome", "why"}；無需判定或關閉時回傳 None。
+    程式把關：對象不在場（absent:）時一律失敗。"""
+    if not scen.ai["verdict"] or not isinstance(raw, dict):
+        return None
+    oc = raw.get("outcome")
+    if oc not in VERDICTS[1:]:
+        return None
+    why = str(raw.get("why") or "").strip()[:30]
+    kind, _, rid = str(target or "").partition(":")
+    if kind == "absent":
+        name = state["npcs"].get(rid, {}).get("name") or rid
+        return {"outcome": "失敗", "why": f"{name}不在這裡"}
+    return {"outcome": oc, "why": why}
 
 
 # === ① 意圖解析 ===
@@ -138,6 +156,13 @@ def build_intent_request(scen: Scenario, state: dict, player_input: str, last_na
     if usable:   # 有組合互動可用時才加 item（不影響沒有組合互動的回合）
         props["item"] = {"type": "string", "enum": ["", *usable]}
         system += (f"\n{rule}. 選了列有「搭配物品」的行動時，item 照抄玩家要用的那件物品 id；其他行動 item 填空字串。")
+        rule += 1
+    if scen.ai["verdict"] and other in options:   # 「其他」由 AI 裁定成敗（0.14.0）
+        props["outcome"] = {"type": "string", "enum": list(VERDICTS)}
+        props["why"] = {"type": "string", "maxLength": 30}
+        system += (f"\n{rule}. 選了 {other} 時，outcome 判斷玩家想做的事在目前情境能不能做到：只是交談、詢問、"
+                   "不需要能力或運氣的小事填「無需判定」；有難度、有人反對、要說服或騙過別人時，依情境合理判斷"
+                   "「成功」「部分成功」或「失敗」，why 用一句話寫理由。選了其他行動時 outcome 填「無需判定」、why 填空字串。")
         rule += 1
     if with_reason:  # 先寫一句理由再選行動（JSON 依屬性順序生成）。範例劇本實測準確率無差異、每回合慢約 0.3 秒，故預設關閉
         props = {"reason": {"type": "string", "maxLength": 60}, **props}
@@ -521,7 +546,10 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
     會變動的內容都放在 prompt 尾端，前面的系統設定與歷史才能命中 prompt cache。"""
     if result.get("builtin") == "other":
         here = scen.locations[state["location"]]["name"]
-        verdict = ("- 行動：其他（系統未做判定。依玩家輸入自然推展，但不可產生任何實質進展："
+        ai = result.get("verdict")
+        judged = (f"AI 裁定：{ai['outcome']}" + (f"——{ai['why']}" if ai.get("why") else "")
+                  + "。照這個結果寫出嘗試的經過與對方的反應" if ai else "系統未做判定")
+        verdict = (f"- 行動：其他（{judged}。依玩家輸入自然推展，但不可產生任何實質進展："
                    f"主角整回合留在{here}，玩家想去別處時只寫到動身前或剛起步就停下，絕不寫抵達或已在別處；只能拿出「主角隨身物品」裡有的東西，玩家提到身上沒有的物品時，寫主角發現身上沒有；"
                    "想做的事需要系統判定才算數時（逃離戰鬥、送禮、交易），只寫出嘗試與對方的反應）")
     else:
@@ -584,6 +612,8 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
         + (f"【在場人物身上的東西】{others}（買賣、交換照這些寫；價值是參考價）\n"
            if transfer.enabled(scen) and (others := transfer.holdings_text(scen, state, with_player=False)) else "")
         + (f"【進行中的任務】{qs}\n" if (qs := quests.narrator_text(scen, state)) else "")
+        + (f"【會隨劇情變化的數值】{adj}（系統會依你寫的劇情調整，人物的反應要寫出起伏與原因）\n"
+           if (adj := adjust.narrator_note(scen)) else "")
         + (f"\n【重要經歷（大事記）】\n{chronicle}\n" if chronicle else "")
         + (f"\n【相關設定】\n{lore}\n" if lore else "")
         + (f"\n【可以暗示、不可說破的方向】\n{foreshadow}\n" if foreshadow else "")

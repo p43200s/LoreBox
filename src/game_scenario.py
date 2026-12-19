@@ -153,7 +153,8 @@ ENDING_KEYS = ("id", "name", "kind", "for", "when", "text")
 MODE_KEYS = ("id", "name", "exit", "exit_when", "time", "ticks")
 MODE_EXIT_KEYS = ("name", "cost", "effects", "fact")
 STAT_KEYS = ("id", "name", "type", "min", "max", "init", "hidden", "tiers", "grow", "options", "on_min", "on_max",
-             "chronicle")
+             "chronicle", "ai")
+AI_STAT_KEYS = ("step",)                   # 數值的 ai：true（一次最多全距的 10%）或 {"step": 一次最多增減多少}（game_adjust）
 TAG_OPTION_KEYS = ("name", "check_bonus", "adv", "disables", "time_scale", "lasts", "per_slot", "on_expire")
 LASTS_KEYS = ("time", "ticks")             # 標籤選項的持續時間，寫法同行動的耗時
 WEATHER_EFFECT_KEYS = ("set", "until")     # 天氣覆寫效果
@@ -1314,6 +1315,17 @@ def _check_sheet(scen: Scenario, e: list[str]) -> None:
             check_keys(sd, STAT_KEYS, where, e)
             if "chronicle" in sd and not isinstance(sd["chronicle"], bool):
                 e.append(f"{where}：chronicle（分級變化要不要寫進大事記）必須是 true 或 false")
+            if "ai" in sd:
+                ai = sd["ai"]
+                if isinstance(ai, dict):
+                    check_keys(ai, AI_STAT_KEYS, f"{where} 的 ai", e)
+                    st = ai.get("step")
+                    if st is not None and not (isinstance(st, int) and not isinstance(st, bool) and st >= 1):
+                        e.append(f"{where}：ai.step（AI 一次最多增減多少）必須是正整數")
+                elif not isinstance(ai, bool):
+                    e.append(f"{where}：ai（AI 可依劇情調整）必須是 true、false 或 {{\"step\": 數字}}")
+                if ai and g == "status" and is_tag(sd):
+                    e.append(f"{where}：標籤型狀態不能開放 AI 調整（只有數值可以）")
             if g == "status" and is_tag(sd):
                 opts = sd.get("options")
                 if not (isinstance(opts, list) and opts and all(isinstance(o, dict) and o.get("name") for o in opts)):

@@ -870,6 +870,11 @@ function renderVerdict(node, t) {
     }
     node.append(el("span", `outcome-${t.check.outcome}`, t.check.outcome_text));
   }
+  if (t.verdict) {   // 「其他」由 AI 裁定（0.14.0）
+    const cls = { "成功": "success", "部分成功": "partial", "失敗": "failure" }[t.verdict.outcome] || "";
+    node.append("｜AI 裁定：", el("span", `outcome-${cls}`, t.verdict.outcome));
+    if (t.verdict.why) node.append(`（${t.verdict.why}）`);
+  }
   node.append("〕");
   for (const x of t.revealed || []) node.append(el("span", "chip secret", `解開秘密：${x}`));
   if (show) {

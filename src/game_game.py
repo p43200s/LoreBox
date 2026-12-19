@@ -27,6 +27,7 @@ import game_quests as quests
 import game_rules as rules
 import game_skeleton as skeleton
 import game_suggest as sug
+import game_adjust as adjust
 import game_transfer as transfer
 import sys_appinfo as appinfo
 import sys_saves as saves
@@ -34,7 +35,7 @@ from game_expr import ExprError, evaluate
 from game_prompts import (agenda_of, build_intent_request, build_narrator_messages, build_turn_message, foreshadow_text,
                           guard_custom, guard_focus, guard_go, guard_look, layered, locations_layered, nearby_text, normalize_intent, normalize_item,
                           novel_text, other_action_id, plain_narration, present_cards_text, route_step, trim_to_sentence,
-                          clean_narration, last_said_text)
+                          clean_narration, last_said_text, verdict_of)
 from game_rules import InvalidAction, resolve
 from game_scenario import Scenario, effect_target, is_tag, load_scenario, narration_settings
 from game_state import build_ctx, new_state, present_npcs, time_text, update_ages
@@ -231,6 +232,9 @@ class Game:
                              player_input=text, arrivals=arrivals, item=intent.get("item"), goal=intent.get("goal"),
                              director_event=pick["id"] if pick and pick["kind"] == "event" else None)
             intent["item"] = result["item"]   # 只有一件可用時由規則自動選定；寫進紀錄，重播一致
+            if result.get("builtin") == "other" and intent.get("source") == "llm" \
+                    and (v := verdict_of(self.scen, self.state, intent.get("raw"), intent["target"])):
+                result["verdict"] = v   # 「其他」由 AI 裁定（0.14.0）：說書人照結果寫，畫面標「AI 裁定」
             goal = intent.get("goal")
             if goal and goal in self.scen.locations and self.state["location"] != goal:   # 說書人才不會寫成已經抵達
                 far, now = self.scen.locations[goal]["name"], self.scen.locations[self.state["location"]]["name"]
@@ -288,7 +292,8 @@ class Game:
             rng = mem.pending_chunk(len(self.turns), self.sections, self.mem_cfg)
             self.llm.extra = {**(mem.relay_section_request(rng, mem.section_chars(self.mem_cfg)) if rng else {}),
                               "伏筆": hooks.RELAY_REQUEST,
-                              **({"物品": transfer.RELAY_REQUEST} if transfer.enabled(self.scen) else {})}
+                              **({"物品": transfer.RELAY_REQUEST} if transfer.enabled(self.scen) else {}),
+                              **({"數值": adjust.RELAY_REQUEST} if adjust.enabled(self.scen) else {})}
         # 引號在串流時就轉成「」『』；正文和前 3 回合太像時自動重寫（溫度逐次調高），畫面清掉重播
         previous = [t.get("narration", "") for t in self.turns[-prose.LOOKBACK:]]
         attempt = 0
@@ -315,6 +320,8 @@ class Game:
                 record["_relay_hooks"] = self.llm.last_blocks["伏筆"]
             if self.llm.last_blocks.get("物品"):
                 record["_relay_items"] = self.llm.last_blocks["物品"]
+            if self.llm.last_blocks.get("數值"):
+                record["_relay_stats"] = self.llm.last_blocks["數值"]
         # 清掉亂碼與結尾問玩家的句子；寫到上限被截斷時收在最後一個完整的句子
         # （已經顯示的部分，畫面以 done 的正文為準）。結局也收，只是不截太多；手動拋接是使用者貼回來的完整回覆，只清不截。
         world = msgs[0]["content"] if msgs and msgs[0].get("role") == "system" else ""
@@ -784,7 +791,7 @@ class Game:
         hints = sug.pick_hints(self.scen, self.state) if suggest else []
         need = self._agenda_needed() if self.novel else None
         req = gen.build_aftermath_request(self.scen, self.state, self.turns[-1]["narration"], hints, suggest, count,
-                                          novel=need, transfers=self._want_transfers())
+                                          novel=need, transfers=self._want_transfers(), adjust=adjust.enabled(self.scen))
         if req is None:
             return out
         msgs, schema, options, menu = req
@@ -818,14 +825,26 @@ class Game:
         return transfer.enabled(self.scen) and not any(d.get("owner") in ("inv", "npc_inv") for d in r.get("deltas", []))
 
     def _apply_changes(self, report: dict) -> list[str]:
-        """回合後整理提議的狀態變化（0.14.0）：物品轉移。記在最後一回合的 changes（畫面顯示）與 rejected
-        （沒通過檢查的，下一回合當作更正告訴說書人）；寫進目前狀態與最新快照，撤回這一回合時一起還原。"""
+        """回合後整理提議的狀態變化（0.14.0）：物品轉移、敘事數值。記在最後一回合的 changes（畫面顯示）與 rejected
+        （沒通過檢查的，下一回合當作更正告訴說書人）；寫進目前狀態與最新快照，撤回這一回合時一起還原。
+        數值跨越分級時照一般規則寫進大事記。"""
         done, rejected = transfer.apply(self.scen, self.state, report.get("transfers"))
-        if not done and not rejected:
+        adj_done, adj_rejected, deltas = adjust.apply(self.scen, self.state, report.get("adjust"))
+        if not done and not rejected and not adj_done and not adj_rejected:
             return []
         rec = self.turns[-1]
-        rec["changes"] = rec.get("changes", []) + [d["text"] for d in done]
-        rec["rejected"] = rec.get("rejected", []) + rejected
+        rec["changes"] = rec.get("changes", []) + [d["text"] for d in done] + [d["text"] for d in adj_done
+                                                                               if not d.get("hidden")]
+        rec["rejected"] = rec.get("rejected", []) + rejected + adj_rejected
+        if adj_done:
+            rec["adjust"] = rec.get("adjust", []) + adj_done
+            for d in rules._merge_deltas(deltas):
+                hidden = (self.scen.stat_def(d["owner"], d["stat"]) or {}).get("hidden")
+                for text, keep in rules._tier_facts(self.scen, [d]):
+                    if not hidden:
+                        rec["changes"].append(text)
+                    if keep:
+                        rules.chronicle(self.scen, self.state, text)
         self._commit()
         return rec["changes"]
 
@@ -866,6 +885,9 @@ class Game:
         text = record.pop("_relay_items", None)
         if text:
             self._apply_changes({"transfers": transfer.parse_relay(self.scen, self.state, text)})
+        text = record.pop("_relay_stats", None)
+        if text:
+            self._apply_changes({"adjust": adjust.parse_relay(self.scen, self.state, text)})
 
     # === 劇情建議 ===
 

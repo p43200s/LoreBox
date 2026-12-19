@@ -334,6 +334,7 @@ def turn_view(rec: dict) -> dict:
         "ticks": r.get("ticks", 0),
         "mode": r.get("mode", ""), "legacy": rec.get("legacy"),
         "check": dict(check, outcome_text=OUTCOME_TEXT[check["outcome"]]) if check else None,
+        "verdict": r.get("verdict"),
         "deltas": [d for d in r.get("deltas", []) if not isinstance(d["after"], bool)],
         "facts": r.get("facts", []), "intent": rec.get("intent"), "lore": rec.get("lore", []),
         "stats": rec.get("narrate_stats"), "revealed": r.get("revealed_names", []),

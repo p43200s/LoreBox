@@ -160,6 +160,26 @@ const Forms = (() => {
       const dflt = f.default ?? false;
       input.checked = value ?? dflt;
       get = () => (input.checked === dflt && f.optional !== false ? undefined : input.checked);
+    } else if (t === "aistep") {
+      // 數值的 ai（0.14.0）：勾選＝AI 可依劇情調整；數字＝一回合最多增減多少（空白＝全距的 10%）
+      input = el("span", "aistep");
+      const on = el("input"), n = el("input");
+      on.type = "checkbox";
+      n.type = "number";
+      n.min = 1;
+      n.placeholder = "10%";
+      on.checked = !!value;
+      n.value = value && typeof value === "object" && value.step ? value.step : "";
+      n.disabled = !on.checked;
+      on.addEventListener("change", () => { n.disabled = !on.checked; });
+      input.append(on, n);
+      get = () => {
+        if (!on.checked) return undefined;
+        if (n.value.trim() === "") return true;
+        const v = Number(n.value);
+        if (!Number.isInteger(v) || v < 1) throw new Error(`${f.label || f.key}：一回合的上限必須是正整數`);
+        return { step: v };
+      };
     } else if (t === "tri") {
       input = el("select");
       options(input, [["", "（未設定）"], ["true", f.yes || "是"], ["false", f.no || "否"]],
@@ -868,6 +888,7 @@ const Editors = (() => {
       { key: "init", label: "預設", type: "int", width: "70px", init: 0 },
       { key: "hidden", label: "隱藏", type: "bool", width: "44px", title: "不在畫面上顯示" },
       { key: "chronicle", label: "大事記", type: "bool", default: true, width: "50px", title: "分級變化寫進大事記（說書人長期記得）" },
+      { key: "ai", label: "AI 調整", type: "aistep", width: "90px", title: "勾選後 AI 會依劇情增減（例如被幫助時好感上升）；數字是一回合最多增減多少，空白＝全距的 10%" },
       { key: "$more", label: key === "sheet.skills" ? "分級與成長" : "分級", type: "sub",
         summary: (r) => summaryOf([joinNames(r.tiers, (t) => Array.isArray(t) && t[1]), r.grow !== undefined && `成長 ${r.grow}`]),
         schema: () => [tiersTable(), ...(key === "sheet.skills" ? [{ key: "grow", label: "成長量", short: "成長", type: "value",
@@ -908,6 +929,7 @@ const Editors = (() => {
       { key: "init", label: "預設", type: "value", width: "80px", init: 0, title: "標籤型狀態寫選項名稱", expr: false },
       { key: "hidden", label: "隱藏", type: "bool", width: "40px", title: "不在畫面上顯示" },
       { key: "chronicle", label: "大事記", type: "bool", width: "50px", title: "分級變化寫進大事記（預設不寫：狀態變化太頻繁）" },
+      { key: "ai", label: "AI 調整", type: "aistep", width: "90px", title: "只有數值狀態可以開放（戰鬥中不調整）。勾選後 AI 會依劇情增減（例如被幫助時好感上升）；數字是一回合最多增減多少，空白＝全距的 10%" },
       { key: "$more", label: "分級與效果", type: "sub", note: selfNote,
         summary: (r) => (r.type === "tag" ? summaryOf([joinNames(r.options, (o) => o && o.name)])
           : summaryOf([joinNames(r.tiers, (t) => Array.isArray(t) && t[1]), has(r.on_min) && "下限效果", has(r.on_max) && "上限效果"])),
@@ -1045,6 +1067,8 @@ const Editors = (() => {
       { type: "section", label: "交給 AI 的部分", tab: "rules", note: "說書人寫完每一回合後，回合後整理照劇情提議變化，程式檢查後才套用（畫面會列出來，撤回回合時一起還原）。" },
       { key: "ai.items", label: "物品換手上限", type: "int", placeholder: 10,
         note: "劇情寫到付錢、買賣、收下、交出、偷走時，AI 提議雙方物品的增減，一筆最多幾個；0＝不讓 AI 動物品。要向人物買東西，人物要有「身上的物品」" },
+      { key: "ai.verdict", label: "其他行動由 AI 裁定", type: "bool", default: true,
+        note: "玩家做了清單外的事（說服、欺騙、攀爬……）時，由 AI 依情境判斷成功、部分成功或失敗，說書人照結果寫；取消勾選＝不判定。AI 可依劇情調整的數值在「人物卡欄位」各表的「AI 調整」欄勾選" },
 
       ...generateFields(ctx),
     ];
