@@ -301,9 +301,8 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 /* 可以點的東西：主角名、人物名、敘事裡的名稱、側欄的物品與環境 */
 #scr-game .ref { cursor: pointer; }
 #scr-game .ref:hover { color: var(--accent); }
-/* 左右欄可以點的名稱（0.13.1）：虛線底線＋▾，看得出點了會跳出選單 */
+/* 左右欄可以點的名稱（0.13.1）：虛線底線，看得出點了會跳出選單 */
 #scr-game :is(#col-left, #col-right) .ref:not(.chip-btn):not(button) { text-decoration: underline dotted var(--accent); text-underline-offset: 3px; }
-#scr-game :is(#col-left, #col-right) .ref:not(.chip-btn):not(button):not(.is-new)::after { content: "▾"; font-size: .7em; margin-left: 2px; color: var(--accent); text-decoration: none; display: inline-block; }
 #scr-game .chip-btn.ref:hover { border-color: var(--accent); }
 #scr-game .ref.inline { text-decoration: underline dotted; text-decoration-color: var(--accent); text-underline-offset: 3px; }
 #scr-game .refs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; }

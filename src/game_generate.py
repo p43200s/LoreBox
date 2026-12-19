@@ -18,7 +18,7 @@ from game_prompts import action_lines, intent_id, other_action_id
 from game_rules import available_actions
 from game_scenario import Scenario
 from game_state import present_npcs, time_text
-from game_suggest import TONES
+from game_suggest import TONES, plot_context
 
 NAME = {"type": "string", "maxLength": create.NAME_MAX}
 SHORT = {"type": "string", "maxLength": 80}
@@ -418,11 +418,8 @@ def build_aftermath_request(scen: Scenario, state: dict, narration: str, hints: 
     options = {}
     lines = []
     if with_suggest:
-        avail = available_actions(scen, state)
-        other = other_action_id(scen)
-        taken = {a["id"] for a, _ in avail}
-        options = {intent_id(a, taken): refs for a, refs in avail if a["id"] != other}
-        lines = action_lines(scen, state, avail, skip=other)
+        from game_suggest import SUGGEST_RULE, suggest_options
+        options, lines, other = suggest_options(scen, state)
         all_targets = sorted({r for refs in options.values() for r in refs})
         props["options"] = {
             "type": "array", "minItems": count, "maxItems": count,
@@ -435,7 +432,8 @@ def build_aftermath_request(scen: Scenario, state: dict, narration: str, hints: 
         rules.append(
             f"options：為玩家（扮演{pname}）提出 {count} 個下一步。先選 action 與 target（照抄可用行動列出的對象），"
             "tone 標示傾向（感情：經營人際；劇情：探索或推進；生計：賺錢、移動、休息），再寫 text：以「我」開頭、15～35 字的具體行動。"
-            "選項之間要有明顯差異；若有「可引導的方向」，至少一個朝那裡推進但不說破。")
+            "選項之間要有明顯差異；若有「可引導的方向」，至少一個朝那裡推進但不說破。"
+            + SUGGEST_RULE.format(other=other) + "參考【劇情脈絡】。")
     plural = {"character": "characters", "item": "items", "location": "locations", "quest": "quests"}
     for k in kinds:
         props[plural[k]] = {"type": "array", "maxItems": 2, "items": entity_schema(scen, k, menu)}
@@ -461,7 +459,7 @@ def build_aftermath_request(scen: Scenario, state: dict, narration: str, hints: 
     hint_text = "\n".join(f"- {h['hint']}" for h in hints) or "（無）"
     names = sorted(create._all_names(scen) | {pname})
     user = (f"【目前情境】{time_text(scen, state)}，{scen.locations[state['location']]['name']}，在場人物：{present}\n"
-            + (f"【可引導的方向】\n{hint_text}\n" if with_suggest else "")
+            + (f"【可引導的方向】\n{hint_text}\n【劇情脈絡】\n{plot_context(scen, state)}\n" if with_suggest else "")
             + (f"【已經有的名稱】{'、'.join(names)}\n" if kinds else "")
             + novel_extra
             + f"\n【剛發生的劇情】\n{narration[-1200:]}")

@@ -890,6 +890,38 @@ class FeedbackTests(unittest.TestCase):
         known = set(g.state["met"]) | set(stored.get(pid, {})) | {c for c, r in stored.items() if pid in r}
         self.assertEqual(ids - {pid}, {c for c in known if g.state["npcs"][c].get("alive", True)})
 
+    def test_guard_focus(self):
+        """0.14.0：正在和莉莉絲說話，模型把沒指名的話歸給巴林 → 改回莉莉絲；點名巴林時照模型。"""
+        from game_prompts import guard_focus
+        self.state["npcs"]["巴林"]["location"] = self.state["location"]
+        self.state["focus"] = ["莉莉絲"]
+        opts = {"其他": ["self", "npc:莉莉絲", "npc:巴林"]}
+        g = lambda text, t="npc:巴林": guard_focus(self.scen, self.state, "其他", t, text, opts)[:2]   # noqa: E731
+        self.assertEqual(g("你剛才說的是真的嗎？"), ("其他", "npc:莉莉絲"))
+        self.assertEqual(g("轉頭問巴林：你怎麼看？"), ("其他", "npc:巴林"))
+        self.assertEqual(g("你好", "self"), ("其他", "self"))                 # 不是人物對象：不管
+        self.state["focus"] = []
+        self.assertEqual(g("你剛才說的是真的嗎？"), ("其他", "npc:巴林"))      # 沒有焦點：照模型
+
+    def test_suggest_options(self):
+        """0.14.0：劇情建議不提觀察、等待、邀請同行這類操作，可以建議自由行動（其他）；劇情脈絡有任務的下一步。"""
+        from game_suggest import build_suggest_request, plot_context, suggest_options
+        options, lines, other = suggest_options(self.scen, self.state)
+        builtins = {a.get("builtin") for a in self.scen.actions if a["id"] in options}
+        self.assertIn(other, options)
+        self.assertFalse(builtins & {"look", "wait", "invite", "dismiss", "take", "drop"})
+        ctx = plot_context(self.scen, self.state)
+        self.assertIn("下一步", ctx)
+        msgs, schema, opts = build_suggest_request(self.scen, self.state, "", [])
+        self.assertIn(other, schema["properties"]["options"]["items"]["properties"]["action"]["enum"])
+        self.assertIn("【劇情脈絡】", msgs[1]["content"])
+
+    def test_intent_mentions_focus(self):
+        from game_prompts import build_intent_request
+        self.state["focus"] = ["莉莉絲"]
+        msgs, _, _ = build_intent_request(self.scen, self.state, "真的嗎？", "")
+        self.assertIn("【正在交談的對象】莉莉絲", msgs[1]["content"])
+
     def test_guard_custom(self):
         """0.13.1：只是問招式名稱，模型卻判成自訂的「請教劍術」→ 改判其他、保留那個人；明說請教時照舊。"""
         from game_prompts import guard_custom

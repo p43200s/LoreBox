@@ -31,7 +31,7 @@ import sys_appinfo as appinfo
 import sys_saves as saves
 from game_expr import ExprError, evaluate
 from game_prompts import (agenda_of, build_intent_request, build_narrator_messages, build_turn_message, foreshadow_text,
-                          guard_custom, guard_go, guard_look, layered, locations_layered, nearby_text, normalize_intent, normalize_item,
+                          guard_custom, guard_focus, guard_go, guard_look, layered, locations_layered, nearby_text, normalize_intent, normalize_item,
                           novel_text, other_action_id, plain_narration, present_cards_text, route_step, trim_to_sentence,
                           clean_narration, last_said_text)
 from game_rules import InvalidAction, resolve
@@ -174,6 +174,8 @@ class Game:
                 action, target, note = guard_look(self.scen, action, target, text, options, other)
             if not note:
                 action, target, note = guard_custom(self.scen, action, target, text, options, other)
+            if not note:
+                action, target, note = guard_focus(self.scen, self.state, action, target, text, options)
             goal = None
             if action == other and (step := route_step(self.scen, self.state, text, options)):   # 目的地不相鄰：先走一站
                 action, target, goal = step

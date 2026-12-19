@@ -13,6 +13,43 @@ from game_scenario import Scenario
 from game_state import build_ctx, present_npcs, time_text
 
 TONES = ("感情", "劇情", "生計")   # 劇情建議的傾向（畫面標示用）
+# 劇情建議不提的操作型內建行動（0.14.0 試玩：建議常是「觀察」「邀請同行」，沒有推進劇情）
+SKIP_BUILTINS = ("look", "wait", "invite", "dismiss", "take", "drop", "loot", "cover", "retreat")
+SUGGEST_RULE = ("每個選項都要讓劇情往前走：追問線索、回應人物的動機、推進任務或伏筆、做出選擇；"
+                "不要只是觀察、等待、整理隊伍或撿東西。想做的事不在清單裡的行動時，選「{other}」並把要做、要說的寫進 text。")
+
+
+def suggest_options(scen: Scenario, state: dict) -> tuple[dict, list[str], str]:
+    """劇情建議的候選（回合後整理與單獨的建議共用）：拿掉操作型內建行動，保留「其他」（自由行動）。
+    回傳 (行動 → 可選對象, 給模型的行動清單, 其他的 id)。"""
+    avail = [(a, refs) for a, refs in available_actions(scen, state) if a.get("builtin") not in SKIP_BUILTINS]
+    other = other_action_id(scen)
+    taken = {a["id"] for a, _ in avail}
+    options = {intent_id(a, taken): refs for a, refs in avail}
+    return options, action_lines(scen, state, avail), other
+
+
+def plot_context(scen: Scenario, state: dict) -> str:
+    """劇情建議參考的劇情脈絡：這一幕的目標、故事裡出現過的未解伏筆、在場人物的動機、進行中任務的下一步。"""
+    import game_hooks as hooks
+    import game_quests as quests
+    import game_skeleton as skeleton
+    from game_prompts import agenda_of
+    lines = []
+    act = skeleton.current_act(state)
+    if act and act.get("goal"):
+        lines.append(f"這一幕的目標：{act['goal']}")
+    open_hooks = [h["text"] for h in hooks.for_player(state) if not h["done"]][:4]
+    if open_hooks:
+        lines.append("未解的謎團：" + "；".join(open_hooks))
+    for c in present_npcs(state):
+        ag = agenda_of(scen, state, c)
+        if ag and (ag.get("want") or ag.get("next")):
+            lines.append(f"{state['npcs'][c]['name']}想要：{ag.get('want', '')}" + (f"；接下來會：{ag['next']}" if ag.get("next") else ""))
+    for q in quests.visible(scen, state):
+        if q["status"] == "active" and q["stages"]:
+            lines.append(f"任務「{q['name']}」下一步：{q['stages'][-1]['text']}")
+    return "\n".join(f"- {x}" for x in lines) or "（無）"
 
 
 def _numeric_progress(node: ast.AST, ctx: dict) -> list[float]:
@@ -88,11 +125,7 @@ def pick_hints(scen: Scenario, state: dict, n: int = 2) -> list[dict]:
 
 def build_suggest_request(scen: Scenario, state: dict, last_narration: str, hints: list[dict],
                           count: int = 3) -> tuple[list[dict], dict, dict]:
-    avail = available_actions(scen, state)
-    other = other_action_id(scen)
-    taken = {a["id"] for a, _ in avail}
-    options = {intent_id(a, taken): refs for a, refs in avail if a["id"] != other}   # 和 action_lines 的 id 一致
-    lines = action_lines(scen, state, avail, skip=other)
+    options, lines, other = suggest_options(scen, state)
     pname = state["player"]["name"]
     present = "、".join(state["npcs"][c]["name"] for c in present_npcs(state)) or "無"
     hint_text = "\n".join(f"- {h['hint']}" for h in hints) or "（無）"
@@ -105,10 +138,11 @@ def build_suggest_request(scen: Scenario, state: dict, last_narration: str, hint
         "2. 選項之間要有明顯差異：例如一個經營感情、一個探索或推進劇情、一個務實的安排（賺錢、移動、休息）。\n"
         "3. 每個選項先決定 action 與 target（target 照抄該行動列出的可選對象之一，括號前的部分），"
         "tone 標示傾向（感情：經營人際；劇情：探索或推進；生計：賺錢、移動、休息），再寫出具體執行這個行動的 text。只能和「在場人物」互動。\n"
-        "4. 若有「可引導的方向」，至少一個選項要朝那個方向推進，但不要直接說破。"
+        "4. 若有「可引導的方向」，至少一個選項要朝那個方向推進，但不要直接說破。\n"
+        "5. " + SUGGEST_RULE.format(other=other) + "參考【劇情脈絡】。"
     )
     user = (f"【目前情境】{time_text(scen, state)}，{scen.locations[state['location']]['name']}，在場人物：{present}\n"
-            f"【可引導的方向】\n{hint_text}\n\n【剛發生的劇情】\n{last_narration[-600:]}")
+            f"【可引導的方向】\n{hint_text}\n【劇情脈絡】\n{plot_context(scen, state)}\n\n【剛發生的劇情】\n{last_narration[-600:]}")
 
     all_targets = sorted({r for refs in options.values() for r in refs})
     schema = {
@@ -142,8 +176,6 @@ def normalize_suggestions(raw: dict, options: dict, state: dict, other: str) -> 
         if not text:
             continue
         action, target, note = normalize_intent(opt, options, state, other)
-        if action == other:
-            continue
         o = {"text": text, "action": action, "target": target}
         if opt.get("tone") in TONES:
             o["tone"] = opt["tone"]

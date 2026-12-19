@@ -111,10 +111,11 @@ def build_intent_request(scen: Scenario, state: dict, player_input: str, last_na
         f"{other}，target 選說話的對象。開口問話不算觀察、檢視類的行動。\n"
         "5. 會消耗金錢、體力等資源的行動，只有玩家明確表示「現在」要付出時才選；"
         "承諾未來要做的事、免費幫忙，都只算對話。替自己點東西、付錢給店家，不算請客或送給別人。\n"
-        "6. 「去找某人」「去見某人」沒有說出地點名稱時不是移動：那個人在場就照要對他做的事選，target 選那個人。"
+        "6. 有【正在交談的對象】時，沒有指名對象的說話、提問都是對他說的，target 選他；點名了別人才換人。\n"
+        "7. 「去找某人」「去見某人」沒有說出地點名稱時不是移動：那個人在場就照要對他做的事選，target 選那個人。"
         "玩家用身分稱呼人物（村長、老闆、鐵匠）時，照【目前情境】裡的人物身分對應到那個人。"
     )
-    rule = 7
+    rule = 8
     if any(r.startswith("slot:") for refs in options.values() for r in refs):
         system += (f"\n{rule}. 玩家想讓時間過去到某個時段（休息到晚上、睡到天亮、等到中午）時，選等待類的行動，"
                    "target 選那個時段（slot:時段）；只是稍等一下就選 here。")
@@ -122,8 +123,10 @@ def build_intent_request(scen: Scenario, state: dict, player_input: str, last_na
     ctx = last_narration[-400:] if last_narration else "（故事剛開始）"
     present = "、".join(state["npcs"][c]["name"] + (f"（{ident}）" if (ident := _identity(scen, state, c)) else "")
                        for c in present_npcs(state)) or "無"
+    focus = "、".join(state["npcs"][c]["name"] for c in state.get("focus", []) if c in state["npcs"])
     user = (f"【目前情境】{time_text(scen, state)}，{scen.locations[state['location']]['name']}，在場人物：{present}\n"
-            f"【前情最後一段】{ctx}\n\n【玩家輸入】{player_input}")
+            + (f"【正在交談的對象】{focus}\n" if focus else "")
+            + f"【前情最後一段】{ctx}\n\n【玩家輸入】{player_input}")
 
     all_targets = sorted({r for refs in options.values() for r in refs})
     props = {
@@ -253,6 +256,21 @@ def guard_custom(scen: Scenario, action: str, target: str, text: str, options: d
     if any(_mentions(text, w) for w in words if w):
         return action, target, ""
     return other, target, f"輸入是在對人說話，沒有提到「{act['name']}」，改為 {other}"
+
+
+def guard_focus(scen: Scenario, state: dict, action: str, target: str, text: str, options: dict) -> tuple[str, str, str]:
+    """模型把話歸給交談焦點以外的在場人物，但輸入沒有提到那個人（名字、別名、身分）：改回焦點（0.14.0）。
+    前情最後一段常提到別人，小模型容易把沒指名的話歸給他；有點名就照模型的判斷。"""
+    focus = next((c for c in state.get("focus", []) if c in state["npcs"]), None)
+    if not focus or not target.startswith("npc:") or target == f"npc:{focus}" or f"npc:{focus}" not in options.get(action, []):
+        return action, target, ""
+    cid = target[4:]
+    c = card(scen, state, cid)
+    names = [state["npcs"].get(cid, {}).get("name", ""), cid, *(c.get("aliases") or []), _identity(scen, state, cid)]
+    if any(_mentions(text, n) for n in names if isinstance(n, str) and n):
+        return action, target, ""
+    fname = state["npcs"][focus]["name"]
+    return action, f"npc:{focus}", f"輸入沒有提到「{state['npcs'].get(cid, {}).get('name', cid)}」，對象維持正在交談的{fname}"
 
 
 def route_step(scen: Scenario, state: dict, text: str, options: dict) -> tuple[str, str, str] | None:
