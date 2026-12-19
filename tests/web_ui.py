@@ -999,7 +999,7 @@ class WebUITests(unittest.TestCase):
         self.no_errors(p)
 
     def test_6e_workshop_widths_and_preset(self):
-        """0.14.1：表格的短欄位不平均撐滿；預設風格顯示預覽，「複製來改」寫進說書人口氣。"""
+        """0.14.1：表格的短欄位不平均撐滿；0.15.0：預設風格的文字直接顯示在說書人口氣，修改後變成自訂。"""
         wid = "UI測試世界風格"
         wdir = _paths.DATA / "worlds" / wid
         shutil.rmtree(wdir, ignore_errors=True)
@@ -1018,18 +1018,76 @@ class WebUITests(unittest.TestCase):
         ratio = p.js(f"(() => {{ const tr = {w}.querySelector('tr[data-fp^=\"sheet.desc.\"]'); const td = tr.querySelector('td[data-fp$=\".name\"]');"
                      " return td.getBoundingClientRect().width / tr.closest('table').getBoundingClientRect().width; })()")
         self.assertLess(ratio, 0.5)
-        # 世界設定：預設風格的預覽與「複製來改」
+        # 世界設定：選了預設風格，說書人口氣直接顯示風格的文字；一修改就變成自訂（0.15.0）
+        sel = f"{w}.querySelector('.field[data-fp=\"narration.preset\"] select')"
+        sty = f"{w}.querySelector('[name=\"narration.style\"]')"
         p.click('#scr-workshop #tabs [data-tab="world"]')
-        p.wait(f"{w}.querySelector('.field[data-fp=\"narration.preset\"] select')", 10)
-        p.js(f"(() => {{ const s = {w}.querySelector('.field[data-fp=\"narration.preset\"] select'); s.value = s.options[1].value;"
-             " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
-        p.wait(f"{w}.querySelector('.preset-preview') && !{w}.querySelector('.preset-preview').hidden", 10)
-        text = p.js(f"{w}.querySelector('.preset-preview div').textContent")
-        self.assertTrue(text)
-        p.js(f"{w}.querySelector('.preset-preview button').click()")
-        self.assertIn(text, p.js(f"{w}.querySelector('[name=\"narration.style\"]').value"))
-        self.assertEqual(p.js(f"{w}.querySelector('.field[data-fp=\"narration.preset\"] select').value"), "")
-        self.assertTrue(p.js(f"{w}.querySelector('.preset-preview').hidden"))
+        p.wait(sel, 10)
+        p.js(f"(() => {{ const s = {sel}; s.value = s.options[1].value; s.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()")
+        p.wait(f"{sty}.value.length > 0", 10)
+        text = p.js(f"{sty}.value")
+        self.assertTrue(p.js(f"{sel}.value"))
+        p.js(f"(() => {{ const t = {sty}; t.value += '\\n多寫雨聲'; t.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()")
+        self.assertEqual(p.js(f"{sel}.value"), "")
+        self.assertEqual(p.js(f"{sty}.value"), text + "\n多寫雨聲")
+        # 約 1 秒後存檔：檔案裡是全文、沒有 preset
+        for _ in range(50):
+            nar = json.loads((wdir / "world.json").read_text(encoding="utf-8")).get("narration", {})
+            if "多寫雨聲" in nar.get("style", ""):
+                break
+            time.sleep(0.2)
+        self.assertEqual(nar.get("style"), text + "\n多寫雨聲")
+        self.assertFalse(nar.get("preset"))
+        world = lambda: json.loads((wdir / "world.json").read_text(encoding="utf-8"))   # noqa: E731
+
+        def until_file(fn, what):
+            for _ in range(50):
+                try:
+                    if fn(world()):
+                        return
+                except (KeyError, IndexError, TypeError, ValueError):
+                    pass
+                time.sleep(0.2)
+            self.fail(what)
+
+        # 地點 ↑↓（0.15.0）：連接圖固定在最上面；上移寫進 order.locations
+        p.click('#scr-workshop #tabs [data-tab="locations"]')
+        p.wait(f"{w}.querySelectorAll('#tree .litem[data-path^=\"loc_\"]').length >= 2", 10)
+        second = p.js(f"{w}.querySelectorAll('#tree .litem[data-path^=\"loc_\"]')[1].dataset.path")
+        p.click(f'#scr-workshop #tree .litem[data-path="{second}"]')
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('{second}')", 10)
+        p.click('#scr-workshop #tree [data-op="down"]')
+        p.click('#scr-workshop #tree [data-op="up"]')
+        p.click('#scr-workshop #tree [data-op="up"]')
+        lid = second[4:-5]
+        until_file(lambda d: d["order"]["locations"][0] == lid, "地點上移沒有寫進 order.locations")
+        p.wait(f"{w}.querySelectorAll('#tree .litem[data-path^=\"loc_\"]')[0]?.dataset.path === '{second}'", 10)
+        self.assertEqual(p.js(f"{w}.querySelector('#tree .litem').dataset.path"), "workshop_layout.json")
+        # 時段：↓ 調順序、開始時刻（0.15.0）
+        p.click('#scr-workshop #tabs [data-tab="calendar"]')
+        sf = f"{w}.querySelector('.field[data-fp=\"calendar.time_slots\"]')"
+        p.wait(sf, 10)
+        names = p.js(f"[...{sf}.querySelectorAll('.crow:not(.head) input.c-name')].map(x => x.value)")
+        p.js(f"{sf}.querySelector('.crow:not(.head) button[title=\"下移\"]').click()")
+        n = len(names)
+        p.js(f"(() => {{ const ins = [...{sf}.querySelectorAll('input.c-start')]; ins.forEach((x, i) => {{"
+             f" x.value = String(Math.floor(i * 24 / {n})).padStart(2, '0') + ':00'; x.dispatchEvent(new Event('input', {{ bubbles: true }})); }}); }})()")
+        want = [names[1], names[0], *names[2:]]
+        until_file(lambda d: [s[0] for s in d["calendar"]["time_slots"]] == want and all(len(s) == 3 for s in d["calendar"]["time_slots"]),
+                   "時段順序或開始時刻沒有存檔")
+        self.assertEqual(world()["calendar"]["time_slots"][0][2], "00:00")
+        # 時刻格式錯誤：欄位標紅，不存檔
+        p.js(f"(() => {{ const x = {sf}.querySelector('input.c-start'); x.value = '25:00'; x.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()")
+        self.assertTrue(p.js(f"{sf}.querySelector('.counts').classList.contains('bad')"))
+        p.js(f"(() => {{ const x = {sf}.querySelector('input.c-start'); x.value = '00:00'; x.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()")
+        # 季節：新增後，月份的季節選單一打開就有（不必重新整理）
+        sea = f"{w}.querySelector('.field[data-fp=\"calendar.seasons\"]')"
+        p.js(f"[...{sea}.querySelectorAll('button.add')].find(b => b.textContent.includes('新增一列')).click()")
+        p.wait(f"{sea}.querySelector('tr[data-fp=\"calendar.seasons.\"] input')", 10)
+        p.js(f"(() => {{ const x = {sea}.querySelector('tr[data-fp=\"calendar.seasons.\"] input'); x.value = '測試季'; x.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()")
+        ms = f"{w}.querySelector('tr[data-fp=\"calendar.months.0\"] td[data-fp$=\".season\"] select')"
+        p.js(f"{ms}.dispatchEvent(new Event('focus'))")   # 背景分頁的 focus() 不一定觸發 focus 事件
+        self.assertIn("測試季", p.js(f"[...{ms}.options].map(o => o.value)"))
         self.no_errors(p)
 
     def test_6c_workshop_refs(self):

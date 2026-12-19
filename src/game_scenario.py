@@ -133,6 +133,8 @@ def slot_entry(s) -> tuple[str, str]:
 def slot_start(s) -> str:
     """時段的開始時刻（0.15.0，["名稱", "天色", "07:00"] 的第三格）；沒寫時是空字串。"""
     return s[2] if isinstance(s, list) and len(s) == 3 and isinstance(s[2], str) else ""
+
+
 SCENARIO_KEYS = ("name", "description", "opening", "cast", "playable", "start", "endings", "dice",
                  "narration", "default_action_time", "default_action_ticks", "continues", "inherit", "skeleton")
 START_KEYS = ("location", "year", "month", "date", "day_of_year", "day", "slot", "tick", "items", "flags", "party")

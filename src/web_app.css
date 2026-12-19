@@ -512,9 +512,7 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop .form .field.wide > .flabel > label { font-weight: bold; }
 #scr-workshop .form .field.wide > .flabel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 #scr-workshop .form .field.wide .field-tools { margin-top: 0; }
-#scr-workshop .form .field .note { grid-column: 2; }
-#scr-workshop .form .field .preset-preview { grid-column: 2; max-width: 860px; padding: 6px 10px; border-left: 3px solid var(--accent);
-  background: var(--bg); display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+#scr-workshop .form .field .note { grid-column: 2; white-space: pre-line; }   /* 說明可以用 \n 分行（0.15.0） */
 #scr-workshop .form .field.wide .note { grid-column: 1; }
 #scr-workshop .form .field.has-long { grid-template-columns: var(--lw, 170px) minmax(0, 860px) auto; justify-content: start; }
 #scr-workshop .form .field .expr-msg { grid-column: 2; }
@@ -798,6 +796,13 @@ button[data-ico]::before { content: attr(data-ico); margin-right: .3em; opacity:
 #scr-workshop .counts .crow select { width: auto; min-width: 9em; max-width: 16em; }
 #scr-workshop .counts .crow input[type=number] { width: 5em; }
 #scr-workshop .weights .crow input[type=text] { width: 7em; }
+#scr-workshop .slots .crow .c-btns { display: inline-flex; gap: 4px; width: 84px; }
+#scr-workshop .slots .crow .c-name { width: 10em; }
+#scr-workshop .slots .crow .c-sky { width: 9em; min-width: 9em; }
+#scr-workshop .slots .crow .c-start { width: 7em; }
+#scr-workshop .slots .crow.head { color: var(--muted); }
+#scr-workshop .slots .crow.head span { padding-left: 4px; white-space: nowrap; }
+#scr-workshop .slots .crow.head .c-start { width: auto; }
 #scr-workshop .stances table { border-collapse: collapse; }
 #scr-workshop .stances :is(th, td) { border: 1px solid var(--line); padding: 3px 8px; font-size: 13px; text-align: center; }
 #scr-workshop .stances th { color: var(--muted); font-weight: normal; }

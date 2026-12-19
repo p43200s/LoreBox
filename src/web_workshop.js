@@ -194,7 +194,16 @@ const Forms = (() => {
     } else if (t === "select") {
       input = el("select");
       const opts = typeof f.options === "function" ? f.options() : f.options;
-      options(input, f.required ? opts : [["", f.empty || "（未設定）"], ...opts], value);
+      const list = (o) => (f.required ? o : [["", f.empty || "（未設定）"], ...o]);
+      options(input, list(opts), value);
+      // 選項來自同一份資料的其他欄位時（例如月份的季節），打開選單前重新讀選項：剛新增的季節不必重新整理就看得到（0.15.0）
+      if (typeof f.options === "function") {
+        input.addEventListener("focus", () => {
+          const v = input.value;
+          input.replaceChildren();
+          options(input, list(f.options()), v);
+        });
+      }
       get = () => (input.value === "" ? undefined : f.num ? Number(input.value) : input.value);
     } else if (t === "lines") {
       input = el("textarea");
@@ -365,44 +374,53 @@ const Forms = (() => {
         return deny.value.trim() ? { when: when.value.trim(), deny_text: deny.value.trim() } : { when: when.value.trim() };
       };
     } else if (t === "slots") {
-      // 時段：[[名稱, 天色], …]，每列一個名稱＋天色下拉（天色空白時只存名稱）；可上移調整順序
+      // 時段：[[名稱, 天色, 開始時刻], …]，每列名稱＋天色下拉＋開始時刻（0.15.0，選填，HH:MM）；↑↓ 調整順序。
+      // 天色與時刻都空白時只存名稱；有時刻時天色可以是空字串
       input = el("div", "counts slots");
-      const rows = (Array.isArray(value) ? value : []).map((s) => (Array.isArray(s) ? [String(s[0] ?? ""), String(s[1] ?? "")] : [String(s), ""]));
+      const rows = (Array.isArray(value) ? value : []).map((s) => (Array.isArray(s)
+        ? [String(s[0] ?? ""), String(s[1] ?? ""), String(s[2] ?? "")] : [String(s), "", ""]));
       const fire = () => input.dispatchEvent(new Event("change"));
+      const swap = (i, j) => { [rows[i], rows[j]] = [rows[j], rows[i]]; draw(); fire(); };
+      const btn = (text, title, fn, disabled = false, cls = "mini") => {
+        const b = el("button", cls, text);
+        Object.assign(b, { type: "button", title, disabled });
+        b.onclick = fn;
+        return b;
+      };
       const draw = () => {
-        input.replaceChildren(...rows.map((r, i) => {
+        const head = el("div", "crow head small");
+        head.append(el("span", "c-btns"), el("span", "c-name", "名稱"), el("span", "c-sky", "天色"), el("span", "c-start", "開始時刻（選填）"));
+        input.replaceChildren(...(rows.length ? [head] : []), ...rows.map((r, i) => {
           const line = el("div", "crow");
-          const del = el("button", "mini del", "✕");
-          del.type = "button";
-          del.title = "移除";
-          del.onclick = () => { rows.splice(i, 1); draw(); fire(); };
-          const up = el("button", "mini", "↑");
-          up.type = "button";
-          up.title = "上移";
-          up.disabled = i === 0;
-          up.onclick = () => { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; draw(); fire(); };
-          const name = el("input");
+          const btns = el("span", "c-btns");
+          btns.append(btn("✕", "移除", () => { rows.splice(i, 1); draw(); fire(); }, false, "mini del"),
+            btn("↑", "上移", () => swap(i - 1, i), i === 0),
+            btn("↓", "下移", () => swap(i, i + 1), i === rows.length - 1));
+          const name = el("input", "c-name");
           Object.assign(name, { type: "text", value: r[0], placeholder: "時段名稱" });
           name.oninput = () => { r[0] = name.value.trim(); };
-          const sel = el("select");
+          const sel = el("select", "c-sky");
           options(sel, f.skies.map((s) => [s, s]), r[1]);
-          sel.insertBefore(new Option("（天色：不上色）", ""), sel.firstChild);
+          sel.insertBefore(new Option("（不上色）", ""), sel.firstChild);
           sel.value = r[1];
           sel.onchange = () => { r[1] = sel.value; fire(); };
-          line.append(del, up, name, sel);
+          const start = el("input", "c-start mono");
+          Object.assign(start, { type: "text", value: r[2], placeholder: "例如 07:00", maxLength: 5 });
+          start.title = "這個時段幾點開始（24 小時制）。要填就每個時段都填，遊戲會用刻度換算成幾點幾分";
+          start.oninput = () => { r[2] = start.value.trim(); };
+          line.append(btns, name, sel, start);
           return line;
         }));
-        const add = el("button", "mini add", "＋ 時段");
-        add.type = "button";
-        add.onclick = () => { rows.push(["", ""]); draw(); fire(); };
-        input.append(add);
+        input.append(btn("＋ 時段", "新增一個時段", () => { rows.push(["", "", ""]); draw(); fire(); }, false, "mini add"));
       };
       draw();
       get = () => {
         const names = rows.map((r) => r[0]);
         if (names.some((n) => !n)) throw new Error(`${f.label}：時段名稱不能空白`);
         if (new Set(names).size !== names.length) throw new Error(`${f.label}：時段名稱不能重複`);
-        return rows.length ? rows.map((r) => (r[1] ? [r[0], r[1]] : r[0])) : undefined;
+        const bad = rows.find((r) => r[2] && !/^([01]\d|2[0-3]):[0-5]\d$/.test(r[2]));
+        if (bad) throw new Error(`${f.label}：「${bad[0]}」的開始時刻要寫成 HH:MM（00:00～23:59），例如 07:00`);
+        return rows.length ? rows.map((r) => (r[2] ? [r[0], r[1], r[2]] : r[1] ? [r[0], r[1]] : r[0])) : undefined;
       };
     } else if (t === "weights") {
       // {名稱: 權重}：每列一個名稱＋權重（0 以上的數字，可有小數）
@@ -798,8 +816,9 @@ const Forms = (() => {
         continue;
       }
       const wide = f.type === "table" || f.type === "stances";
-      if (!wide) widths.push(labelPx(f));
-      const row = el("div", "field" + (wide ? " wide" : ""));
+      const full = wide || f.type === "slots";   // 時段（0.15.0）：和表格一樣標籤在上、整列寬，左邊不留空
+      if (!full) widths.push(labelPx(f));
+      const row = el("div", "field" + (full ? " wide" : ""));
       row.dataset.fp = f.key;
       // FieldRow：標籤（＋ⓘ）一行，輔助工具（{…}、條件、AI、🎲）在標籤下方一行
       const head = el("div", "flabel");
@@ -879,8 +898,8 @@ const Editors = (() => {
     const m = (r.moves || []).map((x) => names[x] || x).join("、");
     const d = r.on_defeat && r.on_defeat !== "die" ? `戰敗${Object.fromEntries(ON_DEFEAT)[r.on_defeat] || r.on_defeat}` : "";
     return [m, d].filter(Boolean).join("；") || "（無）"; };
-  // 季節與天氣名稱：讀已存檔的 world.json（工坊約 1 秒自動存檔；剛新增的季節在表格新增一列或重新開啟時出現）
-  const seasonOpts = () => Object.keys(S.worldData?.calendar?.seasons || {}).map((x) => [x, x]);
+  // 季節選項讀正在編輯的 world.json（還沒存檔的新季節也算），其他檔案讀世界的資料
+  const seasonOpts = () => Object.keys((S.doc?.path === "world.json" && !S.doc.scenario ? S.doc.work : S.worldData)?.calendar?.seasons || {}).map((x) => [x, x]);
   const weatherOpts = () => {
     const c = S.worldData?.calendar || {};
     const all = [c.weather, ...Object.values(c.seasons || {}).map((x) => x?.weather), ...(c.months || []).map((m) => m?.weather)];
@@ -1008,8 +1027,8 @@ const Editors = (() => {
       { key: "setting", label: "世界觀", type: "textarea", rows: 6, optional: false, note: "每回合都會給說書人", ai: { kind: "setting", pick: "setting" } },
 
       { type: "section", label: "說書人", tab: "world", note: "說書人（AI）寫故事的方式。劇本可以再覆寫；玩家也可以在遊戲裡換風格與視角（只影響那一局）。" },
-      { key: "narration.preset", label: "預設風格", type: "select", options: () => S.styles || [], empty: "（不用預設風格）",
-        note: "內建的文風與寫作規則（內容見下方）；下面的「說書人口氣」會接在後面。想改內容就按「複製來改」" },
+      { key: "narration.preset", label: "預設風格", type: "select", options: () => S.styles || [], empty: "（自訂）",
+        note: "選了之後，下面的「說書人口氣」與「額外的寫作規則」會顯示這個風格的內容；一修改這兩欄就變成自訂" },
       { key: "narration.style", label: "說書人口氣", type: "textarea", rows: 3, placeholder: "例如：冷靜克制，多寫環境聲音" },
       { key: "narration.view", label: "視角", type: "select", dflt: "limited",
         options: [["limited", "限知：只寫主角看得到、聽得到的"], ["omniscient", "全知：可以寫人物內心與遠處發生的事"]] },
@@ -1039,7 +1058,7 @@ const Editors = (() => {
           { key: "weather", label: "天氣", type: "weights", addLabel: "天氣", namePlaceholder: "天氣" }] },
       { key: "calendar.days_per_year", label: "一年天數（沒有月份時）", type: "int", placeholder: 360 },
       { key: "calendar.format", label: "時間顯示格式", placeholder: "{era}{year_cn}年{month}{day_cn}・{slot}{tick_text}", size: "l",
-        note: "可用的項目（大括號照抄）：{era} 紀元名稱；{year} 年（數字）、{year_cn} 年（中文數字）；{month} 月份名稱、{month_no} 第幾月（數字）；{date} 日（數字）、{day_cn} 日（初五、廿三）；{day_of_year} 一年中的第幾天；{n} 故事的第幾天；{season} 季節名稱；{weekday} 星期（「星期」表）；{holiday} 假日名稱（不是假日時空白）；{slot} 時段名稱；{tick} 時段裡的第幾刻（數字）、{tick_cn} 中文數字；{tick_unit} 刻度單位；{tick_text} 「三刻」這樣的文字（不分刻度或第 0 刻時空白）。例如「{era}{year_cn}年{month}{day_cn}（{weekday}）・{slot}{tick_text}」→「永寧十二年三月初五（週二）・清晨三刻」。沒有的項目會是空白。" },
+        note: "可用的項目（大括號照抄；沒有的項目會是空白）：\n・{era} 紀元名稱\n・{year} 年、{year_cn} 年（中文數字）\n・{month} 月份名稱、{month_no} 第幾月\n・{date} 日、{day_cn} 日（初五、廿三）\n・{day_of_year} 一年中的第幾天、{n} 故事的第幾天\n・{season} 季節、{weekday} 星期、{holiday} 假日名稱\n・{slot} 時段名稱\n・{tick} 第幾刻、{tick_cn} 中文數字、{tick_unit} 刻度單位、{tick_text}「三刻」（第 0 刻時空白）\n・{clock} 時刻「07:40」、{hour} 時、{minute} 分（時段要填開始時刻）\n例：{month}{day_cn}・{slot}{tick_text} →「三月初五・清晨三刻」" },
 
       { type: "section", label: "星期與假日", tab: "calendar", folded: !(ctx.world.calendar?.week || ctx.world.calendar?.holidays),
         note: "星期與假日都是選填。勾了「休息日」的星期、和放假的假日是休息日：人物照行程裡的「休息日行程」走（平日的時段不套用，沒寫的交給 AI 或待在平時的地點），地點可以用開放條件（例如 not time.rest）在休息日關門。運算式可用 time.weekday、time.holiday、time.rest。" },
@@ -1053,7 +1072,7 @@ const Editors = (() => {
         columns: [{ key: "name", label: "名稱" }, { key: "month", label: "月", type: "int" }, { key: "date", label: "日", type: "int" },
           { key: "rest", label: "放假", type: "bool", default: true }, { key: "desc", label: "說明（給說書人與 AI）" }] },
 
-      { type: "section", label: "時段與刻度", tab: "calendar", note: "時段是一天切成的段落（例如清晨、正午、黃昏、深夜）。天色決定畫面上時段格子的顏色，由你決定哪個時段是凌晨、哪個是晚上；同一種天色可以給好幾個時段用（例如 24 個一小時的時段，0～4 時都選「深夜」）。每個時段可以再分成幾個刻度（0＝不分，例如每時段 60 刻、單位「分鐘」）。" },
+      { type: "section", label: "時段與刻度", tab: "calendar", note: "時段是一天切成的段落（例如清晨、正午、黃昏、深夜）。開始時刻是選填的：每個時段都填了，遊戲就會顯示幾點幾分（24 小時制，用刻度換算），運算式也能用 time.hour、time.clock（例如 time.clock >= 800）。天色決定畫面上時段格子的顏色，由你決定哪個時段是凌晨、哪個是晚上；同一種天色可以給好幾個時段用（例如 24 個一小時的時段，0～4 時都選「深夜」）。每個時段可以再分成幾個刻度（0＝不分，例如每時段 60 刻、單位「分鐘」）。" },
       { key: "calendar.time_slots", label: "時段", type: "slots", skies: SKIES, optional: false },
       { key: "calendar.ticks", label: "每個時段的刻度數", type: "int", placeholder: 0, note: "0～999；例如 8，社交行動就能寫「耗時 2 刻」" },
       { key: "calendar.tick_unit", label: "刻度的單位", placeholder: "刻" },
@@ -2539,10 +2558,9 @@ function entityPanel(w, kind) {
   P.mk("＋ 新增", `新增${what}（之後改名不會改 ID）`, () => createEntity(kind, {}), "add").dataset.add = isChar ? "chr_" : "loc_";
   if (isChar) P.mk("＋ 配角", "新增配角（不能當主角；不在場時不告訴說書人）", () => createEntity(kind, {}, true), "add-minor");
   P.mk("複製", `複製選取的${what}`, need((e) => copyEntity(kind, e)), "copy");
-  if (isChar) {
-    P.mk("↑", "上移（開新局與遊戲中照這個順序）", need((e) => moveCharacter(w, e, -1)), "up");
-    P.mk("↓", "下移", need((e) => moveCharacter(w, e, 1)), "down");
-  }
+  // 上下移（0.15.0 地點也可以）：連接圖固定在最上面，不參與排序
+  P.mk("↑", isChar ? "上移（開新局與遊戲中照這個順序）" : "上移（遊戲中的地點清單照這個順序）", need((e) => moveEntity(w, kind, e, -1)), "up");
+  P.mk("↓", "下移", need((e) => moveEntity(w, kind, e, 1)), "down");
   P.mk("刪除", `刪除選取的${what}（刪除前選擇怎麼處理用到它的地方）`, need(() => remove()), "del");
   P.mk("改 ID…", "改 ID，並一起改用到它的地方（敘述文字不會改）", need(() => renameId()), "rename");
   if (isChar) {
@@ -2602,15 +2620,25 @@ async function copyEntity(kind, e) {
   }
 }
 
-// 人物的順序存在 world.json 的 order.characters
-async function moveCharacter(w, e, dir) {
-  const ids = w.characters.map((x) => x.id);
+// 人物、地點的順序存在 world.json 的 order.characters／order.locations。
+// 連按時依序執行，每次都讀最新的清單（不然後一次會拿還沒更新的順序來換，前一次的移動就不見了）
+let moving = Promise.resolve();
+function moveEntity(w, kind, e, dir) {
+  moving = moving.then(() => moveEntityNow(kind, e, dir));
+  return moving;
+}
+
+async function moveEntityNow(kind, e, dir) {
+  const key = kind === "character" ? "characters" : "locations";
+  const w = curWorld();
+  if (!w) return;
+  const ids = w[key].map((x) => x.id);
   const i = ids.indexOf(e.id), j = i + dir;
   if (i < 0 || j < 0 || j >= ids.length) return;
   [ids[i], ids[j]] = [ids[j], ids[i]];
   await saver.flush();
   try {
-    const r = await api("/api/workshop/order", { world: S.world, kind: "characters", ids });
+    const r = await api("/api/workshop/order", { world: S.world, kind: key, ids });
     await loadWorlds();
     showValidation(r.validation);
   } catch (err) {
@@ -3135,35 +3163,49 @@ function render() {
   updateButtons();
 }
 
-// 說書人的預設風格（0.14.1）：下拉選單下方顯示這個風格的文風與寫作規則；「複製來改」把它們寫進
-// 「說書人口氣」與「額外的寫作規則」並取消預設風格（不然同樣的內容會送兩次）
+// 說書人的預設風格（0.15.0）：選了預設風格，「說書人口氣」與「額外的寫作規則」直接顯示那個風格的文字與規則
+// （原本自訂的內容接在後面；檔案仍只存 preset 鍵和自訂的部分，只是畫面上合在一起顯示）。創作者一修改這兩欄，
+// 下拉選單就變成「（自訂）」：兩欄顯示的全文寫進 style／rules，並清掉 preset（不然同樣的內容會送兩次）
 function presetPreview(form) {
   const row = form.querySelector('.field[data-fp="narration.preset"]');
   const sel = row?.querySelector("select");
-  if (!sel) return;
-  const box = el("div", "preset-preview small");
-  row.append(box);
+  const style = form.querySelector('[name="narration.style"]');
+  const rules = form.querySelector('[name="narration.rules"]');
+  if (!sel || !style || !rules) return;
   const fire = (input) => { for (const t of ["input", "change"]) input.dispatchEvent(new Event(t, { bubbles: true })); };
-  const draw = () => {
-    const t = (S.styleTexts || {})[sel.value];
-    box.hidden = !t;
-    if (!t) return box.replaceChildren();
-    const copy = el("button", "mini", "複製來改");
-    copy.type = "button";
-    copy.title = "把這個風格的文字寫進「說書人口氣」、規則寫進「額外的寫作規則」，並改成不用預設風格";
-    copy.onclick = () => {
-      const style = form.querySelector('[name="narration.style"]');
-      const rules = form.querySelector('[name="narration.rules"]');
-      if (style) { style.value = [t.text, style.value.trim()].filter(Boolean).join("\n"); fire(style); }
-      if (rules && t.rules.length) { rules.value = [rules.value.trim(), ...t.rules].filter(Boolean).join("\n"); fire(rules); }
-      sel.value = "";
-      fire(sel);
-      draw();
-    };
-    box.replaceChildren(el("div", null, t.text), ...(t.rules.length ? [el("div", null, "寫作規則：" + t.rules.join("；"))] : []), copy);
+  const stored = () => {
+    const n = S.doc?.work?.narration || {};
+    return { text: String(n.style || "").trim(), rules: (Array.isArray(n.rules) ? n.rules : []).map(String) };
   };
-  sel.addEventListener("change", draw);
-  draw();
+  // 照目前的下拉選單顯示兩欄（不觸發事件，所以不會寫進檔案）
+  const show = () => {
+    const t = (S.styleTexts || {})[sel.value];
+    const own = stored();
+    style.value = t ? [t.text, own.text].filter(Boolean).join("\n") : own.text;
+    rules.value = (t ? [...t.rules, ...own.rules] : own.rules).join("\n");
+  };
+  let busy = false;
+  sel.addEventListener("change", () => {
+    if (busy) return;
+    if (sel.value) return show();
+    // 改回「（自訂）」：畫面上的全文就是自訂的內容
+    busy = true;
+    fire(style);
+    fire(rules);
+    busy = false;
+  });
+  const edited = () => {
+    if (busy || !sel.value) return;
+    busy = true;
+    sel.value = "";
+    fire(sel);
+    fire(style);
+    fire(rules);
+    busy = false;
+  };
+  style.addEventListener("input", edited);
+  rules.addEventListener("input", edited);
+  show();
 }
 
 // 表單每次修改：約 1 秒後存檔（存檔時記成一步撤銷）
