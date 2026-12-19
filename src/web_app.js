@@ -191,8 +191,25 @@ const LB = (() => {
     return s;
   }
 
+  // 對話框外框（0.14.0 Dialog）：標題（＋ⓘ）與右上角的 ✕ 放在同一列 .dlg-head，內容在中間，按鈕在底部。
+  // 已經自己寫了標題列（.dlg-head、header）的對話框不動。✕ 等同按 Esc（returnValue 是 cancel）
+  function dialogHead(dlg) {
+    if (dlg.dataset.head || dlg.querySelector(":scope > .dlg-head, :scope > header, :scope > form > .dlg-head")) return;
+    const h = dlg.querySelector(":scope > :is(h2, h3), :scope > form > :is(h2, h3)");
+    if (!h) return;
+    dlg.dataset.head = "1";
+    const head = el("div", "dlg-head");
+    h.before(head);
+    const x = el("button", "mini dlg-x", "✕");
+    x.type = "button";
+    x.title = "關閉";
+    x.onclick = () => dlg.close("cancel");
+    head.append(h, x);
+  }
+
   // 把容器裡寫在 data-info 的說明換成標題旁的 ⓘ；有 data-fold 的標題加上折疊按鈕（key＝data-fold 的值）。可以重複呼叫。
   function decorate(rootEl) {
+    for (const d of rootEl.querySelectorAll("dialog")) dialogHead(d);
     for (const h of rootEl.querySelectorAll("[data-info]")) {
       h.append(" ", info(h.dataset.info));
       h.removeAttribute("data-info");

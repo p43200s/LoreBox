@@ -820,12 +820,12 @@ class WebUITests(unittest.TestCase):
         for tab in tabs:
             p.click(f'#scr-workshop #tabs [data-tab="{tab}"]')
             p.wait(f"document.querySelector('#scr-workshop #tabs [data-tab=\"{tab}\"]').classList.contains('active') && !document.querySelector('#scr-workshop #editor').hidden", 10)
-            keys = p.js("[...document.querySelectorAll('#scr-workshop button.node')].map(b => b.dataset.key)") or [None]
+            keys = p.js("[...document.querySelectorAll('#scr-workshop #tree .litem')].map(b => b.dataset.key)") or [None]
             for k in keys:
                 with self.subTest(tab=tab, node=k):
                     if k:
-                        p.click(f'#scr-workshop button.node[data-key="{k}"]')
-                        p.wait(f"document.querySelector('#scr-workshop button.node[data-key=\"{k}\"]').classList.contains('active')", 10)
+                        p.click(f'#scr-workshop #tree .litem[data-key="{k}"]')
+                        p.wait(f"document.querySelector('#scr-workshop #tree .litem[data-key=\"{k}\"]').classList.contains('active')", 10)
                     # 清單：打開第一筆的表單（分頁剛切換時，上一個分頁的清單可能還在畫面上，元素隨時會被換掉）
                     p.js("document.querySelector('#scr-workshop .litem')?.click()")
                     if k is None or k == keys[0]:   # 每個分頁一張（0.13.0 版面整理前後對照）
@@ -912,8 +912,8 @@ class WebUITests(unittest.TestCase):
         p.click('#scr-workshop #tabs [data-tab="locations"]')
         p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('workshop_layout.json') && {w}.querySelector('#tree [data-path=\"loc_神殿.json\"]')", 10)
         p.click('#scr-workshop #tree [data-path="loc_神殿.json"]')
-        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('loc_神殿.json') && !{w}.querySelector('#btn-rename').hidden", 10)
-        p.click("#scr-workshop #btn-rename")
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('loc_神殿.json') && {w}.querySelector('#btn-rename').hidden", 10)
+        p.click('#scr-workshop #tree [data-op="rename"]')   # 0.14.0：改 ID、刪除在左邊的清單面板
         p.wait(f"{w}.querySelector('#dlg-refs').open", 5)
         p.set_value("#scr-workshop #refs-new", "大神殿")
         p.wait(f"{w}.querySelectorAll('#refs-list li').length >= 2 && !{w}.querySelector('#refs-ok').disabled", 10)
@@ -923,7 +923,8 @@ class WebUITests(unittest.TestCase):
         p.wait(f"!{w}.querySelector('#dlg-refs').open && {w}.querySelector('#doc-path').textContent.endsWith('loc_大神殿.json')", 10)
         self.assertFalse((wdir / "loc_神殿.json").exists())
         self.assertIn("大神殿", appinfo.read_text(wdir / "loc_村莊廣場.json"))
-        p.click("#scr-workshop #btn-delete")
+        self.assertTrue(p.js(f"{w}.querySelector('#tree .litem.active')?.dataset.path === 'loc_大神殿.json'"))
+        p.click('#scr-workshop #tree [data-op="del"]')
         p.wait(f"{w}.querySelector('#dlg-refs').open", 5)
         p.set_value("#scr-workshop #refs-mode", "retarget", "change")
         p.set_value("#scr-workshop #refs-target", "北門哨站", "change")
@@ -933,14 +934,13 @@ class WebUITests(unittest.TestCase):
         self.assertFalse((wdir / "loc_大神殿.json").exists())
         village = json.loads(appinfo.read_text(wdir / "loc_村莊廣場.json"))
         self.assertEqual([e["to"] for e in village["exits"]], ["北門哨站"])   # 指向北門哨站的出口原本就有：只留一個
-        # 0.11.1：物品表格改名稱時固定原本的 ID；「改 ID」一起改用到它的地方
+        # 0.11.1：物品改名稱時固定原本的 ID；「改 ID」一起改用到它的地方（0.14.0：物品改成清單面板）
         p.click('#scr-workshop #tabs [data-tab="items"]')
-        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('items.json') && {w}.querySelector('.list-sheet tr[data-fp]')", 10)
-        row = p.js(f"""Array.from({w}.querySelectorAll('.list-sheet tr[data-fp]'))
-            .findIndex((tr) => tr.querySelector('td[data-fp$=".name"] input')?.value === '治療藥水')""")
-        self.assertGreaterEqual(row, 0)
-        p.set_value(f'#scr-workshop .list-sheet td[data-fp="list.{row}.name"] input', "紅色藥水")
-        self.assertEqual(p.js(f"{w}.querySelector('.list-sheet td[data-fp=\"list.{row}.id\"] input').value"), "治療藥水")
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('items.json') && {w}.querySelector('.listedit .litem')", 10)
+        p.js(f"[...{w}.querySelectorAll('.listedit .litem')].find(b => b.querySelector('.lname').textContent === '治療藥水').click()")
+        p.wait(f"{w}.querySelector('.itemform input[name=\"name\"]')?.value === '治療藥水'", 5)
+        p.set_value('#scr-workshop .itemform input[name="name"]', "紅色藥水")
+        self.assertEqual(p.js(f"{w}.querySelector('.itemform input[name=\"id\"]').value"), "治療藥水")
 
         def item(pred):
             return next((x for x in json.loads(appinfo.read_text(wdir / "items.json")) if pred(x)), None)
@@ -950,7 +950,7 @@ class WebUITests(unittest.TestCase):
                 self.fail("等待自動存檔逾時：物品改名")
             time.sleep(0.1)
         self.assertEqual(item(lambda x: x.get("name") == "紅色藥水").get("id"), "治療藥水")
-        p.click(f'#scr-workshop .list-sheet tr[data-fp="list.{row}"] td[data-fp="list.{row}.$rename"] button')
+        p.click('#scr-workshop .listedit [data-op="rename"]')
         p.wait(f"{w}.querySelector('#dlg-refs').open", 5)
         p.set_value("#scr-workshop #refs-new", "紅色藥水")
         p.wait(f"{w}.querySelectorAll('#refs-list li').length >= 2 && !{w}.querySelector('#refs-ok').disabled", 10)
@@ -1045,62 +1045,44 @@ class WebUITests(unittest.TestCase):
         mouse("mouseReleased", x, y)
         p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('loc_神殿.json')", 10)
         self.no_errors(p)
-        # 角色表：世界的所有人物一張表（主要與配角同表），能力值、技能、狀態依規則自動成欄
+        # 角色：清單面板（0.14.0）：左邊一個人物一列（名稱＋簡介，配角另外標示），右邊是那個人物的表單
         def open_chars():
             p.click('#scr-workshop #tabs [data-tab="rules"]')
             p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('world.json')", 10)
             p.click('#scr-workshop #tabs [data-tab="characters"]')
-            p.wait(f"{w}.querySelectorAll('tr[data-fp^=\"chars.\"]').length === 8", 10)
-            return p.js(f"[...{w}.querySelectorAll('tr[data-fp^=\"chars.\"]')].map(tr => tr.querySelector('td[data-fp$=\".id\"] input').value)")
+            p.wait(f"{w}.querySelectorAll('#tree .litem').length === 8 && {w}.querySelector('#doc-path').textContent.includes('chr_')", 10)
+            return p.js(f"[...{w}.querySelectorAll('#tree .litem')].map(b => b.dataset.path.replace(/^chr_|\\.json$/g, ''))")
+
+        def open_char(cid):
+            p.click(f'#scr-workshop #tree .litem[data-path="chr_{cid}.json"]')
+            p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('chr_{cid}.json') && {w}.querySelector('#tree .litem.active')?.dataset.path === 'chr_{cid}.json'", 10)
         ids = open_chars()
-        self.assertEqual(p.js(f"{w}.querySelectorAll('.table.sheet th.g-attrs').length"), 3)
-        self.assertTrue(p.js(f"{w}.querySelector('td[data-fp=\"chars.{ids.index('霍格')}.minor\"] input').checked"))
-        self.assertTrue(p.js(f"{w}.querySelector('#btn-json').hidden"))
-        i = ids.index("莉莉絲")
-        p.set_value(f'#scr-workshop td[data-fp="chars.{i}.age"] input', "120")
+        self.assertIn("配角", p.js(f"{w}.querySelector('#tree .litem[data-path=\"chr_霍格.json\"] .lbrief').textContent"))
+        open_char("莉莉絲")
+        legends = p.js(f"[...{w}.querySelectorAll('#doc-body fieldset > legend')].map(l => l.firstChild.textContent.trim())")
+        order = [legends.index(x) for x in ("描述", "狀態", "能力值", "技能")]   # 人物卡欄位的順序（0.14.0）
+        self.assertEqual(order, sorted(order), legends)
+        p.set_value('#scr-workshop #doc-body [data-fp="age"] input', "120")
         chr_file = wdir / "chr_莉莉絲.json"
-        wait_file(lambda: json.loads(appinfo.read_text(chr_file))["age"] == 120, "角色表的年齡")
+        wait_file(lambda: json.loads(appinfo.read_text(chr_file))["age"] == 120, "人物的年齡")
         # 生日：世界有月份時選月＋填日，存成 [月, 日]
-        bd = f'#scr-workshop td[data-fp="chars.{i}.birthday"] .monthday'
+        bd = '#scr-workshop #doc-body [data-fp="birthday"] .monthday'
         p.set_value(f"{bd} input", "15")
         p.set_value(f"{bd} select", "3", "change")
-        wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("birthday") == [3, 15], "角色表的生日")
-        p.click(f'#scr-workshop td[data-fp="chars.{i}.factions"] .sub-btn')
-        p.wait(f"{w}.querySelector('dialog.sub[open] .multi label.primary')", 5)
-        self.assertIn("（主要）", p.js(f"getComputedStyle({w}.querySelector('dialog.sub[open] .multi label.primary'), '::after').content"))
-        p.js(f"{w}.querySelector('dialog.sub[open]').close()")
+        wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("birthday") == [3, 15], "人物的生日")
+        self.assertIn("（主要）", p.js(f"getComputedStyle({w}.querySelector('#doc-body [data-fp=\"factions\"] .multi label.primary'), '::after').content"))
         # 戰鬥：招式多選，可以直接「＋新增招式」（存進 moves.json 並勾起來）
-        cb = f'#scr-workshop td[data-fp="chars.{i}.$combat"] .sub-btn'
-        self.assertEqual(p.js(f"document.querySelector('{cb}').textContent"), "火球術、杖擊")
-        p.click(cb)
-        p.wait(f"{w}.querySelector('dialog.sub[open] .multi button.add')", 5)
         p.js("window.prompt = () => '冰錐術'")
-        p.click("#scr-workshop dialog.sub[open] .multi button.add")
-        p.wait(f"[...{w}.querySelectorAll('dialog.sub[open] .multi input:checked')].some(c => c.value === '冰錐術')", 5)
-        p.click("#scr-workshop dialog.sub[open] .btns button.primary")
+        p.click('#scr-workshop #doc-body [data-fp="moves"] .multi button.add')
+        p.wait(f"[...{w}.querySelectorAll('#doc-body [data-fp=\"moves\"] .multi input:checked')].some(c => c.value === '冰錐術')", 5)
         wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("moves") == ["火球術", "杖擊", "冰錐術"], "新增招式")
         self.assertIn("冰錐術", [m["name"] for m in json.loads(appinfo.read_text(wdir / "moves.json"))])
-        # 欄位預設：「戰鬥」只留陣營、狀態與戰鬥欄；換回「全部欄位」（瀏覽器記住選擇）
-        p.set_value("#scr-workshop #char-preset", "combat", "change")
-        p.wait(f"!{w}.querySelector('td[data-fp=\"chars.{i}.age\"]') && {w}.querySelector('td[data-fp=\"chars.{i}.$combat\"]')", 5)
-        self.assertEqual(p.js(f"{w}.querySelectorAll('.table.sheet th.g-attrs').length"), 0)
-        p.set_value("#scr-workshop #char-preset", "all", "change")
-        p.wait(f"{w}.querySelector('td[data-fp=\"chars.{i}.age\"]')", 5)
-        # 詳細資料：所有欄位依區塊分頁；改了簡介，關閉後表格也更新
-        p.click(f'#scr-workshop td[data-fp="chars.{i}.$detail"] .sub-btn')
-        p.wait(f"{w}.querySelector('dialog.sub.tabbed[open] .sub-tabs')", 5)
-        tabs = p.js(f"[...{w}.querySelectorAll('dialog.sub[open] .sub-tabs .chip')].map(b => b.textContent)")
-        self.assertEqual(tabs[0], "基本")
-        self.assertTrue({"描述", "能力值", "技能", "狀態", "戰鬥", "行程"} <= set(tabs), tabs)
-        p.set_value('#scr-workshop dialog.sub[open] [data-fp="brief"] input', "詳細資料改的簡介")
-        p.click(f"#scr-workshop dialog.sub[open] .sub-tabs .chip[data-tab=\"{tabs.index('戰鬥')}\"]")
-        self.assertTrue(p.js(f"!!{w}.querySelector('dialog.sub[open] [data-fp=\"moves\"]').offsetParent"))
-        p.screenshot(SHOTS / "09_character_detail.png")
-        p.click("#scr-workshop dialog.sub[open] .btns button.primary")
-        wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("brief") == "詳細資料改的簡介", "詳細資料")
-        p.wait(f"{w}.querySelector('td[data-fp=\"chars.{i}.brief\"] input').value === '詳細資料改的簡介'", 5)
+        # 改了簡介：存檔後左邊清單的摘要跟著換
+        p.set_value('#scr-workshop #doc-body [data-fp="brief"] input', "表單改的簡介")
+        wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("brief") == "表單改的簡介", "簡介")
+        p.wait(f"{w}.querySelector('#tree .litem[data-path=\"chr_莉莉絲.json\"] .lbrief')?.textContent.includes('表單改的簡介')", 10)
         p.screenshot(SHOTS / "09_characters.png")
-        # 驗證錯誤標紅：在工坊外把人物的陣營改成不存在的陣營 → 分頁紅點、列出問題、那一列的「陣營」格標紅
+        # 驗證錯誤標紅：在工坊外把人物的陣營改成不存在的陣營 → 分頁、清單那一列紅點，列出問題，「陣營」欄位標紅
         orig = appinfo.read_text(chr_file)
         data = json.loads(orig)
         data["factions"] = ["不存在的陣營"]
@@ -1108,39 +1090,52 @@ class WebUITests(unittest.TestCase):
         p.click("#scr-workshop #btn-validate")
         p.wait(f"{w}.querySelector('#val-summary').classList.contains('bad')", 10)
         open_chars()
-        p.wait(f"{w}.querySelector('td.invalid[data-fp=\"chars.{i}.factions\"]') && !{w}.querySelector('#doc-issues').hidden", 10)
+        open_char("莉莉絲")
+        p.wait(f"{w}.querySelector('#doc-body [data-fp=\"factions\"].invalid') && !{w}.querySelector('#doc-issues').hidden", 10)
         self.assertTrue(p.js(f"{w}.querySelector('#tabs [data-tab=\"characters\"]').classList.contains('invalid')"))
+        self.assertTrue(p.js(f"{w}.querySelector('#tree .litem[data-path=\"chr_莉莉絲.json\"]').classList.contains('invalid')"))
         p.screenshot(SHOTS / "06_workshop_invalid.png")
         chr_file.write_text(orig, encoding="utf-8")
         p.click("#scr-workshop #btn-validate")
         p.wait(f"{w}.querySelector('#val-summary').textContent.startsWith('驗證通過')", 10)
         open_chars()
         p.wait(f"!{w}.querySelector('#doc-body .invalid')", 10)
-        # 新增角色：出現在表格裡（捲到那一列），刪除鈕會先開處理引用的對話框
+        # 新增人物：清單多一列並打開它；「刪除」先開處理引用的對話框
         p.js("window.prompt = () => '新來的'")
-        p.click('#scr-workshop .sheet-bar button[data-add="chr_"]')
-        p.wait(f"{w}.querySelectorAll('tr[data-fp^=\"chars.\"]').length === 9", 10)
+        p.click('#scr-workshop #tree [data-add="chr_"]')
+        p.wait(f"{w}.querySelectorAll('#tree .litem').length === 9 && {w}.querySelector('#doc-path').textContent.endsWith('chr_新來的.json')", 10)
         self.assertTrue((wdir / "chr_新來的.json").is_file())
         p.js("window.confirm = () => true")
-        n = p.js(f"[...{w}.querySelectorAll('td[data-fp$=\".id\"] input')].findIndex(x => x.value === '新來的')")
-        p.click(f'#scr-workshop tr[data-fp="chars.{n}"] td button.del')
+        p.click('#scr-workshop #tree [data-op="del"]')
         p.wait(f"{w}.querySelector('#dlg-refs').open && {w}.querySelector('#refs-summary').textContent", 10)   # 刪除前選擇怎麼處理引用
         p.click("#scr-workshop #refs-ok")
-        p.wait(f"{w}.querySelectorAll('tr[data-fp^=\"chars.\"]').length === 8", 10)
+        p.wait(f"{w}.querySelectorAll('#tree .litem').length === 8", 10)
         self.assertFalse((wdir / "chr_新來的.json").exists())
-        # 角色表左邊只有 ↑↓（刪除在「✕」欄）；調整順序寫進 world.json 的 order.characters
-        self.assertEqual(p.js(f"[...{w}.querySelector('tr[data-fp=\"chars.0\"] > td.ops').children].map(b => b.textContent).join('')"), "↑↓")
-        first = p.js(f"{w}.querySelector('tr[data-fp=\"chars.0\"] td[data-fp$=\".id\"] input').value")
-        p.click('#scr-workshop tr[data-fp="chars.0"] > td.ops button:nth-child(2)')
-        wait_file(lambda: json.loads(appinfo.read_text(wdir / "world.json")).get("order", {}).get("characters", [None, None])[1] == first, "人物排序")
+        # 複製：所有欄位一起複製，ID 從新名稱產生
+        open_char("霍格")
+        p.js("window.prompt = () => '霍格二號'")
+        p.click('#scr-workshop #tree [data-op="copy"]')
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('chr_霍格二號.json')", 10)
+        copy = json.loads(appinfo.read_text(wdir / "chr_霍格二號.json"))
+        self.assertEqual((copy["id"], copy["name"], copy.get("minor")), ("霍格二號", "霍格二號", True))
+        p.click('#scr-workshop #tree [data-op="del"]')
+        p.wait(f"{w}.querySelector('#dlg-refs').open && {w}.querySelector('#refs-summary').textContent", 10)
+        p.click("#scr-workshop #refs-ok")
+        p.wait(f"{w}.querySelectorAll('#tree .litem').length === 8", 10)
+        # ↑↓ 調整順序：寫進 world.json 的 order.characters
+        open_char(ids[0])
+        p.click('#scr-workshop #tree [data-op="down"]')
+        wait_file(lambda: json.loads(appinfo.read_text(wdir / "world.json")).get("order", {}).get("characters", [None, None])[1] == ids[0], "人物排序")
         self.no_errors(p)
         # 劇本：物品數量元件、開局即同行；赤焰龍谷有月份 → 開局日期是「月（下拉，月份物件的名稱）／日」
         p.click('#scr-workshop #tabs [data-tab="scenarios"]')
-        p.wait(f"{w}.querySelector('button.node[data-scen=\"集結啟程\"]')", 10)
-        p.js(f"{w}.querySelectorAll('#tree .nrow')[1].querySelector('button.up').click()")   # 劇本上移（滑過才顯示）：寫進 world.json 的 order.scenarios
+        p.wait(f"{w}.querySelector('#tree .litem[data-scen=\"集結啟程\"]')", 10)
+        p.click('#scr-workshop #tree .litem[data-scen="集結啟程"]')
+        p.wait(f"{w}.querySelector('#tree .litem[data-scen=\"集結啟程\"].active')", 10)
+        p.click('#scr-workshop #tree [data-op="up"]')   # 劇本上移：寫進 world.json 的 order.scenarios
         wait_file(lambda: json.loads(appinfo.read_text(wdir / "world.json")).get("order", {}).get("scenarios") == ["集結啟程", "屠龍遠征"], "劇本排序")
-        p.wait(f"{w}.querySelector('.nrow button.node').dataset.scen === '集結啟程'", 10)
-        p.click('#scr-workshop button.node[data-scen="集結啟程"]')
+        p.wait(f"{w}.querySelector('#tree .litem').dataset.scen === '集結啟程'", 10)
+        p.click('#scr-workshop #tree .litem[data-scen="集結啟程"]')
         p.wait(f"!{w}.querySelector('#subtabs').hidden && {w}.querySelector('#doc-title').textContent.startsWith('集結啟程')", 10)
         p.click('#scr-workshop #subtabs [data-sub="start"]')
         p.wait(f"{w}.querySelector('[data-fp=\"start.items\"] .counts select')")
@@ -1164,8 +1159,8 @@ class WebUITests(unittest.TestCase):
         wait_file(lambda: scn("集結啟程")["cast"][0] == {"id": "亞瑟", "age": 40}, "出場人物覆寫")
         self.assertIn("改了 1 項", p.js(f"{w}.querySelector('td[data-fp=\"cast.0.override\"] .sub-btn').textContent"))
         # 章節接續：接在哪些劇本之後是勾選；繼承「全部」勾了存成 true，其他選項變灰
-        p.click('#scr-workshop button.node[data-scen="屠龍遠征"]')
-        p.wait(f"{w}.querySelector('button.node[data-scen=\"屠龍遠征\"].active') && {w}.querySelector('#doc-title').textContent.startsWith('屠龍遠征')", 10)
+        p.click('#scr-workshop #tree .litem[data-scen="屠龍遠征"]')
+        p.wait(f"{w}.querySelector('#tree .litem[data-scen=\"屠龍遠征\"].active') && {w}.querySelector('#doc-title').textContent.startsWith('屠龍遠征')", 10)
         p.click('#scr-workshop #subtabs [data-sub="continue"]')
         p.wait(f"{w}.querySelector('[data-fp=\"inherit.skills\"] input.all')", 10)
         self.assertTrue(p.js(f"{w}.querySelector('[data-fp=\"continues\"] input[value=\"集結啟程\"]').checked"))
@@ -1175,23 +1170,23 @@ class WebUITests(unittest.TestCase):
         p.click('#scr-workshop [data-fp="inherit.skills"] input.all')
         p.click('#scr-workshop [data-fp="inherit.skills"] input[value="劍術"]')
         wait_file(lambda: scn("屠龍遠征")["inherit"]["skills"] == ["劍術"], "繼承技能")
-        # 劇本專屬：第二排的檔案；複製與刪除劇本
+        # 劇本專屬：第二排的檔案；複製與刪除劇本（0.14.0：在左邊的清單面板）
         p.click('#scr-workshop #subtabs [data-sub="local"]')
         p.wait(f"{w}.querySelectorAll('#subtabs .chip').length >= 4", 10)
         p.screenshot(SHOTS / "13_scenario_local.png")
-        p.click('#scr-workshop #subtabs [data-op="copy"]')
+        p.click('#scr-workshop #tree [data-op="copy"]')
         p.wait(f"{w}.querySelector('#dlg-new').open && {w}.querySelector('#new-from').value === '屠龍遠征'", 5)
         p.set_value("#scr-workshop #new-name", "測試副本")
         p.js(f"{w}.querySelector('#new-name').focus()")         # 在名稱欄按 Enter＝建立（原本會按到「取消」）
         for kind in ("keyDown", "keyUp"):
             p.call("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13,
                                               **({"text": "\r"} if kind == "keyDown" else {})})
-        p.wait(f"{w}.querySelector('button.node[data-scen=\"測試副本\"].active')", 10)
+        p.wait(f"{w}.querySelector('#tree .litem[data-scen=\"測試副本\"].active')", 10)
         self.assertTrue((wdir / "scn_測試副本__chr_馬可.json").is_file())
         p.js("window.confirm = () => true")
         p.js("window.alert = () => {}")
-        p.click('#scr-workshop #subtabs [data-op="delete"]')
-        p.wait(f"!{w}.querySelector('button.node[data-scen=\"測試副本\"]')", 10)
+        p.click('#scr-workshop #tree [data-op="del"]')
+        p.wait(f"!{w}.querySelector('#tree .litem[data-scen=\"測試副本\"]')", 10)
         self.assertEqual(sorted(x.name for x in wdir.glob("scn_測試副本*")), [])
         self.no_errors(p)
         # 表格每一列的刪除、上移、下移在最左邊
@@ -1199,41 +1194,46 @@ class WebUITests(unittest.TestCase):
         p.wait(f"{w}.querySelector('.table tr[data-fp] > td')", 10)
         self.assertTrue(p.js(f"{w}.querySelector('.table tr[data-fp] > td').classList.contains('ops')"))
         self.assertEqual(p.js(f"[...{w}.querySelector('.table tr[data-fp] > td.ops').children].map(b => b.textContent).join('')"), "✕↑↓")
-        # 物品、關鍵字：一張表格（一筆一列），新增的名稱不重複；關鍵字其他設定在小視窗
+        # 改 ID 在表格下方的工具列（0.14.0，取代每一列的按鈕）：先選一列才能按
+        self.assertFalse(p.js(f"!!{w}.querySelector('.table td[data-fp$=\".$rename\"]')"))
+        self.assertTrue(p.js(f"{w}.querySelector('.table-tools [data-op=\"rename\"]').disabled"))
+        p.click('#scr-workshop .table tr[data-fp] td:not(.ops) input')
+        self.assertFalse(p.js(f"{w}.querySelector('.table-tools [data-op=\"rename\"]').disabled"))
+        # 物品、關鍵字：清單面板（0.14.0，原本是一張表格）；新增的名稱不重複
         def file_json(name):
             return json.loads(appinfo.read_text(wdir / name))
         p.click('#scr-workshop #tabs [data-tab="items"]')
-        p.wait(f"{w}.querySelector('.list-sheet tr[data-fp=\"list.0\"]')", 10)
+        p.wait(f"{w}.querySelector('.listedit .litem') && {w}.querySelector('.itemform [data-fp=\"desc\"] textarea')", 10)
         n_items = len(file_json("items.json"))
-        p.set_value('#scr-workshop td[data-fp="list.0.desc"] textarea', "表格裡改的描述")
-        wait_file(lambda: file_json("items.json")[0]["desc"] == "表格裡改的描述", "物品描述")
-        p.click("#scr-workshop .list-sheet button.add")
-        p.click("#scr-workshop .list-sheet button.add")
+        p.set_value('#scr-workshop .itemform [data-fp="desc"] textarea', "清單裡改的描述")
+        wait_file(lambda: file_json("items.json")[0]["desc"] == "清單裡改的描述", "物品描述")
+        p.wait(f"{w}.querySelector('.listedit .litem.active .lbrief').textContent.includes('清單裡改的描述')", 5)
+        p.click('#scr-workshop .listedit [data-op="add"]')
+        p.click('#scr-workshop .listedit [data-op="add"]')
         wait_file(lambda: [x["name"] for x in file_json("items.json")[n_items:]] == ["新物品", "新物品2"], "新增物品")
         p.screenshot(SHOTS / "11_items.png")
-        # 0.12.0：物品的 ✕ 先問怎麼處理用到它的地方，按「刪除」才從物品表拿掉
-        p.click(f'#scr-workshop .list-sheet tr[data-fp="list.{n_items + 1}"] td.ops button.del')
+        # 0.12.0：刪除物品先問怎麼處理用到它的地方，按「刪除」才從清單拿掉
+        p.click('#scr-workshop .listedit [data-op="del"]')
         p.wait(f"{w}.querySelector('#dlg-refs').open && {w}.querySelector('#refs-summary').textContent", 10)
         self.assertIn("物品", p.js(f"{w}.querySelector('#refs-title').textContent"))
         p.click("#scr-workshop #refs-ok")
         p.wait(f"!{w}.querySelector('#dlg-refs').open", 10)
         wait_file(lambda: [x["name"] for x in file_json("items.json")[n_items:]] == ["新物品"], "刪除物品")
-        p.wait(f"{w}.querySelector('.list-sheet tr[data-fp=\"list.0\"]')", 10)
+        p.wait(f"{w}.querySelector('.listedit .litem')", 10)
         p.click('#scr-workshop #tabs [data-tab="keywords"]')
-        p.wait(f"{w}.querySelector('.list-sheet td[data-fp=\"list.0.$more\"]')", 10)
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('keywords.json') && {w}.querySelector('.listedit .litem')", 10)
         kw = file_json("keywords.json")
         i = next(k for k, e in enumerate(kw) if e.get("type") == "secret")
-        p.click(f'#scr-workshop td[data-fp="list.{i}.$more"] .sub-btn')
-        p.wait(f"{w}.querySelector('dialog.sub[open] [data-fp=\"reveal.keys\"]')", 5)
+        p.js(f"{w}.querySelector('.listedit .litem[data-i=\"{i}\"]').click()")   # 可能捲在清單外：用程式點
+        p.wait(f"{w}.querySelector('.listedit .litem.active')?.dataset.i === '{i}' && {w}.querySelector('.itemform [data-fp=\"reveal.keys\"]')", 5)
         p.screenshot(SHOTS / "11_keyword_more.png")
-        p.js(f"{w}.querySelector('dialog.sub[open]').close()")
-        p.set_value(f'#scr-workshop td[data-fp="list.{i}.keys"] input', "甲, 乙")
+        p.set_value('#scr-workshop .itemform [data-fp="keys"] input', "甲, 乙")
         wait_file(lambda: file_json("keywords.json")[i]["keys"] == ["甲", "乙"], "關鍵字")
         self.no_errors(p)
         # 行動：搜尋、篩選；綁定技能是一般欄位（不是 JSON）
         p.click('#scr-workshop #tabs [data-tab="actions"]')
-        p.wait(f"{w}.querySelector('.litem') && {w}.querySelector('.lsearch')", 10)
-        visible = f"[...{w}.querySelectorAll('.litem')].filter(b => !b.hidden).map(b => b.textContent)"
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('actions.json') && {w}.querySelector('.litem') && {w}.querySelector('.lsearch')", 10)
+        visible = f"[...{w}.querySelectorAll('.litem')].filter(b => !b.hidden).map(b => b.querySelector('.lname').textContent)"
         p.set_value("#scr-workshop .lsearch", "請教")
         p.wait(f"{visible}.length === 2", 5)
         self.assertEqual(p.js(visible), ["請教劍術", "請教元素魔法"])
@@ -1241,7 +1241,7 @@ class WebUITests(unittest.TestCase):
         p.set_value("#scr-workshop .lfilter", p.js(f"[...{w}.querySelector('.lfilter').options].find(o => o.text === '綁定技能').value"), "change")
         p.wait(f"{visible}.includes('自主修練') && !{visible}.includes('邀請同行')", 5)
         self.assertIn("顯示", p.js(f"{w}.querySelector('.lcount').textContent"))
-        p.js(f"[...{w}.querySelectorAll('.litem')].find(b => b.textContent === '請教劍術').click()")
+        p.js(f"[...{w}.querySelectorAll('.litem')].find(b => b.querySelector('.lname').textContent === '請教劍術').click()")
         p.wait(f"{w}.querySelector('[data-fp=\"skill.id\"] select')?.value === '劍術'", 5)
         self.assertTrue(p.js(f"{w}.querySelector('[data-fp=\"skill.teach\"] input').checked"))
         p.screenshot(SHOTS / "12_action_skill.png")

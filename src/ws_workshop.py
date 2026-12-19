@@ -112,14 +112,6 @@ def _read_json_safe(p: Path) -> dict:
     return obj if isinstance(obj, dict) else {}
 
 
-def _is_minor(p: Path) -> bool:
-    try:
-        obj = json.loads(p.read_text(encoding="utf-8-sig"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    return isinstance(obj, dict) and obj.get("minor") is True
-
-
 def _entities(wd: Path, kind: str, scenario: str | None) -> list[dict]:
     """人物另外附上 minor（配角），檔案樹分成「主要人物」「配角」。"""
     out = []
@@ -132,10 +124,14 @@ def _entities(wd: Path, kind: str, scenario: str | None) -> list[dict]:
                 if base.is_file():
                     fallback = _name_of(base, info["id"])
             item = {"id": info["id"], "name": _name_of(p, fallback), "path": p.name}
+            obj = _read_json_safe(p)
             if kind == "character":
-                item["minor"] = _is_minor(p)
+                item["minor"] = obj.get("minor") is True
+            # 清單面板的一行摘要（0.14.0）：人物的簡介、地點的區域或描述
+            brief = obj.get("brief") if kind == "character" else obj.get("area") or obj.get("desc")
+            if isinstance(brief, str) and brief.strip():
+                item["brief"] = " ".join(brief.split())[:40]
             if kind == "location":   # 環境物（任務的布告欄可以選）
-                obj = _read_json_safe(p)
                 objs = [o for o in obj.get("objects") or [] if isinstance(o, dict)]
                 pairs = [(str(o.get("id") or make_id(o.get("name") or "")), str(o.get("name") or o.get("id") or "")) for o in objs]
                 item["objects"] = [[i, n or i] for i, n in pairs if i]

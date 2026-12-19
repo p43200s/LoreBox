@@ -486,6 +486,7 @@ const Forms = (() => {
     // 「已經存在」＝開啟表格時就有的列（這次按「新增」加的列不算，ID 照樣跟著名稱，見 freshRows）
     const hasIdCol = !keyed && !f.array && cols.some((c) => c.key === "id" && !c.readonly) && cols.some((c) => c.key === "name");
     const origName = new WeakMap();
+    let picked = -1;   // 工具列「改 ID」作用的那一列（點一下或游標移進那一列就選取）
 
     function commit() {
       let v;
@@ -512,11 +513,7 @@ const Forms = (() => {
       checks.length = 0;
       const tbl = el("table");
       const head = el("tr");
-      const baseCols = keyed ? [{ ...keyed, key: "$key" }, ...cols] : cols;
-      // renameKind（0.13.1）：ID 欄右邊加「改 ID」，一起改用到它的地方（ws_refs 的種類）
-      const at = f.renameKind ? baseCols.findIndex((c) => c.key === "id") : -1;
-      const allCols = at < 0 ? baseCols : [...baseCols.slice(0, at + 1), { key: "$rename", type: "button", label: "", text: "改 ID", width: "58px",
-        title: "改 ID，並一起改用到它的地方（敘述文字不會改）", onClick: (row) => renameEntry(f.renameKind, row) }, ...baseCols.slice(at + 1)];
+      const allCols = keyed ? [{ ...keyed, key: "$key" }, ...cols] : cols;
       const ops0 = !f.fixed || f.reorder;   // reorder：固定列（不能刪、不能新增）但可以調整順序
       if (ops0) head.append(el("th", "ops"));   // 刪除、上移、下移放在每一列的最左邊
       for (const c of allCols) {
@@ -529,8 +526,19 @@ const Forms = (() => {
       tbl.append(head);
       rows.forEach((row, i) => {
         if (hasIdCol && !row.id && row.name && !origName.has(row) && !freshRows.has(row)) origName.set(row, row.name);
-        const tr = el("tr");
+        const tr = el("tr", i === picked ? "picked" : null);
         tr.dataset.fp = `${f.key}.${keyed ? row.$key ?? "" : i}`;
+        if (f.renameKind) {
+          const pick = () => {
+            if (picked === i) return;
+            picked = i;
+            for (const x of tbl.querySelectorAll("tr.picked")) x.classList.remove("picked");
+            tr.classList.add("picked");
+            if (renameBtn) renameBtn.disabled = false;
+          };
+          tr.addEventListener("focusin", pick);
+          tr.addEventListener("click", pick);
+        }
         const ops = el("td", "ops");
         if (!ops0) ops.hidden = true;
         const mkOp = (text, cls, title, disabled, fn) => {
@@ -597,7 +605,20 @@ const Forms = (() => {
         const inputs = box.querySelectorAll("tr:last-child input, tr:last-child select");
         if (inputs.length) inputs[0].focus();
       };
-      box.replaceChildren(...(f.fixed ? [tbl] : [tbl, add]));
+      // SheetTable 工具列（0.14.0）：新增一列、改 ID（作用在選取的那一列，一起改用到它的地方）
+      const bar = el("div", "table-tools");
+      if (!f.fixed) bar.append(add);
+      let renameBtn = null;
+      if (f.renameKind) {
+        renameBtn = el("button", "mini", "改 ID…");
+        renameBtn.type = "button";
+        renameBtn.dataset.op = "rename";
+        renameBtn.title = "先點選一列，改它的 ID，並一起改用到它的地方（敘述文字不會改）";
+        renameBtn.disabled = !rows[picked];
+        renameBtn.onclick = () => rows[picked] && renameEntry(f.renameKind, rows[picked]);
+        bar.append(renameBtn);
+      }
+      box.replaceChildren(...(bar.childElementCount ? [tbl, bar] : [tbl]));
     }
     render();
     return { node: box, check: () => checks.map((c) => c()).find(Boolean) || null };
@@ -729,11 +750,14 @@ const Forms = (() => {
     if (t === "text" || t === "value") return f.mono || f.expr || String(f.placeholder ?? "").length > 16 ? "l" : "m";
     return "";
   }
-  // 標籤欄寬度：依同一區塊最長的標籤（中文一字約 13px、英數約 7px，有說明圖示再加一點），介於 64～220px
+  // 標籤欄寬度：依同一區塊最長的標籤（中文一字約 13px、英數約 7px，有說明圖示再加一點），介於 64～LABEL_MAX。
+  // 🎲、AI、條件、{…} 這些工具在標籤下方一行（0.14.0 FieldRow），不算進寬度；更長的標籤自動換行，
+  // 欄位才不會因為一個長標籤整區被推到右邊（例如「季節」分頁）
+  const LABEL_MAX = 150;
   const labelPx = (f) => [...String(f.label || "")].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 13.5 : 7.5), 0)
-    + (f.note && f.note.length > 24 ? 20 : 0) + (f.ai ? 26 : 0) + (exprKind(f) ? 26 : 0);
+    + (f.note && f.note.length > 24 ? 20 : 0);
   const fitLabels = (group, widths) => {
-    if (widths.length) group.style.setProperty("--lw", `${Math.round(Math.min(220, Math.max(64, ...widths) + 10))}px`);
+    if (widths.length) group.style.setProperty("--lw", `${Math.round(Math.min(LABEL_MAX, Math.max(64, ...widths) + 10))}px`);
   };
 
   function build(schema, work, onChange, ns = "form") {
@@ -759,16 +783,21 @@ const Forms = (() => {
       if (!wide) widths.push(labelPx(f));
       const row = el("div", "field" + (wide ? " wide" : ""));
       row.dataset.fp = f.key;
+      // FieldRow：標籤（＋ⓘ）一行，輔助工具（{…}、條件、AI、🎲）在標籤下方一行
+      const head = el("div", "flabel");
       const label = el("label", null, f.label);
       const longNote = f.note && f.note.length > 24;
       if (longNote) label.append(" ", LB.info(f.note));
+      head.append(label);
       let input = null;
       const kind = exprKind(f);
-      if (kind && hooks.names) label.append(" ", hooks.names(() => input, kind));
-      if (kind === "expr" && hooks.cond && !f.readonly && /(^|\.)(when|requires|fail_when)$/.test(f.key || "")) label.append(" ", hooks.cond(() => input));
-      if (f.ai && hooks.ai && !f.readonly) label.append(" ", hooks.ai(() => input, f));
-      if (f.key === "name" && hooks.dice && !f.readonly && (f.type || "text") === "text") label.append(" ", hooks.dice(() => input));
-      row.append(label);
+      const tools = el("div", "field-tools");
+      if (kind && hooks.names) tools.append(hooks.names(() => input, kind));
+      if (kind === "expr" && hooks.cond && !f.readonly && /(^|\.)(when|requires|fail_when)$/.test(f.key || "")) tools.append(hooks.cond(() => input));
+      if (f.ai && hooks.ai && !f.readonly) tools.append(hooks.ai(() => input, f));
+      if (f.key === "name" && hooks.dice && !f.readonly && (f.type || "text") === "text") tools.append(hooks.dice(() => input));
+      if (tools.childElementCount) head.append(tools);
+      row.append(head);
       if (wide) {
         const t = (f.type === "table" ? table : stances)(f, work, changed);
         checks.push(t.check);
@@ -985,10 +1014,11 @@ const Editors = (() => {
       { key: "calendar.era", label: "紀元名稱", placeholder: "例如：永寧" },
       { key: "calendar.months", label: "月份", type: "table",
         note: "天氣：這個月的天氣與權重（相對比例），每跨一個時段骰一次；空白時用季節或全年通用的權重。季節是選填的分組（從下方「季節與天氣」挑），說書人與畫面會顯示季節名稱。",
-        columns: [{ key: "name", label: "月份名稱", width: "20%" },
+        // 季節放在天氣前面：天氣欄寬度不固定（佔掉剩下的空間），季節才不會被推到最右邊（0.14.0）
+        columns: [{ key: "name", label: "月份名稱", width: "160px" },
           { key: "days", label: "天數", type: "int", width: "70px", init: 30 },
-          { key: "weather", label: "天氣", type: "weights", addLabel: "天氣", namePlaceholder: "天氣" },
-          { key: "season", label: "季節（選填）", type: "select", options: seasonOpts, empty: "（無）", width: "14%" }] },
+          { key: "season", label: "季節（選填）", type: "select", options: seasonOpts, empty: "（無）", width: "110px" },
+          { key: "weather", label: "天氣", type: "weights", addLabel: "天氣", namePlaceholder: "天氣" }] },
       { key: "calendar.days_per_year", label: "一年天數（沒有月份時）", type: "int", placeholder: 360 },
       { key: "calendar.format", label: "時間顯示格式", placeholder: "{era}{year_cn}年{month}{day_cn}・{slot}{tick_text}",
         note: "可用 {season} 顯示季節" },
@@ -1011,12 +1041,12 @@ const Editors = (() => {
       { key: "dice.fumble", label: "大失敗", placeholder: "min" },
       { key: "dice.show_chance", label: "顯示行動成功率", type: "bool", default: true },
 
-      { type: "section", label: "人物卡欄位", tab: "rules", note: "能力值、技能、狀態每個人物都有一套；關係值存在任兩人之間、有方向。分級是畫面上顯示的文字（例如好感 15 以上「友善」），在每一列最右邊的按鈕裡設定。" },
+      { type: "section", label: "人物卡欄位", tab: "rules", note: "描述是給說書人的文字；狀態、能力值、技能每個人物都有一套；關係值存在任兩人之間、有方向。分級是畫面上顯示的文字（例如好感 15 以上「友善」），在每一列最右邊的按鈕裡設定。" },
+      fieldTable("sheet.desc", "描述"),
+      statusTable(),
       statTable("sheet.attrs", "能力值"),
       statTable("sheet.skills", "技能"),
-      statusTable(),
       statTable("sheet.relation", "關係值"),
-      fieldTable("sheet.desc", "描述"),
 
       { type: "section", label: "地點的自訂欄位", tab: "rules", note: "地點除了名稱、描述以外的文字欄位，例如「氣味」「危險程度」。" },
       fieldTable("fields.location", "地點欄位"),
@@ -1030,26 +1060,8 @@ const Editors = (() => {
           { key: "desc", label: "說明（給說書人）" }] },
       { key: "factions", label: "陣營之間的立場", type: "stances" },
 
-      { type: "section", label: "戰鬥", tab: "rules", folded: !ctx.world.combat,
-        note: "有這一段才有戰鬥：spawn 生成敵人或進入戰鬥模式後，由程式結算招式、傷害與生死。招式與敵人在「招式」「敵人」分頁。" },
-      { key: "combat.mode", label: "戰鬥模式", type: "select", options: modeOpts(ctx), empty: "（沒有戰鬥）",
-        note: "用下方「模式」的哪一個當戰鬥" },
-      { key: "combat.hp", label: "生命值", type: "select", empty: "（請選擇）",
-        options: sheetDefs(ctx, "status").filter(([, sd]) => sd.type !== "tag").map(([id, sd]) => [id, sd.name || id]) },
-      { key: "combat.initiative", label: "先攻", type: "value", placeholder: "例如 self.敏捷", note: "self 是出手的人；同一順位裡數值高的先出手" },
-      { key: "combat.power", label: "戰力", type: "value", placeholder: "目前生命",
-        note: "雙方戰力總和的比值決定位階差（碾壓、優勢、均衡、劣勢、絕望），交給說書人決定寫法" },
-      { key: "combat.dying.status", label: "瀕死：狀態", type: "select", empty: "（沒有瀕死，生命歸零就戰敗）",
-        options: sheetDefs(ctx, "status").filter(([, sd]) => sd.type === "tag").map(([id, sd]) => [id, sd.name || id]),
-        note: "具名人物生命歸零時先進入瀕死（標籤型狀態的某個選項），持續時間到了或再受攻擊才戰敗；選項的「持續」決定能撐多久" },
-      { key: "combat.dying.option", label: "瀕死：選項", placeholder: "例如 瀕死" },
-      { key: "combat.enemy_actions", label: "敵方出手上限", type: "int", placeholder: 4,
-        note: "每回合個別寫給說書人的敵方出手數；超過的照樣結算，事實合併成一句" },
-      { key: "combat.tiers", label: "位階差門檻", type: "value", placeholder: "[3, 1.5, 0.67, 0.33]",
-        note: "由大到小四個數：碾壓、優勢、均衡、劣勢的下限（再低是絕望）" },
-
-      { type: "section", label: "模式", tab: "rules", note: "例如戰鬥：行動的 mode 效果進入模式，模式中只出現寫了這個模式的行動（觀察、其他到處都能用）。退出行動一定成功；exit_when 成立或對手全都離場時自動退出。" },
-      { key: "modes", label: "模式", type: "table", renameKind: "mode",
+      { type: "section", label: "局面（模式）", tab: "rules", note: "持續好幾回合、只能做特定行動的情況，例如戰鬥、潛行、追逐、談判。行動的 mode 效果進入局面，局面中只出現寫了這個局面的行動（觀察、其他到處都能用）。退出行動一定成功；exit_when 成立（例如被發現）或對手全都離場時自動退出。偷竊、說服這類一次就結束的事是行動，不需要局面。" },
+      { key: "modes", label: "局面", type: "table", renameKind: "mode",
         columns: [
           { key: "name", label: "名稱", width: "14%" },
           idCol,
@@ -1063,6 +1075,24 @@ const Editors = (() => {
           { key: "time", label: "耗時（時段）", type: "int", width: "70px" },
           { key: "ticks", label: "耗時（刻）", type: "int", width: "70px" },
         ] },
+
+      { type: "section", label: "戰鬥", tab: "rules", folded: !ctx.world.combat,
+        note: "有這一段才有戰鬥：spawn 生成敵人或進入戰鬥模式後，由程式結算招式、傷害與生死。招式與敵人在「招式」「敵人」分頁。" },
+      { key: "combat.mode", label: "戰鬥模式", type: "select", options: modeOpts(ctx), empty: "（沒有戰鬥）",
+        note: "用上方「局面（模式）」的哪一個當戰鬥" },
+      { key: "combat.hp", label: "生命值", type: "select", empty: "（請選擇）",
+        options: sheetDefs(ctx, "status").filter(([, sd]) => sd.type !== "tag").map(([id, sd]) => [id, sd.name || id]) },
+      { key: "combat.initiative", label: "先攻", type: "value", placeholder: "例如 self.敏捷", note: "self 是出手的人；同一順位裡數值高的先出手" },
+      { key: "combat.power", label: "戰力", type: "value", placeholder: "目前生命",
+        note: "雙方戰力總和的比值決定位階差（碾壓、優勢、均衡、劣勢、絕望），交給說書人決定寫法" },
+      { key: "combat.dying.status", label: "瀕死：狀態", type: "select", empty: "（沒有瀕死，生命歸零就戰敗）",
+        options: sheetDefs(ctx, "status").filter(([, sd]) => sd.type === "tag").map(([id, sd]) => [id, sd.name || id]),
+        note: "具名人物生命歸零時先進入瀕死（標籤型狀態的某個選項），持續時間到了或再受攻擊才戰敗；選項的「持續」決定能撐多久" },
+      { key: "combat.dying.option", label: "瀕死：選項", placeholder: "例如 瀕死" },
+      { key: "combat.enemy_actions", label: "敵方出手上限", type: "int", placeholder: 4,
+        note: "每回合個別寫給說書人的敵方出手數；超過的照樣結算，事實合併成一句" },
+      { key: "combat.tiers", label: "位階差門檻", type: "value", placeholder: "[3, 1.5, 0.67, 0.33]",
+        note: "由大到小四個數：碾壓、優勢、均衡、劣勢的下限（再低是絕望）" },
 
       { type: "section", label: "交給 AI 的部分", tab: "rules", note: "說書人寫完每一回合後，回合後整理照劇情提議變化，程式檢查後才套用（畫面會列出來，撤回回合時一起還原）。" },
       { key: "ai.items", label: "物品換手上限", type: "int", placeholder: 10,
@@ -1132,7 +1162,7 @@ const Editors = (() => {
       { key: "agenda.hide", label: "隱瞞", type: "textarea", rows: 2, placeholder: "例如：其實曾經背叛過王國騎士團" },
       { key: "agenda.next", label: "接下來會", type: "textarea", rows: 2, placeholder: "例如：打聽主角的來歷，試探能不能同行" },
     ];
-    for (const [group, label] of [["attrs", "能力值"], ["skills", "技能"], ["status", "狀態"]]) {
+    for (const [group, label] of [["status", "狀態"], ["attrs", "能力值"], ["skills", "技能"]]) {
       out.push({ type: "section", label, note: "空白表示使用世界的預設值（顯示為淡色）。" });
       for (const [id, sd] of sheetDefs(ctx, group)) {
         out.push(sd.type === "tag"
@@ -1150,59 +1180,6 @@ const Editors = (() => {
           scalar: true, width: "40%" },
         columns: [{ key: "$value", label: "地點", type: "select", options: locs }] });
     return out;
-  }
-
-  // 角色表的欄位預設（名稱、ID、刪除與詳細資料一律顯示）：工坊記住選擇
-  const CHAR_PRESETS = { basic: ["basic", "factions"], stats: ["attrs", "skills", "status"], combat: ["factions", "status", "combat"] };
-
-  // 角色分頁：世界的所有人物一張表（一列是一個 chr_ 檔，主要人物與配角同表）。
-  // 能力值、技能、狀態依「規則」的人物卡欄位自動成欄（空白＝世界預設值）；陣營、描述、行程在小視窗
-  function charsheet(ctx, onDelete) {
-    const locs = [...ctx.locations, ["away", "不在場（away）"]];
-    const facts = factionOpts(ctx);
-    const factName = Object.fromEntries(facts);
-    const stat = (group, title) => sheetDefs(ctx, group).map(([id, sd]) => (sd.type === "tag"
-      ? { key: `${group}.${id}`, label: sd.name || id, title, group, type: "select", width: "96px",
-        options: tagOpts(sd), dflt: tagInit(sd) }
-      : { key: `${group}.${id}`, label: sd.name || id, title, group, type: "int", width: "64px", placeholder: sd.init ?? "" }));
-    const desc = customFields(ctx, "character", "描述").filter((f) => f.type !== "section");
-    // 詳細資料：和單一人物表單相同的欄位，依區塊分頁（基本、描述、能力值、技能、狀態、戰鬥、行程）
-    const detail = () => character(ctx).filter((f) => f.key !== "id").map((f) => (f.type === "section" ? { ...f, folded: false } : f));
-    const preset = ctx.charPreset || "all";
-    const show = (k) => preset === "all" || CHAR_PRESETS[preset].includes(k);
-    const cols = [
-      { key: "$del", type: "button", label: "", text: "✕", cls: "del", title: "刪除這個人物（刪除前選擇怎麼處理用到他的地方）", onClick: onDelete },
-      { key: "$detail", label: "", type: "sub", tabs: true, summary: () => "詳細", schema: detail, title: "所有欄位，依區塊分頁",
-        onClose: ctx.rerender },   // 關閉後重畫表格（詳細資料裡改的欄位也在表格上）
-      { key: "name", label: "名稱", width: "110px", optional: false },
-      { key: "id", label: "ID", width: "90px", readonly: true, title: "等於檔名；要改請按右邊的「改 ID」（用到它的地方一起改）" },
-      { key: "minor", label: "配角", type: "bool", width: "40px", title: "不能當主角；不在場時不告訴說書人，在場時只給簡介與描述", show: "basic" },
-      { key: "gender", label: "性別", width: "52px", show: "basic" },
-      { key: "age", label: "年齡", type: "int", width: "60px", title: "開場年齡，會隨遊戲中的年份增長", show: "basic" },
-      birthdayField(ctx, { label: "生日", width: monthsOf(ctx).length ? "130px" : "60px", show: "basic" }),
-      { key: "brief", label: "一行簡介", width: "220px", title: "人物多時，不在場或超過上限的人物只給說書人這一行", show: "basic" },
-      { key: "factions", label: "陣營", type: "sub", show: "factions", summary: (r) => (r.factions || []).map((x) => factName[x] || x).join("、") || "（無）",
-        schema: () => [{ key: "factions", label: "陣營", type: "multi", ordered: true, options: facts,
-          note: facts.length ? "第一個勾的是主要陣營" : "「陣營」分頁還沒有陣營" }] },
-      { key: "summon", label: "安排出場", type: "sub", summary: (r) => summonText(r.summon), schema: () => [summonField], show: "basic" },
-      ...stat("attrs", "能力值").map((c) => ({ ...c, show: "attrs" })), ...stat("skills", "技能").map((c) => ({ ...c, show: "skills" })),
-      ...stat("status", "狀態").map((c) => ({ ...c, show: "status" })),
-      ...(ctx.world.combat ? [{ key: "$combat", label: "戰鬥", type: "sub", summary: (r) => combatText(ctx, r), schema: () => combatFields(ctx), show: "combat" }] : []),
-      { key: "$trade", label: "身上的物品", type: "sub", show: "basic", schema: () => tradeFields(ctx),
-        summary: (r) => summaryOf([has(r.inventory) && `物品 ${Object.keys(r.inventory).length}`,
-          Array.isArray(r.on_give) && r.on_give.length && "收禮反應"]) },
-      { key: "desc", label: "描述", type: "sub", schema: () => desc, show: "basic",
-        summary: (r) => { const n = desc.filter((f) => r.desc?.[f.key.split(".")[1]]).length; return n ? `${n}／${desc.length} 項` : "（未填）"; } },
-      { key: "schedule", label: "行程", type: "sub", show: "basic", note: "「平時」是平常所在的地點，也可以依時段另外指定。當主角或同行時行程不生效。",
-        summary: (r) => { const s = r.schedule; if (!s || typeof s !== "object") return "（未設定）";
-          const d = s.default; const n = Object.keys(s).length - (d !== undefined ? 1 : 0);
-          return [d !== undefined && (Object.fromEntries(locs)[d] || d), n > 0 && `另有 ${n} 個時段`].filter(Boolean).join("，") || "（未設定）"; },
-        schema: () => [{ key: "schedule", label: "所在地點", type: "table",
-          keyed: { label: "時段", type: "select", options: [["default", "平時"], ...slots(ctx).map((s) => [s, s])], scalar: true, width: "40%" },
-          columns: [{ key: "$value", label: "地點", type: "select", options: locs }] }] },
-    ];
-    return [{ key: "chars", label: "角色", type: "table", fixed: true, reorder: true, sheet: true, renameKind: "character",
-      columns: cols.filter((c) => !c.show || show(c.show)).map(({ show: _, ...c }) => c) }];
   }
 
   function location(ctx) {
@@ -1364,30 +1341,10 @@ const Editors = (() => {
     ];
   }
 
-  // 清單的 sheet：整個清單改用一張表格編輯（一筆一列），不是左邊清單＋右邊表單
-  const uniqueName = (base) => (rows) => {
-    let n = base;
-    for (let i = 2; rows.some((r) => r.name === n); i++) n = `${base}${i}`;
-    return { name: n };
-  };
   const items = {
     title: "物品", folder: "items.json",
-    sheet: (ctx) => {
-      const extra = customFields(ctx, "item", "自訂欄位").filter((f) => f.type !== "section");
-      return { addText: "＋ 新增物品", blank: uniqueName("新物品"), onDelete: ctx.deleteItem, note: "運算式用 inv.<ID> 讀取持有數量；同 ID 的劇本物品會取代世界物品。",
-        columns: [
-          { key: "name", label: "名稱", width: "16%", optional: false },
-          { key: "id", label: "ID（選填）", width: "13%", placeholder: "從名稱產生", title: "空白時從名稱產生；改已經在用的 ID 請按「改 ID」，才會一起改用到它的地方" },
-          { key: "desc", label: "描述", type: "textarea" },
-          { key: "hidden", label: "不告訴說書人", type: "bool", width: "64px" },
-          { key: "value", label: "價值", type: "int", width: "64px", title: "參考價值：說書人寫買賣時參考" },
-          { key: "$use", label: "使用", type: "sub", width: "12%", schema: () => useFields(),
-            summary: (r) => (r.use ? summaryOf([has(r.use.effects) && "效果", r.use.fact && "事實", r.use.consume === false && "不消耗"]) : "（不能使用）") },
-          ...(extra.length ? [{ key: "fields", label: "自訂欄位", type: "sub", width: "14%", schema: () => extra,
-            summary: (r) => { const n = extra.filter((f) => Forms.getPath(r, f.key)).length; return n ? `${n}／${extra.length} 項` : "（未填）"; } }] : []),
-        ] };
-    },
     label: (it) => `${it.name || "（未命名）"}${it.hidden ? "（隱藏）" : ""}`,
+    brief: (it) => [it.value && `價值 ${it.value}`, it.desc].filter(Boolean).join("・"),
     blank: () => ({ name: "新物品" }),
     item: (ctx) => [
       { type: "section", label: "物品" },
@@ -1415,21 +1372,8 @@ const Editors = (() => {
   const MOVE_TARGETS = [["foe", "敵方"], ["ally", "己方"], ["self", "自己"]];
   const moves = {
     title: "招式", folder: "moves.json",
-    sheet: (ctx) => ({ addText: "＋ 新增招式", blank: (rows) => ({ ...uniqueName("新招式")(rows), damage: "roll('1d6')" }),
-      note: "人物卡與敵人勾選會哪些招式。運算式裡 self 是出手的人、foe 是對象（治療時是隊友）；擲骰寫 roll('1d6')。同 ID 的劇本招式會取代世界的。",
-      columns: [
-        { key: "name", label: "名稱", width: "12%", optional: false },
-        { key: "id", label: "ID（選填）", width: "10%", placeholder: "從名稱產生" },
-        { key: "target", label: "對象", type: "select", width: "76px", options: MOVE_TARGETS, dflt: "foe" },
-        { key: "hit", label: "命中", type: "sub", width: "10%", summary: hitText, schema: () => hitFields(ctx),
-          note: "寫法同行動的檢定；整區留空表示一定命中" },
-        { key: "damage", label: "傷害", type: "value", width: "12%" },
-        { key: "heal", label: "治療", type: "value", width: "9%" },
-        { key: "when", label: "自動出招條件", width: "13%", title: "同行者與敵人自動出招時，這個條件成立才用" },
-        { key: "priority", label: "優先度", type: "int", width: "60px", title: "條件成立的招式裡優先度高的先用（同分隨機）" },
-        { key: "desc", label: "說明", type: "textarea" },
-      ] }),
     label: (m) => m.name || "（未命名）",
+    brief: (m) => [m.damage && `傷害 ${m.damage}`, m.heal && `治療 ${m.heal}`].filter(Boolean).join("，") || m.desc,
     blank: () => ({ name: "新招式", damage: "roll('1d6')" }),
     item: (ctx) => [
       { type: "section", label: "招式" },
@@ -1449,30 +1393,6 @@ const Editors = (() => {
   // 敵人範本：一次性的雜兵，數值只寫和人物卡欄位預設不同的
   const enemies = {
     title: "敵人", folder: "enemies.json",
-    sheet: (ctx) => {
-      const facts = factionOpts(ctx);
-      const factName = Object.fromEntries(facts);
-      const moveName = Object.fromEntries(ctx.moves || []);
-      const stat = (group, title) => sheetDefs(ctx, group).map(([id, sd]) => (sd.type === "tag"
-        ? { key: `${group}.${id}`, label: sd.name || id, title, type: "select", width: "96px",
-          options: tagOpts(sd), dflt: tagInit(sd) }
-        : { key: `${group}.${id}`, label: sd.name || id, title, type: "int", width: "64px", placeholder: sd.init ?? "" }));
-      return { addText: "＋ 新增敵人", blank: (rows) => ({ ...uniqueName("新敵人")(rows), moves: [] }),
-        note: "行動或事件的效果寫 spawn（例如「山賊」3 個）就會生成，同時出現好幾個時自動加上甲乙丙。同 ID 的劇本敵人會取代世界的。",
-        columns: [
-          { key: "name", label: "名稱", width: "100px", optional: false },
-          { key: "id", label: "ID（選填）", width: "90px", placeholder: "從名稱產生" },
-          { key: "brief", label: "一行簡介", width: "200px" },
-          { key: "moves", label: "招式", type: "sub", width: "120px",
-            summary: (r) => (r.moves || []).map((x) => moveName[x] || x).join("、") || "（未選）", schema: () => [movesField(ctx)] },
-          { key: "flee_at", label: "逃走門檻", type: "value", width: "72px", title: "生命小於等於這個值時逃走（可以寫運算式，self 是這個敵人）" },
-          { key: "factions", label: "陣營", type: "sub", width: "100px", summary: (r) => (r.factions || []).map((x) => factName[x] || x).join("、") || "（無）",
-            schema: () => [{ key: "factions", label: "陣營", type: "multi", ordered: true, options: facts }] },
-          { key: "loot", label: "掉落物", type: "sub", width: "110px", schema: () => [lootField(ctx)],
-            summary: (r) => (Array.isArray(r.loot) && r.loot.length ? r.loot.map((x) => x.item).join("、") : "（無）") },
-          ...stat("status", "狀態"), ...stat("attrs", "能力值"), ...stat("skills", "技能"),
-        ] };
-    },
     label: (e) => e.name || "（未命名）",
     blank: () => ({ name: "新敵人", moves: [] }),
     item: (ctx) => [
@@ -1592,21 +1512,8 @@ const Editors = (() => {
 
   const keywords = {
     title: "關鍵字", folder: "keywords.json",
-    sheet: (ctx) => {
-      const more = keywords.item(ctx).filter((f) => f.type !== "section" && !["name", "keys", "content", "type"].includes(f.key));
-      return { addText: "＋ 新增條目", blank: (rows) => ({ ...uniqueName("新條目")(rows), keys: [], content: "" }),
-        note: "玩家輸入或最近的敘事出現「關鍵字」任一個時，把「內容」告訴說書人。秘密在解鎖前說書人完全看不到。",
-        columns: [
-          { key: "name", label: "名稱", width: "14%", optional: false },
-          { key: "type", label: "類型", type: "select", width: "86px", options: [["secret", "🔒 秘密"]], empty: "一般" },
-          { key: "keys", label: "關鍵字（逗號分隔）", type: "csv", width: "22%" },
-          { key: "content", label: "內容", type: "textarea", optional: false },
-          { key: "$more", label: "條件與秘密", type: "sub", width: "13%", schema: () => more,
-            note: "排除詞、掃描範圍、條件；類型是「秘密」時的解鎖方式",
-            summary: (r) => more.filter((f) => Forms.getPath(r, f.key) !== undefined).map((f) => f.label.replace(/（.*）/, "")).join("、") || "（無）" },
-        ] };
-    },
     label: (e) => (e.type === "secret" ? "🔒 " : "") + (e.name || "（未命名）"),
+    brief: (e) => (Array.isArray(e.keys) && e.keys.length ? e.keys.join("、") : e.always ? "一律送出" : e.content),
     blank: () => ({ name: "新條目", keys: [], content: "" }),
     item: (ctx) => [
       { type: "section", label: "條目" },
@@ -1723,7 +1630,7 @@ const Editors = (() => {
     names.$player = "主角";
   };
 
-  return { CHAR_PRESETS, world, character, charsheet, location, scenario, lists: { items, moves, enemies, actions, events, keywords, quests, relations, endings }, setNames };
+  return { world, character, location, scenario, lists: { items, moves, enemies, actions, events, keywords, quests, relations, endings }, setNames };
 })();
 
 
@@ -2075,17 +1982,17 @@ const AITools = (() => {
       const input = row.querySelector(":scope > input, :scope > textarea, :scope > select");
       if (!input || !input.name || input.disabled || input.readOnly || input.type === "checkbox") continue;
       if (SKIP.test(input.name) || input.classList.contains("mono")) continue;
-      const label = row.querySelector(":scope > label")?.firstChild?.textContent?.trim() || input.name;
+      const label = row.querySelector(":scope > .flabel > label")?.firstChild?.textContent?.trim() || input.name;
       const kind = input.tagName === "TEXTAREA" ? "long" : input.tagName === "SELECT" ? "choice" : input.type === "number" ? "int" : "text";
       out.push({ input, key: input.name, label, kind });
     }
     return out;
   }
 
-  // 參考範圍：同一份清單（或角色表）裡同一個欄位的數值，夾在世界設定的上下限之內
+  // 參考範圍：同一份清單裡同一個欄位的數值，夾在世界設定的上下限之內
   function rangeFor(key) {
     const d = S.doc;
-    const pool = d?.kind === "list" && Array.isArray(d.work) ? d.work : d?.kind === "charsheet" ? d.work.chars || [] : [];
+    const pool = d?.kind === "list" && Array.isArray(d.work) ? d.work : [];
     const vals = pool.map((x) => Forms.getPath(x?.data ?? x, key)).filter((v) => typeof v === "number");
     let lo = vals.length ? Math.min(...vals) : undefined, hi = vals.length ? Math.max(...vals) : undefined;
     const m = /^(attrs|skills|status)\.(.+)$/.exec(key);
@@ -2480,7 +2387,7 @@ const TABS = [
   { id: "rules", group: "world", label: "規則", single: { path: "world.json", kind: "world", part: "rules" } },
   { id: "calendar", group: "world", label: "季節", single: { path: "world.json", kind: "world", part: "calendar" } },
   { id: "factions", group: "world", label: "陣營", single: { path: "world.json", kind: "world", part: "factions" } },
-  { id: "characters", group: "content", label: "角色", single: { path: "#characters", kind: "charsheet" } },
+  { id: "characters", group: "content", label: "角色" },
   { id: "locations", group: "content", label: "地點" },
   { id: "items", group: "content", label: "物品", single: { path: "items.json", kind: "list", list: "items" } },
   { id: "moves", group: "content", label: "招式", single: { path: "moves.json", kind: "list", list: "moves" } },
@@ -2503,15 +2410,6 @@ function tabOf(file, fp = "") {
   if (file.startsWith("chr_")) return "characters";
   if (file.startsWith("loc_")) return "locations";
   return file.replace(/\.json$/, "");
-}
-
-function treeItem(label, path, kind, extra = {}) {
-  const b = el("button", "node", label);
-  b.type = "button";
-  b.dataset.path = path;
-  b.dataset.key = docKey({ path, kind, ...extra });
-  b.onclick = () => openDoc({ path, kind, title: label, tab: S.tab, ...extra });
-  return b;
 }
 
 function renderTabs() {
@@ -2541,26 +2439,9 @@ async function showTab(id) {
   if (t.single) {
     if (!S.doc || docKey(S.doc) !== docKey(t.single)) await openDoc({ ...t.single, title: t.label, tab: t.id });
   } else if (!S.doc || S.doc.tab !== t.id) {
-    const first = $("#tree .node");
+    const first = $("#tree .litem");
     if (first) first.click(); else { S.doc = null; render(); }
   }
-}
-
-const listItem = (label, path, list, extra = {}) => treeItem(label, path, "list", { list, ...extra });
-
-function group(title, onAdd, addKey) {
-  const g = el("div", "group");
-  const h = el("div", "ghead", title);
-  if (onAdd) {
-    const add = el("button", "mini add", "＋");
-    add.type = "button";
-    add.title = `新增${title}`;
-    add.dataset.add = addKey;
-    add.onclick = onAdd;
-    h.append(add);
-  }
-  g.append(h);
-  return g;
 }
 
 function renderTree() {
@@ -2571,22 +2452,101 @@ function renderTree() {
     box.replaceChildren(el("p", "small", "（沒有世界）"));
     return;
   }
-  // 左邊清單只列目前分頁的項目。檔名由後端（tree）提供；新增時的檔名是「前綴＋ID」：chr_、loc_，劇本專屬再加 scn_<劇本>__
-  if (S.tab === "locations") {
-    const locs = group("地點", () => createEntity("location", {}), "loc_");
-    const gen = el("button", "mini ai-btn", "AI 生成一組地點…");
-    gen.type = "button";
-    gen.title = "寫一句概念，請 AI 產生 2～6 個彼此相連的地點（先預覽，確定後才建檔）";
-    gen.onclick = aiLocations;
-    locs.append(gen);
-    for (const e of w.locations) locs.append(treeItem(e.name, e.path, "location"));
-    box.replaceChildren(treeItem("連接圖（全部地點）", "workshop_layout.json", "map", { title: "連接圖" }), locs);
-  } else if (S.tab === "scenarios") {
-    box.replaceChildren(scenarioTree(w));
-  } else {
-    box.replaceChildren();
-  }
+  // 左邊清單只列目前分頁的項目（清單面板）。檔名由後端（tree）提供；新增時的檔名是「前綴＋ID」：chr_、loc_
+  if (S.tab === "characters") box.replaceChildren(entityPanel(w, "character"));
+  else if (S.tab === "locations") box.replaceChildren(entityPanel(w, "location"));
+  else if (S.tab === "scenarios") box.replaceChildren(scenarioPanel(w));
+  else box.replaceChildren();
   markActive();
+  markInvalid();
+}
+
+// 角色、地點的清單面板：一筆是一個 chr_／loc_ 檔。刪除、改 ID 都會先預覽用到它的地方
+function entityPanel(w, kind) {
+  const isChar = kind === "character";
+  const list = isChar ? w.characters : w.locations;
+  const what = isChar ? "人物" : "地點";
+  const P = listShell("tree-panel");
+  const cur = () => list.find((e) => S.doc && e.path === S.doc.path);
+  const need = (fn) => () => { const e = cur(); if (e) fn(e); else alert(`先在清單選一個${what}`); };
+  P.mk("＋ 新增", `新增${what}（之後改名不會改 ID）`, () => createEntity(kind, {}), "add").dataset.add = isChar ? "chr_" : "loc_";
+  if (isChar) P.mk("＋ 配角", "新增配角（不能當主角；不在場時不告訴說書人）", () => createEntity(kind, {}, true), "add-minor");
+  P.mk("複製", `複製選取的${what}`, need((e) => copyEntity(kind, e)), "copy");
+  if (isChar) {
+    P.mk("↑", "上移（開新局與遊戲中照這個順序）", need((e) => moveCharacter(w, e, -1)), "up");
+    P.mk("↓", "下移", need((e) => moveCharacter(w, e, 1)), "down");
+  }
+  P.mk("刪除", `刪除選取的${what}（刪除前選擇怎麼處理用到它的地方）`, need(() => remove()), "del");
+  P.mk("改 ID…", "改 ID，並一起改用到它的地方（敘述文字不會改）", need(() => renameId()), "rename");
+  if (isChar) {
+    P.mk("從人物卡匯入…", "把 data\\cards 裡的人物卡（遊戲中「匯出人物卡」存的）另存成這個世界的人物", importCard, "card").id = "btn-from-card";
+  } else {
+    P.mk("AI 生成一組地點…", "寫一句概念，請 AI 產生 2～6 個彼此相連的地點（先預覽，確定後才建檔）", aiLocations, "ai", "ai-btn");
+  }
+  const rows = [];
+  if (!isChar) {   // 地點：清單最上面是連接圖
+    const m = litem("🗺 連接圖", "全部地點與出口", false);
+    m.dataset.path = "workshop_layout.json";
+    m.dataset.key = docKey({ path: "workshop_layout.json", kind: "map" });
+    m.dataset.fixed = "1";
+    m.onclick = () => openDoc({ path: "workshop_layout.json", kind: "map", title: "連接圖", tab: S.tab });
+    rows.push(m);
+  }
+  for (const e of list) {
+    const b = litem(e.name, [isChar && e.minor && "配角", e.brief].filter(Boolean).join("・"), false);
+    b.dataset.path = e.path;
+    b.dataset.key = docKey({ path: e.path, kind });
+    b.dataset.q = `${e.name} ${e.brief || ""} ${e.id}`.toLowerCase();
+    b.onclick = () => openDoc({ path: e.path, kind, title: e.name, tab: S.tab });
+    rows.push(b);
+  }
+  P.ul.replaceChildren(...rows);
+  if (!list.length) P.ul.append(el("p", "small", `（還沒有${what}，按「＋ 新增」）`));
+  const filter = (v) => {
+    const q = (v || "").trim().toLowerCase();
+    let shown = 0;
+    for (const b of P.ul.querySelectorAll(".litem[data-q]")) { b.hidden = !!q && !b.dataset.q.includes(q); shown += !b.hidden; }
+    P.count.textContent = q ? `顯示 ${shown}／${list.length} 個` : `共 ${list.length} 個${what}` + (isChar ? "（劇本專屬人物在「劇本」分頁）" : "");
+  };
+  P.search(S.q?.[kind], (v) => { (S.q ||= {})[kind] = v; filter(v); }, "搜尋名稱或簡介…");
+  filter(S.q?.[kind]);
+  return P.side;
+}
+
+// 複製人物或地點：問新名稱（ID 從名稱產生），複製所有欄位
+async function copyEntity(kind, e) {
+  await saver.flush();
+  const name = (prompt(`複製「${e.name}」，新的名稱：`, `${e.name}2`) || "").trim();
+  if (!name) return;
+  if (!makeId(name)) return alert(`「${name}」裡沒有可以當 ID 的文字（只能用中英文、數字）`);
+  try {
+    const src = await api(`/api/workshop/file?world=${enc(S.world)}&path=${enc(e.path)}`);
+    const r = await api("/api/workshop/create", { world: S.world, kind, name, scenario: null });
+    const data = { ...(src.data && typeof src.data === "object" ? src.data : {}), name };
+    delete data.id;
+    const r2 = await api("/api/workshop/file", { world: S.world, path: r.path, data });
+    await loadWorlds();
+    showValidation(r2.validation || r.validation);
+    await openDoc({ path: r.path, kind, title: name, tab: S.tab });
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+// 人物的順序存在 world.json 的 order.characters
+async function moveCharacter(w, e, dir) {
+  const ids = w.characters.map((x) => x.id);
+  const i = ids.indexOf(e.id), j = i + dir;
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  await saver.flush();
+  try {
+    const r = await api("/api/workshop/order", { world: S.world, kind: "characters", ids });
+    await loadWorlds();
+    showValidation(r.validation);
+  } catch (err) {
+    alert(err.message);
+  }
 }
 
 // 「AI 生成一組地點」：概念 → /api/generate（locations）→ 預覽 → 建檔（出口在這一組之間是雙向的）
@@ -2640,33 +2600,43 @@ function openScenario(sid, sub) {
   return openDoc(scnDoc(s, S.scnSub));
 }
 
-function scenarioTree(w) {
-  const sg = group("劇本", () => newScenario(), "scenario");
-  w.scenarios.forEach((s, i) => {
-    const row = el("div", "nrow");
-    const b = el("button", "node", s.name);
-    b.type = "button";
+// 劇本的清單面板：一筆是一個劇本（劇本檔＋它的專屬檔案），右邊用子分頁編輯
+function scenarioPanel(w) {
+  const P = listShell("tree-panel");
+  const cur = () => w.scenarios.find((s) => s.id === S.doc?.scenario);
+  const need = (fn) => () => { const s = cur(); if (s) fn(s); else alert("先在清單選一個劇本"); };
+  P.mk("＋ 新增", "新增劇本（可以從空白範本開始，或複製現有的劇本）", () => newScenario(), "add").dataset.add = "scenario";
+  P.mk("複製", "複製選取的劇本（含專屬檔案）", need((s) => newScenario(s.id)), "copy");
+  P.mk("↑", "上移（開新局的劇本清單照這個順序）", need((s) => moveScenario(w, s, -1)), "up");
+  P.mk("↓", "下移", need((s) => moveScenario(w, s, 1)), "down");
+  P.mk("刪除", "刪除選取的劇本與它的專屬檔案", need((s) => deleteScenario(s)), "del");
+  P.ul.replaceChildren(...w.scenarios.map((s) => {
+    const n = s.characters.length + s.locations.length;
+    const b = litem(s.name, n ? `專屬人物 ${s.characters.length}、地點 ${s.locations.length}` : "", false);
     b.dataset.path = s.path;
     b.dataset.scen = s.id;
     b.dataset.key = docKey(scnDoc(s, "basic"));
+    b.dataset.q = `${s.name} ${s.id}`.toLowerCase();
     b.onclick = () => openScenario(s.id);
-    row.append(b);
-    if (i > 0) {   // 上移：順序存在 world.json 的 order.scenarios，開新局的劇本清單也照這個順序
-      const up = el("button", "mini up", "↑");
-      up.type = "button";
-      up.title = "上移（開新局的劇本清單照這個順序）";
-      up.onclick = () => moveScenario(w, i);
-      row.append(up);
-    }
-    sg.append(row);
-  });
-  if (!w.scenarios.length) sg.append(el("p", "small", "（還沒有劇本，按「＋」新增）"));
-  return sg;
+    return b;
+  }));
+  if (!w.scenarios.length) P.ul.append(el("p", "small", "（還沒有劇本，按「＋ 新增」）"));
+  const filter = (v) => {
+    const q = (v || "").trim().toLowerCase();
+    let shown = 0;
+    for (const b of P.ul.querySelectorAll(".litem")) { b.hidden = !!q && !b.dataset.q.includes(q); shown += !b.hidden; }
+    P.count.textContent = q ? `顯示 ${shown}／${w.scenarios.length} 個` : `共 ${w.scenarios.length} 個劇本`;
+  };
+  P.search(S.q?.scenario, (v) => { (S.q ||= {}).scenario = v; filter(v); }, "搜尋劇本…");
+  filter(S.q?.scenario);
+  return P.side;
 }
 
-async function moveScenario(w, i) {
-  const ids = w.scenarios.map((s) => s.id);
-  [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
+async function moveScenario(w, s, dir) {
+  const ids = w.scenarios.map((x) => x.id);
+  const i = ids.indexOf(s.id), j = i + dir;
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
   await saver.flush();
   try {
     const r = await api("/api/workshop/order", { world: S.world, kind: "scenarios", ids });
@@ -2702,22 +2672,6 @@ function renderSubtabs(d) {
     b.onclick = () => openScenario(s.id, id);
     row.append(b);
   }
-  const ops = el("span", "subops");
-  const mk = (text, title, fn, cls) => {
-    const b = el("button", "mini" + (cls ? " " + cls : ""), text);
-    b.type = "button";
-    b.title = title;
-    b.onclick = fn;
-    ops.append(b);
-    return b;
-  };
-  mk("重新命名", "改劇本名稱（在「基本與開場白」）", async () => {
-    await openScenario(s.id, "basic");
-    $('#doc-body [data-fp="name"] input')?.select();
-  }).dataset.op = "rename";
-  mk("複製", "複製整個劇本（含專屬檔案）", () => newScenario(s.id)).dataset.op = "copy";
-  mk("刪除劇本", "刪除這個劇本與它的專屬檔案", () => deleteScenario(s), "del").dataset.op = "delete";
-  row.append(ops);
   nav.replaceChildren(row);
   if (d.sub !== "local") return;
   // 劇本專屬：第二排選要改的檔案（同 ID 取代世界的）
@@ -2765,7 +2719,7 @@ async function deleteScenario(s) {
 
 function markActive() {
   const key = S.doc ? docKey(S.doc) : null;
-  for (const b of root.querySelectorAll("#tree .node")) {
+  for (const b of root.querySelectorAll("#tree .litem")) {
     b.classList.toggle("active", b.dataset.key === key || (!!b.dataset.scen && b.dataset.scen === S.doc?.scenario));
   }
   markInvalid();
@@ -2785,7 +2739,7 @@ function markInvalid() {
     bad.add(list ? `${e.file}#${list}` : e.file);
   }
   const errs = S.validation ? S.validation.errors : [];
-  for (const b of root.querySelectorAll("#tree .node")) {
+  for (const b of root.querySelectorAll("#tree .litem")) {
     if (b.dataset.scen) {   // 劇本：劇本檔或任何專屬檔案有錯
       b.classList.toggle("invalid", errs.some((e) => scnSubOf(e, b.dataset.scen)));
       continue;
@@ -2854,28 +2808,16 @@ async function newMove() {
 
 // === 開檔、自動存檔、撤銷／重做 ===
 
-const metaOf = (w) => JSON.stringify([w?.name, w?.minor]);   // 改了會影響檔案樹（名稱、主要人物／配角）
+const metaOf = (w) => JSON.stringify([w?.name, w?.minor, w?.brief, w?.area]);   // 改了會影響左邊清單（名稱、配角、摘要）
 
 // 連續開檔（例如切分頁時自動打開第一項，同時又點了別項）：只有最後一次生效，前面的讀完就放棄
 let openSeq = 0;
-
-// 角色表：讀世界的所有人物檔，合成一份 {chars: [人物…]}；files 記每個檔案存檔時的內容，存檔時只寫有改的
-async function readSheet(doc) {
-  const chars = curWorld().characters;
-  const rs = chars.length ? await api(`/api/workshop/files?world=${enc(S.world)}&paths=${enc(chars.map((e) => e.path).join(","))}`) : [];
-  const list = rs.map((r, i) => ({ ...(r.exists && r.data && typeof r.data === "object" ? r.data : {}), id: chars[i].id }));
-  doc.files = Object.fromEntries(list.map((c) => [sheetPath(c), JSON.stringify(c)]));
-  doc.order = list.map((c) => c.id).join(",");
-  return { exists: true, data: { chars: list } };
-}
-const sheetPath = (c) => `chr_${c.id}.json`;
 
 async function openDoc(doc) {
   const seq = ++openSeq;
   await saver.flush();
   doc.world = S.world;
-  const r = doc.kind === "charsheet" ? await readSheet(doc)
-    : await api(`/api/workshop/file?world=${enc(S.world)}&path=${enc(doc.path)}`);
+  const r = await api(`/api/workshop/file?world=${enc(S.world)}&path=${enc(doc.path)}`);
   if (doc.kind === "map") {   // 連接圖：位置檔可以還沒有；另外讀所有地點（畫圖用，不在 work 裡）
     const ls = curWorld().locations;
     const rs = ls.length ? await api(`/api/workshop/files?world=${enc(S.world)}&paths=${enc(ls.map((e) => e.path).join(","))}`) : [];
@@ -2894,7 +2836,7 @@ async function openDoc(doc) {
   doc.entity = entityId(doc.path) !== null;
   if (doc.entity && typeof data === "object" && data) data.id = entityId(doc.path);
   const items = doc.kind === "map" ? [] : await loadItems(doc);
-  const moves = ["charsheet", "character"].includes(doc.kind) || (doc.kind === "list" && doc.list === "enemies") ? await loadItems(doc, "moves") : [];
+  const moves = doc.kind === "character" || (doc.kind === "list" && doc.list === "enemies") ? await loadItems(doc, "moves") : [];
   const quests = doc.kind === "map" ? [] : await loadItems(doc, "quests");
   if (seq !== openSeq) return;
   S.items = items;
@@ -2925,13 +2867,14 @@ function render() {
   if (!d) return;
   renderTitle(d);
   renderSubtabs(d);
-  $("#doc-path").textContent = d.kind === "charsheet" ? `${S.world}/chr_*.json（${d.work.chars.length} 個人物）`
-    : `${S.world}/${d.path}` + (d.list === "endings" ? "（endings）" : "");
-  $("#btn-delete").hidden = !d.entity;
-  $("#btn-rename").hidden = !d.entity;
-  // 角色表是很多個檔案、連接圖只有位置：都不提供 JSON 模式
-  $("#btn-json").hidden = d.kind === "charsheet" || d.kind === "map";
-  for (const id of ["#btn-ai-fill", "#btn-ai-polish"]) $(id).hidden = S.mode === "json" || d.kind === "charsheet" || d.kind === "map";
+  $("#doc-path").textContent = `${S.world}/${d.path}` + (d.list === "endings" ? "（endings）" : "");
+  // 角色、地點分頁的刪除與改 ID 在左邊的清單面板；劇本專屬人物與地點（子分頁的按鈕打開）用上方的按鈕
+  const inPanel = ["characters", "locations"].includes(d.tab);
+  $("#btn-delete").hidden = !d.entity || inPanel;
+  $("#btn-rename").hidden = !d.entity || inPanel;
+  // 連接圖只有位置：不提供 JSON 模式
+  $("#btn-json").hidden = d.kind === "map";
+  for (const id of ["#btn-ai-fill", "#btn-ai-polish"]) $(id).hidden = S.mode === "json" || d.kind === "map";
   AITools.refresh();
   if ($("#btn-json").hidden) S.mode = "form";
   $("#btn-json").classList.toggle("active", S.mode === "json");
@@ -2955,8 +2898,6 @@ function render() {
     body.replaceChildren(ta);
   } else if (d.kind === "list") {
     renderList(d, body);
-  } else if (d.kind === "charsheet") {
-    renderSheet(d, body);
   } else if (d.kind === "map") {
     renderMap(d, body);
   } else {
@@ -3002,8 +2943,7 @@ async function saveDocNow(d, opts = {}) {
   if (text !== d.saved) {
     const data = JSON.parse(text);
     try {
-      const r = d.kind === "charsheet" ? await saveSheet(d, data, opts)
-        : await api("/api/workshop/file", { world: d.world, path: d.path, data }, { keepalive: !!opts.keepalive });
+      const r = await api("/api/workshop/file", { world: d.world, path: d.path, data }, { keepalive: !!opts.keepalive });
       d.saved = text;
       if (d.world === S.world && r) {
         if (d.kind === "world") S.worldData = data;
@@ -3025,40 +2965,6 @@ async function saveDocNow(d, opts = {}) {
 
 // 角色表存檔：逐一寫入內容有變的人物檔；名稱或配角變了就重讀檔案樹（劇本表單的人物選項要更新）。
 // 回傳最後一次寫檔的結果（含驗證），沒有檔案要寫時回傳 null
-async function saveSheet(d, data, opts) {
-  let last = null;
-  let meta = false;
-  for (const c of data.chars) {
-    const path = sheetPath(c);
-    const text = JSON.stringify(c);
-    if (d.files[path] === text) continue;
-    const before = d.files[path] ? JSON.parse(d.files[path]) : null;
-    last = await api("/api/workshop/file", { world: d.world, path, data: c }, { keepalive: !!opts.keepalive });
-    d.files[path] = text;
-    meta ||= !before || metaOf(before) !== metaOf(c);
-  }
-  const order = data.chars.map((c) => c.id);
-  if (order.join(",") !== d.order) {   // 調整了順序：寫進 world.json 的 order.characters
-    last = await api("/api/workshop/order", { world: d.world, kind: "characters", ids: order }, { keepalive: !!opts.keepalive });
-    d.order = order.join(",");
-    meta = true;
-  }
-  if (meta && d.world === S.world) await loadWorlds();
-  return last;
-}
-
-// 刪除角色表裡的一個人物（刪除前選擇怎麼處理引用）；刪掉後重新讀角色表，撤銷紀錄從頭開始
-async function deleteCharacter(row) {
-  const d = S.doc;
-  await saver.flush();
-  const r = await Refs.remove(sheetPath(row), row.name || row.id);
-  if (!r) return;
-  S.hist.delete(histKey(d));
-  await loadWorlds();
-  await openDoc({ ...d, work: null });
-  showValidation(r.validation);
-}
-
 // 撤銷（-1）／重做（+1）：先把還沒存的修改記成一步
 async function step(n) {
   const d = S.doc;
@@ -3112,13 +3018,6 @@ function flash(msg) {
 
 // 這個檔案的錯誤（劇本檔的結局錯誤歸「結局」節點，其他歸「劇本設定」）
 function docErrors(d) {
-  if (d.kind === "charsheet") {   // 人物檔的錯誤標在角色表對應的那一列
-    const rows = new Map((d.work?.chars || []).map((c, i) => [sheetPath(c), [i, c.name || c.id]]));
-    return (S.validation?.errors || []).filter((e) => rows.has(e.file)).map((e) => {
-      const [i, name] = rows.get(e.file);
-      return { ...e, path: `chars.${i}`, msg: `${name}：${e.msg}` };
-    });
-  }
   const endings = d.kind === "list" && d.list === "endings";
   return (S.validation?.errors || []).filter((e) => e.file === d.path
     && (endings ? e.path.startsWith("endings") : !(d.kind === "scenario" && e.path.startsWith("endings"))));
@@ -3155,10 +3054,6 @@ function markFields() {
     for (const e of errs) markField(body, [e.path, e.field_path].filter(Boolean).join("."), e.msg);
     return;
   }
-  if (Editors.lists[d.list]?.sheet) {   // 表格：錯誤標在那一列的格子
-    for (const e of errs) markField(body, ["list", e.path, e.field_path].filter(Boolean).join("."), e.msg);
-    return;
-  }
   for (const e of errs) {
     const i = Number(d.list === "endings" ? e.path.split(".")[1] : e.path);
     const li = body.querySelector(`.litem[data-i="${i}"]`);
@@ -3170,34 +3065,6 @@ function markFields() {
 }
 
 // === 清單編輯器：左邊一筆一行，右邊是選取那一筆的表單 ===
-
-// 角色表：上方是「＋ 新增角色」與說明，下面是可以左右捲動的表格
-function renderSheet(d, body) {
-  const bar = el("div", "sheet-bar");
-  const add = el("button", "primary", "＋ 新增角色");
-  add.type = "button";
-  add.dataset.add = "chr_";
-  add.onclick = () => createEntity("character", {});
-  const fromCard = el("button", "", "從人物卡匯入…");
-  fromCard.type = "button";
-  fromCard.id = "btn-from-card";
-  fromCard.title = "把 data\\cards 裡的人物卡（遊戲中「匯出人物卡」存的）另存成這個世界的人物";
-  fromCard.onclick = importCard;
-  bar.append(add, fromCard, LB.info("一列是一個人物，左邊的 ↑↓ 調整順序（開新局與遊戲中照這個順序）；能力值、技能、狀態空白時用「規則」裡的預設值（淡色字）。"
-    + "陣營、描述、行程點按鈕在小視窗編輯，「詳細」打開這個人物的所有欄位。劇本專屬人物在「劇本」分頁。"));
-  const pick = el("select");
-  pick.id = "char-preset";
-  pick.title = "表格顯示哪些欄位";
-  for (const [v, t] of [["all", "全部欄位"], ["basic", "基本"], ["stats", "數值"], ["combat", "戰鬥"]]) pick.append(new Option(t, v));
-  pick.value = localStorage.getItem("ws.charPreset") || "all";
-  if (!pick.value) pick.value = "all";
-  pick.onchange = () => { localStorage.setItem("ws.charPreset", pick.value); renderSheet(d, body); markFields(); };
-  add.after(pick);
-  S.form = Forms.build(Editors.charsheet({ ...context(d), charPreset: pick.value, rerender: () => { renderSheet(d, body); markFields(); } }, deleteCharacter), d.work, touched, "charsheet");
-  const wrap = el("div", "sheet-wrap");
-  wrap.append(S.form.node);
-  body.replaceChildren(bar, wrap);
-}
 
 // === 地點連接圖 ===
 // 每個世界地點一個方塊，出口畫成線：實線雙向、箭頭單向、虛線有開放條件。沒存位置的地點自動排版（力導向）；
@@ -3341,52 +3208,79 @@ function renderMap(d, body) {
 }
 
 // 用表格編輯的清單（物品、關鍵字）：檔案是陣列，包成 {list: […]} 給表格
-function renderListSheet(d, body, def) {
-  const ctx = context(d);
-  if (d.list === "items") Object.assign(ctx, { deleteItem });
-  Editors.setNames(ctx);
-  const cfg = { ...def.sheet(ctx), renameKind: LIST_KIND[d.list] };
-  const holder = { list: d.work };
-  S.form = Forms.build([{ key: "list", label: def.title, type: "table", ...cfg }], holder, () => {
-    d.work = holder.list || [];
-    touched();
-  }, "list." + d.list);
-  const wrap = el("div", "sheet-wrap list-sheet");
-  wrap.append(S.form.node);
-  const note = cfg.note || "";   // 長的說明收進 ⓘ（同表單欄位的 longNote）
-  const p = el("p", "small", note.length > 24 ? "" : note);
-  if (note.length > 24) p.append(LB.info(note));
-  body.replaceChildren(p, wrap);
+// === 清單面板（ListPanel，0.14.0）===
+// 左邊：工具列（新增、複製、上下移、刪除、改 ID…）、搜尋框、清單（名稱＋一行摘要）、筆數；右邊是選取那一筆的表單。
+// 一份清單檔（物品、招式、敵人、行動、事件、關鍵字、任務、結局…）由 renderList 放在內容區左側；
+// 一筆一檔（角色、地點、劇本）由 renderTree 放在左邊欄。兩者外觀與操作相同。
+function listShell(cls = "") {
+  const side = el("div", "lpanel" + (cls ? " " + cls : ""));
+  const tools = el("div", "tools");
+  const find = el("div", "lfind");
+  const ul = el("div", "itemlist");
+  const count = el("div", "small lcount");
+  const mk = (text, title, fn, op, extra = "") => {
+    const b = el("button", "mini" + (extra ? " " + extra : ""), text);
+    b.type = "button";
+    b.title = title;
+    b.onclick = fn;
+    if (op) b.dataset.op = op;
+    tools.append(b);
+    return b;
+  };
+  const search = (value, onInput, placeholder = "搜尋名稱或內容…") => {
+    const q = el("input", "lsearch");
+    q.type = "search";
+    q.placeholder = placeholder;
+    q.value = value || "";
+    q.oninput = () => onInput(q.value);
+    find.append(q);
+    return q;
+  };
+  side.append(tools, find, ul, count);
+  return { side, tools, find, ul, count, mk, search };
+}
+
+// 清單的一列：名稱＋淡色摘要（一行）
+function litem(label, brief, active) {
+  const b = el("button", "litem" + (active ? " active" : ""));
+  b.type = "button";
+  b.append(el("span", "lname", label));
+  if (brief) b.append(el("small", "lbrief", brief));
+  return b;
+}
+
+function setLitem(b, label, brief) {
+  b.querySelector(".lname").textContent = label;
+  let sm = b.querySelector(".lbrief");
+  if (brief && !sm) b.append(sm = el("small", "lbrief"));
+  if (sm) { if (brief) sm.textContent = brief; else sm.remove(); }
+}
+
+// 一筆資料的摘要：清單定義的 brief，否則取簡介、描述、提示、內容的開頭
+const clip = (t, n = 28) => { const s = String(t ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "…" : s; };
+function briefOf(def, item) {
+  if (!item || typeof item !== "object") return "";
+  if (def.brief) return clip(def.brief(item));
+  return clip(item.brief || item.desc || item.hint || item.content || item.text || "");
 }
 
 function renderList(d, body) {
   const def = Editors.lists[d.list];
-  if (def.sheet && Array.isArray(d.work)) return renderListSheet(d, body, def);
   const ctx = context(d);
   Editors.setNames(ctx);
   const arr = () => (def.listKey ? d.work[def.listKey] || [] : d.work);
   const wrap = el("div", "listedit");
-  const side = el("div", "items");
-  const ul = el("div", "itemlist");
+  const P = listShell("items");
+  const ul = P.ul;
   const pane = el("div", "itemform");
   let itemForm = null;
-
-  const tools = el("div", "tools");
-  const mk = (text, title, fn) => {
-    const b = el("button", "mini", text);
-    b.type = "button";
-    b.title = title;
-    b.onclick = fn;
-    tools.append(b);
-    return b;
-  };
   const guard = () => {
     const errs = itemForm ? itemForm.errors() : [];
     if (errs.length) showError("先修正這一筆的格式錯誤：\n" + errs.join("\n"));
     return !errs.length;
   };
   const change = (fn) => { if (!guard()) return; fn(); draw(); touched(); };
-  mk("＋ 新增", "新增一筆", () => change(() => {
+  P.mk("＋ 新增", "新增一筆", () => change(() => {
     if (def.listKey && !d.work[def.listKey]) d.work[def.listKey] = [];
     const a = arr();
     const item = def.blank();
@@ -3398,8 +3292,8 @@ function renderList(d, body) {
     freshRows.add(item);
     a.push(item);
     d.sel = a.length - 1;
-  })).dataset.op = "add";
-  mk("複製", "複製選取的這一筆", () => change(() => {
+  }), "add");
+  P.mk("複製", "複製選取的這一筆", () => change(() => {
     const a = arr();
     if (!a[d.sel]) return;
     const copy = structuredClone(a[d.sel]);
@@ -3408,31 +3302,37 @@ function renderList(d, body) {
     freshRows.add(copy);
     a.splice(d.sel + 1, 0, copy);
     d.sel += 1;
-  })).dataset.op = "copy";
-  mk("↑", "上移（順序會影響檢查順序）", () => change(() => {
+  }), "copy");
+  P.mk("↑", "上移（順序會影響檢查順序）", () => change(() => {
     const a = arr();
     if (d.sel > 0) { [a[d.sel - 1], a[d.sel]] = [a[d.sel], a[d.sel - 1]]; d.sel -= 1; }
-  }));
-  mk("↓", "下移", () => change(() => {
+  }), "up");
+  P.mk("↓", "下移", () => change(() => {
     const a = arr();
     if (d.sel < a.length - 1) { [a[d.sel + 1], a[d.sel]] = [a[d.sel], a[d.sel + 1]]; d.sel += 1; }
-  }));
-  mk("刪除", "刪除選取的這一筆（可以撤銷）", () => {
+  }), "down");
+  P.mk("刪除", d.list === "items" ? "刪除選取的物品（刪除前選擇怎麼處理用到它的地方）" : "刪除選取的這一筆（可以撤銷）", () => {
     const a = arr();
     if (!a[d.sel]) return;
+    if (d.list === "items" && deleteItem(a[d.sel])) return;   // 有名稱的物品：先選擇怎麼處理引用，刪好後重新讀取
     a.splice(d.sel, 1);
     if (def.listKey && !a.length) delete d.work[def.listKey];
     d.sel = Math.max(0, Math.min(d.sel, a.length - 1));
     itemForm = null;
     draw();
     touched();
-  }).dataset.op = "del";
+  }, "del");
+  if (LIST_KIND[d.list]) {
+    P.mk("改 ID…", "改選取這一筆的 ID，並一起改用到它的地方（敘述文字不會改）", () => {
+      const a = arr();
+      if (a[d.sel] && guard()) renameEntry(LIST_KIND[d.list], a[d.sel]);
+    }, "rename");
+  }
 
   function draw() {
     const a = arr();
     ul.replaceChildren(...a.map((item, i) => {
-      const b = el("button", "litem" + (i === d.sel ? " active" : ""), def.label(item || {}));
-      b.type = "button";
+      const b = litem(def.label(item || {}), briefOf(def, item), i === d.sel);
       b.dataset.i = i;
       b.onclick = () => { if (i !== d.sel && guard()) { d.sel = i; draw(); } };
       return b;
@@ -3447,7 +3347,7 @@ function renderList(d, body) {
       b.hidden = !ok;
       shown += ok;
     }
-    count.textContent = text || pred ? `顯示 ${shown}／${a.length} 筆` : `共 ${a.length} 筆`;
+    P.count.textContent = text || pred ? `顯示 ${shown}／${a.length} 筆` : `共 ${a.length} 筆`;
     if (a[d.sel] && typeof a[d.sel] === "object") {
       const item = a[d.sel];
       const schema = def.item(ctx);
@@ -3460,7 +3360,7 @@ function renderList(d, body) {
           if (inp) inp.value = item.id;
         }
         const cur = ul.querySelector(".litem.active");
-        if (cur) cur.textContent = def.label(a[d.sel]);
+        if (cur) setLitem(cur, def.label(a[d.sel]), briefOf(def, a[d.sel]));
         touched();
       }, "list." + d.list);
       pane.replaceChildren(itemForm.node);
@@ -3472,24 +3372,16 @@ function renderList(d, body) {
     markFields();
   }
   // 搜尋（名稱與內容）與篩選（清單定義的 filters）：只影響左邊顯示哪幾筆
-  const find = el("div", "lfind");
-  const q = el("input", "lsearch");
-  q.type = "search";
-  q.placeholder = "搜尋名稱或內容…";
-  q.value = d.q || "";
-  q.oninput = () => { d.q = q.value; draw(); };
-  find.append(q);
+  P.search(d.q, (v) => { d.q = v; draw(); });
   if (def.filters) {
     const fsel = el("select", "lfilter");
     fsel.append(el("option", null, "全部"), ...def.filters.map(([label], i) => Object.assign(el("option", null, label), { value: String(i) })));
     fsel.options[0].value = "";
     fsel.value = d.f ?? "";
     fsel.onchange = () => { d.f = fsel.value; draw(); };
-    find.append(fsel);
+    P.find.append(fsel);
   }
-  const count = el("div", "small lcount");
-  side.append(tools, find, ul, count);
-  wrap.append(side, pane);
+  wrap.append(P.side, pane);
   body.replaceChildren(wrap);
   S.form = { errors: () => (itemForm ? itemForm.errors() : []) };
   draw();
@@ -3736,14 +3628,6 @@ async function createEntity(kind, extra, minor = false) {
     const r = await api("/api/workshop/create", { world: S.world, kind, name, scenario: extra.scenario || null });
     await loadWorlds();
     showValidation(r.validation);
-    if (S.doc?.kind === "charsheet" && kind === "character" && !extra.scenario) {   // 角色表：重讀，捲到新的那一列
-      S.hist.delete(histKey(S.doc));
-      await openDoc({ ...S.doc, work: null });
-      const id = entityId(r.path);
-      const row = $(`#doc-body tr[data-fp="chars.${S.doc.work.chars.findIndex((c) => c.id === id)}"]`);
-      if (row) { row.scrollIntoView({ block: "center" }); row.querySelector("input")?.focus(); }
-      return;
-    }
     await openDoc({ path: r.path, kind, title: name, tab: S.tab, ...extra });
     if (minor) {
       S.doc.work.minor = true;
@@ -3783,10 +3667,7 @@ async function importCard() {
       $("#dlg-card").close();
       await loadWorlds();
       showValidation(r.validation);
-      if (S.doc?.kind === "charsheet") {
-        S.hist.delete(histKey(S.doc));
-        await openDoc({ ...S.doc, work: null });
-      }
+      if (!r.notes?.length) await openDoc({ path: r.path, kind: "character", title: r.path.replace(/^chr_|\.json$/g, ""), tab: S.tab });
       if (r.notes?.length) alert(`已新增人物（${r.path}）。\n` + r.notes.join("\n"));
     } catch (e) {
       $("#card-result").textContent = e.message;

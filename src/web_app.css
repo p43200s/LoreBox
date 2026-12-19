@@ -426,7 +426,7 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop .error { color: var(--bad); font-size: 13px; white-space: pre-wrap; background: var(--soft-bad); border-radius: 4px; padding: 6px 10px; margin: 0 0 10px; }
 #scr-workshop .mono { font-family: var(--mono); font-size: 13px; }
 #scr-workshop #frame { flex: 1; display: flex; min-height: 0; }
-#scr-workshop #side { width: 220px; display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); }
+#scr-workshop #side { width: 240px; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); }
 /* 編輯世界的上方列：返回、世界名稱、分頁、回主選單 */
 #scr-workshop #ws-top { display: flex; align-items: center; gap: 12px; padding: 8px 14px 0; background: var(--panel); border-bottom: 1px solid var(--line); }
 #scr-workshop #ws-top h1 { margin: 0 6px 6px 0; font-size: 17px; color: var(--accent); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
@@ -452,7 +452,6 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop #subtabs .subtab { border-radius: 14px; padding: 2px 12px; background: none; }
 #scr-workshop #subtabs .subtab.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 #scr-workshop #subtabs .subtab.invalid::after { content: "●"; color: var(--bad); font-size: 9px; margin-left: 4px; vertical-align: top; }
-#scr-workshop #subtabs .subops { margin-left: auto; display: flex; gap: 4px; }
 #scr-workshop #subtabs .subrow2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
 #scr-workshop #subtabs .chip { padding: 1px 10px; font-size: 13px; border-radius: 12px; background: none; }
 #scr-workshop #subtabs .chip.active { border-color: var(--accent); color: var(--accent); font-weight: bold; }
@@ -480,7 +479,7 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop #home-trash summary { cursor: pointer; color: var(--muted); }
 #scr-workshop .trow { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 #scr-workshop .trow .info { flex: 1; min-width: 0; }
-#scr-workshop #tree { flex: 1; overflow-y: auto; padding: 4px 8px 12px; }
+#scr-workshop #tree { flex: 1; overflow-y: auto; padding: 0; min-height: 0; display: flex; flex-direction: column; }
 #scr-workshop #tree .node { display: block; width: 100%; text-align: left; border-color: transparent; background: none; padding: 3px 10px;
   border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #scr-workshop #tree .node:hover { background: var(--bg); }
@@ -505,9 +504,13 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop .form fieldset { border: 1px solid var(--line); border-radius: 4px; background: var(--panel); margin: 0 0 14px; padding: 4px 14px 12px; }
 #scr-workshop .form legend { color: var(--accent); font-weight: bold; padding: 0 4px; }
 #scr-workshop .form .field { display: grid; grid-template-columns: var(--lw, 170px) 1fr; gap: 2px 12px; align-items: start; margin: 7px 0; }
-#scr-workshop .form .field > label { padding-top: 4px; font-size: 13px; }
+#scr-workshop .form .field > .flabel { padding-top: 4px; font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+#scr-workshop .form .field-tools { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
 #scr-workshop .form .field.wide { grid-template-columns: 1fr; }
-#scr-workshop .form .field.wide > label { padding-top: 0; font-weight: bold; }
+#scr-workshop .form .field.wide > .flabel { padding-top: 0; }
+#scr-workshop .form .field.wide > .flabel > label { font-weight: bold; }
+#scr-workshop .form .field.wide > .flabel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#scr-workshop .form .field.wide .field-tools { margin-top: 0; }
 #scr-workshop .form .field .note { grid-column: 2; }
 #scr-workshop .form .field.wide .note { grid-column: 1; }
 #scr-workshop .form .field.has-long { grid-template-columns: var(--lw, 170px) minmax(0, 860px) auto; justify-content: start; }
@@ -551,7 +554,7 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop .table td textarea { min-height: 28px; }
 #scr-workshop .table th.ops, #scr-workshop .table td.ops { width: 76px; white-space: nowrap; }
 #scr-workshop .table td.ops button { margin-right: 2px; }
-#scr-workshop .table .add { margin-top: 4px; }
+#scr-workshop .table .add { margin-top: 0; }
 /* 地點連接圖 */
 #scr-workshop .map-wrap { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 #scr-workshop svg.locmap { display: block; width: 100%; height: min(68vh, 640px); user-select: none; touch-action: none; }
@@ -569,7 +572,7 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 /* 角色表：一列一個人物，欄位多時左右捲動；刪除鈕與名稱固定在左邊 */
 #scr-workshop .sheet-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
 #scr-workshop .sheet-wrap { overflow-x: auto; padding-bottom: 6px; }
-#scr-workshop .sheet-wrap .form > .field.wide > label { display: none; }
+#scr-workshop .sheet-wrap .form > .field.wide > .flabel { display: none; }
 #scr-workshop .table.sheet table { table-layout: auto; width: max-content; min-width: 100%; }
 #scr-workshop .table.sheet td { min-width: 40px; }
 #scr-workshop .table.sheet tr > :nth-child(1) { position: sticky; left: 0; width: 34px; min-width: 34px; background: var(--panel); z-index: 1; }
@@ -582,17 +585,22 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop .table.sheet input::placeholder { color: var(--placeholder); }
 #scr-workshop textarea.json { width: 100%; min-height: 60vh; padding: 8px; border: 1px solid var(--line); border-radius: 4px; resize: vertical; }
 #scr-workshop .listedit { display: flex; gap: 14px; align-items: flex-start; }
-#scr-workshop .listedit .items { width: 230px; flex: none; position: sticky; top: 46px; max-height: calc(100vh - 150px); display: flex; flex-direction: column;
-  background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
-#scr-workshop .listedit .tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); }
-#scr-workshop .listedit .itemlist { overflow-y: auto; padding: 4px; }
-#scr-workshop .listedit .lfind { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); }
-#scr-workshop .listedit .lfind :is(input, select) { width: 100%; }
-#scr-workshop .listedit .lcount { padding: 4px 8px; border-top: 1px solid var(--line); }
-#scr-workshop .listedit .litem { display: block; width: 100%; text-align: left; border-color: transparent; background: none; padding: 3px 8px;
+#scr-workshop .lpanel { display: flex; flex-direction: column; background: var(--panel); min-height: 0; }
+#scr-workshop .listedit .lpanel { width: 230px; flex: none; position: sticky; top: 46px; max-height: calc(100vh - 150px);
+  border: 1px solid var(--line); border-radius: 4px; }
+#scr-workshop #tree .lpanel { height: 100%; }
+#scr-workshop .lpanel .tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); }
+#scr-workshop .lpanel .itemlist { overflow-y: auto; padding: 4px; flex: 1; min-height: 0; }
+#scr-workshop .lpanel .lfind { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); }
+#scr-workshop .lpanel .lfind :is(input, select) { width: 100%; }
+#scr-workshop .lpanel .lcount { padding: 4px 8px; border-top: 1px solid var(--line); }
+#scr-workshop .lpanel .litem { display: block; width: 100%; text-align: left; border-color: transparent; background: none; padding: 3px 8px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#scr-workshop .listedit .litem:hover { background: var(--bg); }
-#scr-workshop .listedit .litem.active { background: var(--bg); border-color: var(--accent); }
+#scr-workshop .lpanel .litem .lname { display: block; overflow: hidden; text-overflow: ellipsis; }
+#scr-workshop .lpanel .litem .lbrief { display: block; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+#scr-workshop .lpanel .litem:hover { background: var(--bg); }
+#scr-workshop .lpanel .litem.active { background: var(--bg); border-color: var(--accent); }
+#scr-workshop .lpanel .lsep { color: var(--muted); font-size: 12px; padding: 6px 8px 2px; }
 #scr-workshop .listedit .itemform { flex: 1; min-width: 0; }
 #scr-workshop .form .multi { display: flex; flex-wrap: wrap; gap: 2px 14px; padding-top: 3px; }
 #scr-workshop .monthday { display: inline-flex; gap: 4px; max-width: 100%; }
@@ -765,12 +773,12 @@ button[data-ico]::before { content: attr(data-ico); margin-right: .3em; opacity:
 /* === 工坊：驗證錯誤標紅、物品數量、陣營立場表、主要陣營 === */
 #scr-workshop .issues { color: var(--bad); font-size: 13px; background: var(--soft-bad); border-radius: 4px; padding: 6px 10px 6px 26px; margin: 0 0 10px; }
 #scr-workshop .issues li { margin: 2px 0; }
-#scr-workshop .form .field.invalid > label { color: var(--bad); }
+#scr-workshop .form .field.invalid > .flabel > label { color: var(--bad); }
 #scr-workshop .form .field.invalid > :is(input, select, textarea, .multi, .counts, .table, .stances) { outline: 2px solid var(--bad); outline-offset: 2px; border-radius: 3px; }
 #scr-workshop .table tr.invalid > td { background: var(--soft-bad); }
 #scr-workshop .table td.invalid button.sub-btn { border-color: var(--bad); color: var(--bad); background: var(--bad-bg); }
 #scr-workshop .table td.invalid :is(input, select, textarea) { border-color: var(--bad) !important; background: var(--bad-bg) !important; }
-#scr-workshop .listedit .litem.invalid::after { content: "●"; color: var(--bad); font-size: 10px; margin-left: 6px; vertical-align: middle; }
+#scr-workshop .lpanel .litem.invalid::after { content: "●"; color: var(--bad); font-size: 10px; margin-left: 6px; vertical-align: middle; }
 #scr-workshop .form .multi label.primary::after { content: "（主要）"; color: var(--accent); font-size: 12px; }
 #scr-workshop .counts { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 #scr-workshop .counts .crow { display: flex; align-items: center; gap: 4px; }
@@ -921,3 +929,15 @@ html[data-theme="dark"] { --tone-love: #e07aa3; --tone-plot: #7ba6e6; --tone-lif
 /* 數值的「AI 調整」欄（0.14.0）：勾選＋一回合上限 */
 .aistep { display: inline-flex; align-items: center; gap: 4px; }
 .aistep input[type="number"] { width: 4.5em; }
+
+/* SheetTable 工具列（0.14.0）：新增一列、改 ID（作用在選取的列） */
+#scr-workshop .table-tools { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+#scr-workshop .table tr.picked > td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+
+/* 對話框外框（0.14.0）：標題列（標題、ⓘ、✕）＋內容＋底部按鈕，遊戲、工坊、主選單共用 */
+dialog > .dlg-head, dialog > form > .dlg-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+dialog > .dlg-head > :is(h2, h3), dialog > form > .dlg-head > :is(h2, h3) { margin: 0; flex: 1; min-width: 0; }
+dialog .dlg-head > .dlg-x { flex: none; margin-left: auto; border-color: transparent; background: none; font-size: 14px; line-height: 1; padding: 2px 6px; }
+dialog .dlg-head > .dlg-x:hover { border-color: var(--line); }
+dialog :is(.btns, .dlg-btns) { display: flex; justify-content: flex-end; gap: 6px; margin-top: 12px; }
+dialog :is(.btns, .dlg-btns) button { margin-left: 0; }

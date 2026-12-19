@@ -351,7 +351,8 @@ class WorkshopTests(unittest.TestCase):
         workshop.delete(self.data, W, rel_s)
         world = next(w for w in workshop.tree(self.data) if w["id"] == W)
         self.assertIn({"id": "新地點二樓", "name": "新地點（二樓）", "path": rel, "objects": []}, world["locations"])
-        self.assertIn({"id": "巴林", "name": "巴林", "path": "chr_巴林.json", "minor": False}, world["characters"])
+        self.assertIn({"id": "巴林", "name": "巴林", "path": "chr_巴林.json", "minor": False,
+                       "brief": "脾氣暴躁但手藝精湛的矮人鍛造大師"}, world["characters"])   # 清單面板的摘要（0.14.0）
         scen = next(x for x in world["scenarios"] if x["path"] == "scn_集結啟程.json")
         self.assertEqual(scen["files"]["events"], "scn_集結啟程__events.json")
         # 劇本只覆寫出口、沒寫名稱的地點：顯示世界的名稱，不是檔名
