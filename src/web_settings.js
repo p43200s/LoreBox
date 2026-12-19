@@ -258,7 +258,7 @@ async function reloadEngine() {
     renderBanner();
     renderEngineTab();
   } catch (e) {
-    alert(e.message);
+    LB.alert(e.message);
   }
 }
 
@@ -487,10 +487,10 @@ function listLocalModel(row, m) {
     setupAction("/api/setup/model_import", { path: `${setup.bin.path}\\models\\${m.file}`, name: values.name, desc: values.desc, copy: false }));
 }
 
-function downloadModel(m) {
+async function downloadModel(m) {
   const left = m.partial ? `（已下載 ${gb(m.partial)}，會從中斷處續傳）` : "";
   const sz = m.size_gb ? `約 ${m.size_gb} GB` : "大小不明";
-  if (!confirm(`下載「${m.name}」${sz}${left}\n\n${m.url}\n\n存到遊戲資料夾的 bin\\models。確定？`)) return;
+  if (!(await LB.confirm(`下載「${m.name}」${sz}${left}\n\n${m.url}\n\n存到遊戲資料夾的 bin\\models。確定？`, { ok: "下載" }))) return;
   setupAction("/api/setup/model", { file: m.file });
 }
 
@@ -502,18 +502,18 @@ async function activateModel(m) {
   LB.emit("config", env);
 }
 
-function deleteModel(m) {
+async function deleteModel(m) {
   const keep = m.source === "local" ? "" : "\n（只刪除下載的檔案，清單上的項目會保留，之後可以再下載）";
-  if (!confirm(`刪除模型檔「${m.file}」？${keep}`)) return;
+  if (!(await LB.confirm(`刪除模型檔「${m.file}」？${keep}`, { ok: "刪除", danger: true }))) return;
   setupAction("/api/setup/model_delete", { file: m.file });
 }
 
-function removeModel(m) {
+async function removeModel(m) {
   let extra = "";
   if (m.path) extra = "\n不會刪除電腦上的檔案。";
   else if (m.installed) extra = "\n已下載的檔案不會刪除，仍會以「不在清單」顯示。";
   const what = m.source === "default" ? `取消「${m.name}」和 ${m.path} 的連結？` : `把「${m.name}」移出清單？`;
-  if (!confirm(what + extra)) return;
+  if (!(await LB.confirm(what + extra, { ok: "移出" }))) return;
   setupAction("/api/setup/model_remove", { file: m.file });
 }
 
@@ -621,7 +621,7 @@ async function setupAction(path, body) {
     renderEngineTab();
     renderModels();
   } catch (e) {
-    alert(e.message);
+    LB.alert(e.message);
   }
 }
 
@@ -727,9 +727,9 @@ function bind() {
   root.addEventListener("close", () => { saver.flush(); LB.emit("settings-closed"); });
   $("#btn-env-reload").onclick = reloadEngine;
   $("#btn-api-key").onclick = () => { const k = $("#api-key").value.trim(); if (k) saveKey(k); };
-  $("#btn-api-key-clear").onclick = () => { if (confirm("清除已儲存的 API 金鑰？")) saveKey(""); };
-  $("#btn-env-restart").onclick = () => {
-    if (confirm("重新載入模型需要一些時間，期間無法進行遊戲。確定？")) reloadEngine();
+  $("#btn-api-key-clear").onclick = async () => { if (await LB.confirm("清除已儲存的 API 金鑰？", { ok: "清除" })) saveKey(""); };
+  $("#btn-env-restart").onclick = async () => {
+    if (await LB.confirm("重新載入模型需要一些時間，期間無法進行遊戲。確定？", { ok: "重新載入" })) reloadEngine();
   };
   $("#btn-llama-check").onclick = checkLlama;
   $("#btn-llama-install").onclick = installLlama;
@@ -746,7 +746,7 @@ function bind() {
     for (const b of d.querySelectorAll('button[value="close"]')) b.onclick = () => d.close();
   }
   $("#set-debug").onchange = async (e) => {
-    await api("/api/settings", { debug: e.target.checked }).catch((err) => alert(err.message));
+    await api("/api/settings", { debug: e.target.checked }).catch((err) => LB.alert(err.message));
     LB.emit("config", env);
   };
   for (const id of ["#nar-preset", "#nar-view", "#nar-person", "#nar-backstage"]) $(id).onchange = () => saveGameNarration();

@@ -269,7 +269,7 @@ function renderCreated(v) {
 }
 
 async function removeCreated(c) {
-  if (busy || !confirm(`從這一局移除${c.kind_label}「${c.name}」？\n（撤回上一回合可以還原）`)) return;
+  if (busy || !(await LB.confirm(`從這一局移除${c.kind_label}「${c.name}」？\n（撤回上一回合可以還原）`, { ok: "移除" }))) return;
   setBusy(true);
   try {
     const r = await api("/api/created_remove", { id: c.id });
@@ -1731,7 +1731,7 @@ async function exportStory() {
       with_input: $("#export-input").checked, with_rolls: $("#export-rolls").checked });
     const open = el("button", "link", "開啟資料夾");
     open.type = "button";
-    open.onclick = () => api("/api/open_exports", {}).catch((e) => alert(e.message));
+    open.onclick = () => api("/api/open_exports", {}).catch((e) => LB.alert(e.message));
     box.replaceChildren(el("span", null, `已匯出：${r.path}　`), open);
   } catch (e) {
     box.replaceChildren(el("span", "error", e.message));
@@ -1793,7 +1793,7 @@ async function summonNow() {
     d.close();
     buildNames();
     renderSide();
-  } catch (e) { alert(e.message); }
+  } catch (e) { LB.alert(e.message); }
 }
 
 async function cancelSummon(cid) {
@@ -1961,7 +1961,7 @@ function renderCard() {
 }
 
 async function exportCard() {
-  const name = prompt("人物卡的檔名（存在 data\\cards，可以在其他世界開新局時匯入）", card.name);
+  const name = await LB.prompt("人物卡的檔名（存在 data\\cards，可以在其他世界開新局時匯入）", card.name, { title: "匯出人物卡" });
   if (name === null) return;
   try {
     const r = await api("/api/card_export", { name: name.trim() || card.name });
@@ -2048,18 +2048,18 @@ async function loadSaveList() {
     const over = el("button", "primary", "覆蓋");
     over.type = "button";
     over.dataset.op = "overwrite";
-    over.onclick = () => {
-      if (confirm(`用目前的進度覆蓋「${title}」？原本的內容會被取代。`)) saveAs(s.name, true);
+    over.onclick = async () => {
+      if (await LB.confirm(`用目前的進度覆蓋「${title}」？原本的內容會被取代。`, { ok: "覆蓋" })) saveAs(s.name, true);
     };
     const del = el("button", "del", "刪除");
     del.type = "button";
     del.dataset.op = "delete";
     del.onclick = async () => {
-      if (!confirm(`刪除存檔「${title}」？這個動作無法復原。`)) return;
+      if (!(await LB.confirm(`刪除存檔「${title}」？這個動作無法復原。`, { ok: "刪除", danger: true }))) return;
       try {
         await api("/api/delete_save", { scenario: s.scenario, name: s.name });
         loadSaveList();
-      } catch (e) { alert(e.message); }
+      } catch (e) { LB.alert(e.message); }
     };
     row.append(over, del);
     return row;
@@ -2074,13 +2074,13 @@ async function saveAs(name, overwrite = false) {
     try {
       r = await api("/api/save", { name, overwrite });
     } catch (e) {
-      if (e.status !== 409 || !confirm(`已經有名為「${e.data.name}」的存檔，要覆蓋嗎？`)) throw e;
+      if (e.status !== 409 || !(await LB.confirm(`已經有名為「${e.data.name}」的存檔，要覆蓋嗎？`, { ok: "覆蓋" }))) throw e;
       r = await api("/api/save", { name, overwrite: true });
     }
     $("#save-name").value = "";
     $("#status-msg").textContent = `已存檔：${r.name}`;
     loadSaveList();
-  } catch (e) { if (e.status !== 409) alert(e.message); }
+  } catch (e) { if (e.status !== 409) LB.alert(e.message); }
 }
 
 // 環境設定寫入後（顯示數值、成功率、劇情建議、除錯資訊）立即更新畫面，不必重新整理或重開局
@@ -2147,7 +2147,7 @@ function bind() {
   $("#btn-stop").onclick = stopTurn;
   $("#btn-reroll").onclick = reroll;
   $("#btn-undo").onclick = () => simple("/api/undo");
-  $("#btn-relgraph").onclick = () => openRelGraph().catch((e) => alert(e.message));
+  $("#btn-relgraph").onclick = () => openRelGraph().catch((e) => LB.alert(e.message));
   $("#btn-map").onclick = () => openMap().catch((e) => notice(e.message));
   LB.on("view", (v) => { view = v; buildNames(); renderStory(); renderSide(); });   // 環境設定改了這一局的說書人
   $("#relgraph-here").onchange = () => { if (relGraph) drawRelGraph(); };
@@ -2225,12 +2225,15 @@ LB.onBeat(onBeat, onBeatFail);
 
 // 離開遊戲畫面（主選單的開始新局、讀取紀錄、自訂工坊、離開遊戲）：進度每回合都已自動存檔，
 // 只有說書人還在寫時先確認，確定就取消這一回合（整回合還原）
+// silent：不問，只回答能不能直接離開（同步）；否則回傳 Promise（0.15.0 改用共用訊息框）
 function canLeave(silent) {
   if (!busy || $("#btn-stop").hidden) return true;
   if (silent) return false;
-  if (!confirm("說書人還在寫這一回合，離開會取消這一回合（回到這回合開始前）。確定要離開嗎？")) return false;
-  api("/api/stop", {}).catch(() => {});
-  return true;
+  return LB.confirm("說書人還在寫這一回合，離開會取消這一回合（回到這回合開始前）。確定要離開嗎？", { ok: "離開" })
+    .then((yes) => {
+      if (yes) api("/api/stop", {}).catch(() => {});
+      return yes;
+    });
 }
 
 return { show: onShow, canLeave, openSaves: () => { if (view) openDialog("dlg-saves"); }, openSaveWorld };

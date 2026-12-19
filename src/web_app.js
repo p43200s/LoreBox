@@ -220,6 +220,69 @@ const LB = (() => {
     }
   }
 
+  // 共用的訊息框（0.15.0）：取代瀏覽器內建的 alert／confirm／prompt（位置偏上、字不跟著介面縮放、不好看）。
+  // 都回傳 Promise：alert → undefined；confirm → true／false；prompt → 文字或 null（取消）。
+  // 同時有好幾個時依序顯示。Enter＝確定（prompt 的多行輸入除外）、Esc 或 ✕＝取消。
+  let askChain = Promise.resolve();
+  function ask(kind, msg, opts = {}) {
+    const run = () => new Promise((resolve) => {
+      const dlg = el("dialog", "lb-ask" + (opts.danger ? " danger" : ""));
+      dlg.dataset.kind = kind;
+      const head = el("div", "dlg-head");
+      const h = el("h3", null, opts.title || { alert: "提示", confirm: "確認", prompt: "請輸入" }[kind]);
+      const x = el("button", "mini dlg-x", "✕");
+      x.type = "button";
+      x.title = "關閉";
+      x.onclick = () => dlg.close("cancel");
+      head.append(h, x);
+      const body = el("div", "lb-ask-msg", String(msg ?? ""));
+      dlg.append(head, body);
+      let input = null;
+      if (kind === "prompt") {
+        input = el(opts.multiline ? "textarea" : "input", "lb-ask-input");
+        if (!opts.multiline) input.type = "text";
+        input.value = opts.value ?? "";
+        if (opts.placeholder) input.placeholder = opts.placeholder;
+        dlg.append(input);
+      }
+      const btns = el("div", "dlg-btns");
+      const ok = el("button", "primary", opts.ok || "確定");
+      ok.type = "button";
+      ok.dataset.ask = "ok";
+      ok.onclick = () => dlg.close("ok");
+      if (kind !== "alert") {
+        const cancel = el("button", null, opts.cancel || "取消");
+        cancel.type = "button";
+        cancel.dataset.ask = "cancel";
+        cancel.onclick = () => dlg.close("cancel");
+        btns.append(cancel);
+      }
+      btns.prepend(ok);
+      dlg.append(btns);
+      dlg.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.isComposing && !(input && input.tagName === "TEXTAREA") && e.target.tagName !== "BUTTON") {
+          e.preventDefault();
+          dlg.close("ok");
+        }
+      });
+      dlg.addEventListener("close", () => {
+        const yes = dlg.returnValue === "ok";
+        dlg.remove();
+        resolve(kind === "confirm" ? yes : kind === "prompt" ? (yes ? input.value : null) : undefined);
+      });
+      document.body.append(dlg);
+      dlg.showModal();
+      (input || ok).focus();
+      if (input && !opts.multiline) input.select();
+    });
+    const p = askChain.then(run, run);
+    askChain = p.catch(() => {});
+    return p;
+  }
+  const alertBox = (msg, opts) => ask("alert", msg, opts);
+  const confirmBox = (msg, opts) => ask("confirm", msg, opts);
+  const promptBox = (msg, value = "", opts = {}) => ask("prompt", msg, { ...opts, value });
+
   // 提示框放在 anchor 的左側或右側（side＝"left"／"right"），放不下時換到另一側；上下對齊 anchor 並留在視窗內。
   // 用於側欄人物卡的人際關係提示框（不遮住卡片本身）。zoom 換算同 place。
   function placeSide(pop, anchor, side, gap = 8) {
@@ -253,12 +316,20 @@ const LB = (() => {
   let current = null;
   function screens() { return { menu: Menu, game: Game, workshop: Workshop }; }
 
+  // 畫面的 canLeave 可以回傳 Promise（要先問玩家時，0.15.0）：這時 show 也回傳 Promise
   function show(name, opts = {}) {
     if (!SCREENS.includes(name)) name = "menu";
     const all = screens();
-    if (current && current !== name && !opts.force && !all[current].canLeave()) {
-      history.replaceState(null, "", "#" + current);
-      return false;
+    if (current && current !== name && !opts.force) {
+      const ok = all[current].canLeave();
+      if (ok instanceof Promise) {
+        history.replaceState(null, "", "#" + current);
+        return ok.then((yes) => yes && show(name, { ...opts, force: true }));
+      }
+      if (!ok) {
+        history.replaceState(null, "", "#" + current);
+        return false;
+      }
     }
     for (const s of SCREENS) document.getElementById("scr-" + s).hidden = s !== name;
     const first = current !== name;
@@ -270,8 +341,8 @@ const LB = (() => {
     return true;
   }
 
-  // 目前的畫面能不能離開（例如說書人還在寫時先確認）；離開遊戲前用
-  function canLeave() { return !current || screens()[current].canLeave(); }
+  // 目前的畫面能不能離開（例如說書人還在寫時先確認）；離開遊戲前用。回傳 Promise<boolean>
+  async function canLeave() { return !current || await screens()[current].canLeave(); }
 
   const meta = (n) => document.querySelector(`meta[name="${n}"]`)?.content || "";
   const APP = { name: meta("app-name"), version: meta("app-version"), title: document.title };
@@ -301,6 +372,7 @@ const LB = (() => {
   }
 
   const LB = { api, el, APP, applyUi, uiPreview: false, onBeat, store, place, show, start, current: () => current, canLeave,
-    placeSide, on, emit, saver, latest, foldable, info, decorate };
+    placeSide, on, emit, saver, latest, foldable, info, decorate, alert: alertBox, confirm: confirmBox, prompt: promptBox,
+    dialogs: { alert: alertBox, confirm: confirmBox, prompt: promptBox } };   // dialogs：測試把 LB.confirm 換掉時仍可用原本的
   return LB;
 })();

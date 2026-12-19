@@ -970,3 +970,15 @@ dialog :is(.btns, .dlg-btns) button { margin-left: 0; }
 #scr-workshop #aiw-draft label.aiw-row { display: flex; flex-direction: row; text-align: left; }
 #scr-workshop #aiw-draft label.aiw-row > input { width: auto; flex: none; }
 #scr-workshop #aiw-draft label.aiw-row > :not(input) { flex: 1; }
+
+/* 共用訊息框（0.15.0，LB.alert／confirm／prompt）：放在 body 層，跟著介面縮放；文字照原樣換行 */
+dialog.lb-ask { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text);
+  padding: 16px 20px; width: min(460px, calc((100vw - 40px) / var(--ui-zoom, 1))); }
+dialog.lb-ask::backdrop { background: var(--backdrop); }
+dialog.lb-ask h3 { font-size: 16px; color: var(--accent); }
+dialog.lb-ask.danger h3 { color: var(--bad); }
+dialog.lb-ask .lb-ask-msg { white-space: pre-line; line-height: 1.7; max-height: calc((100vh - 220px) / var(--ui-zoom, 1)); overflow: auto; }
+dialog.lb-ask .lb-ask-input { display: block; width: 100%; margin-top: 10px; box-sizing: border-box; font: inherit;
+  border: 1px solid var(--line); border-radius: 4px; padding: 5px 8px; background: var(--bg); color: var(--text); }
+dialog.lb-ask textarea.lb-ask-input { min-height: 6em; resize: vertical; }
+dialog.lb-ask .dlg-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }

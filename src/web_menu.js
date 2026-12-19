@@ -45,15 +45,15 @@ const Nav = (() => {
 
   // 遊戲中要離開遊戲畫面（工坊、開始新局、讀取紀錄）時先確認（0.13.1）。說書人還在寫時改由遊戲畫面的
   // canLeave 詢問（會取消這一回合），這裡不重複問；「離開遊戲」本身另有確認。
-  function leaveOk() {
+  async function leaveOk() {
     if (LB.current() !== "game" || !Game.canLeave(true)) return true;
-    return confirm("會離開目前的遊戲，進度已自動存檔。確定嗎？");
+    return LB.confirm("會離開目前的遊戲，進度已自動存檔。確定嗎？", { ok: "離開" });
   }
 
   // 前往主選單畫面的某一頁（開始新局、讀取紀錄）
-  function panel(name) {
+  async function panel(name) {
     close();
-    if (!leaveOk()) return;
+    if (!(await leaveOk())) return;
     if (LB.current() === "menu") Menu.showPanel(name);
     else LB.show("menu", { panel: name });
   }
@@ -76,7 +76,7 @@ const Nav = (() => {
     for (const b of nav.querySelectorAll("[data-panel]")) b.onclick = () => panel(b.dataset.panel);
     q("#btn-savegame").onclick = () => { close(); if (LB.current() === "game") Game.openSaves(); };
     q("#btn-saveworld").onclick = () => { close(); if (LB.current() === "game") Game.openSaveWorld(); };
-    q("#btn-workshop").onclick = () => { close(); if (leaveOk()) LB.show("workshop", { home: true }); };
+    q("#btn-workshop").onclick = async () => { close(); if (await leaveOk()) LB.show("workshop", { home: true }); };
     q("#btn-env").onclick = () => { close(); Settings.open(LB.current() === "game" ? "game" : undefined); };
     q("#btn-quit").onclick = () => { close(); Menu.quit(); };
     LB.on("screen", sync);
@@ -388,16 +388,16 @@ async function exportLegacy() {
 }
 
 // 有進度時先確認：自動存檔只有一份，新局（或讀進來的存檔）玩了一回合就會取代它
-function confirmReplace(what) {
+async function confirmReplace(what) {
   if (!current || current.turns <= 0 || current.ending) return true;
-  return confirm(`${what}？
+  return LB.confirm(`${what}？
 
 目前「${current.scenario}・${current.player}」的進度在自動存檔裡；`
-    + "之後再玩一回合，自動存檔就會換成新的這一局。想保留目前的進度，請先在遊戲中另存一份。");
+    + "之後再玩一回合，自動存檔就會換成新的這一局。想保留目前的進度，請先在遊戲中另存一份。", { title: what, ok: what });
 }
 
 async function startNew() {
-  if (!confirmReplace("開始新局")) return;
+  if (!(await confirmReplace("開始新局"))) return;
   $("#btn-new").disabled = true;
   try {
     const mine = pick.hero === CUSTOM;
@@ -407,7 +407,7 @@ async function startNew() {
       legacy: $("#new-legacy-row").hidden ? "" : $("#new-legacy").value });
     LB.show("game", { reload: true });
   } catch (e) {
-    alert(e.message);
+    LB.alert(e.message);
   } finally {
     $("#btn-new").disabled = false;
   }
@@ -432,19 +432,19 @@ async function fillSaves() {
     info.append(el("div", "small", `${detail}　${s.time}`));
     const load = el("button", "primary", "讀取");
     load.onclick = async () => {
-      if (s.name !== "autosave" && !confirmReplace(`讀取「${title}」`)) return;
+      if (s.name !== "autosave" && !(await confirmReplace(`讀取「${title}」`))) return;
       try {
         await api("/api/load", { scenario: s.scenario, name: s.name });
         LB.show("game", { reload: true });
-      } catch (e) { alert(e.message); }
+      } catch (e) { LB.alert(e.message); }
     };
     const del = el("button", "del", "刪除");
     del.onclick = async () => {
-      if (!confirm(`刪除存檔「${title}」？`)) return;
+      if (!(await LB.confirm(`刪除存檔「${title}」？`, { ok: "刪除", danger: true }))) return;
       try {
         await api("/api/delete_save", { scenario: s.scenario, name: s.name });
         fillSaves();
-      } catch (e) { alert(e.message); }
+      } catch (e) { LB.alert(e.message); }
     };
     row.append(info, load, del);
     return row;
@@ -487,15 +487,15 @@ async function fillHome() {
 }
 
 async function skipGuide() {
-  await api("/api/config", { values: { "setup.params_done": true } }).catch((e) => alert(e.message));
+  await api("/api/config", { values: { "setup.params_done": true } }).catch((e) => LB.alert(e.message));
   fillHome();
 }
 
 // === 其他 ===
 
 async function quit() {
-  if (!LB.canLeave()) return;   // 說書人還在寫：遊戲畫面會先確認
-  if (!confirm(`存檔並離開 ${LB.APP.name}？`)) return;
+  if (!(await LB.canLeave())) return;   // 說書人還在寫：遊戲畫面會先確認
+  if (!(await LB.confirm(`存檔並離開 ${LB.APP.name}？`, { ok: "離開" }))) return;
   await LB.saver.flushAll().catch(() => {});   // 工坊還沒寫出的修改
   await api("/api/shutdown", {}).catch(() => {});
   document.body.innerHTML = "<p style='padding:40px'>已存檔並結束，可以關閉這個視窗。</p>";

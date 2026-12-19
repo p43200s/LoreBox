@@ -2535,7 +2535,7 @@ function entityPanel(w, kind) {
   const what = isChar ? "人物" : "地點";
   const P = listShell("tree-panel");
   const cur = () => list.find((e) => S.doc && e.path === S.doc.path);
-  const need = (fn) => () => { const e = cur(); if (e) fn(e); else alert(`先在清單選一個${what}`); };
+  const need = (fn) => () => { const e = cur(); if (e) fn(e); else LB.alert(`先在清單選一個${what}`); };
   P.mk("＋ 新增", `新增${what}（之後改名不會改 ID）`, () => createEntity(kind, {}), "add").dataset.add = isChar ? "chr_" : "loc_";
   if (isChar) P.mk("＋ 配角", "新增配角（不能當主角；不在場時不告訴說書人）", () => createEntity(kind, {}, true), "add-minor");
   P.mk("複製", `複製選取的${what}`, need((e) => copyEntity(kind, e)), "copy");
@@ -2585,9 +2585,9 @@ function entityPanel(w, kind) {
 // 複製人物或地點：問新名稱（ID 從名稱產生），複製所有欄位
 async function copyEntity(kind, e) {
   await saver.flush();
-  const name = (prompt(`複製「${e.name}」，新的名稱：`, `${e.name}2`) || "").trim();
+  const name = ((await LB.prompt(`複製「${e.name}」，新的名稱：`, `${e.name}2`, { title: "複製" })) || "").trim();
   if (!name) return;
-  if (!makeId(name)) return alert(`「${name}」裡沒有可以當 ID 的文字（只能用中英文、數字）`);
+  if (!makeId(name)) return LB.alert(`「${name}」裡沒有可以當 ID 的文字（只能用中英文、數字）`);
   try {
     const src = await api(`/api/workshop/file?world=${enc(S.world)}&path=${enc(e.path)}`);
     const r = await api("/api/workshop/create", { world: S.world, kind, name, scenario: null });
@@ -2598,7 +2598,7 @@ async function copyEntity(kind, e) {
     showValidation(r2.validation || r.validation);
     await openDoc({ path: r.path, kind, title: name, tab: S.tab });
   } catch (err) {
-    alert(err.message);
+    LB.alert(err.message);
   }
 }
 
@@ -2614,15 +2614,15 @@ async function moveCharacter(w, e, dir) {
     await loadWorlds();
     showValidation(r.validation);
   } catch (err) {
-    alert(err.message);
+    LB.alert(err.message);
   }
 }
 
 // 「AI 生成一組地點」：概念 → /api/generate（locations）→ 預覽 → 建檔（出口在這一組之間是雙向的）
 async function aiLocations() {
   const sid = AIHelp.scenarioId();
-  if (!sid) return alert("這個世界還沒有劇本：先新增一個劇本才能使用 AI");
-  const idea = (prompt("一句概念（例如：被沙暴掩埋的古城，地面上是市集，地底是墓穴）：") || "").trim();
+  if (!sid) return LB.alert("這個世界還沒有劇本：先新增一個劇本才能使用 AI");
+  const idea = ((await LB.prompt("一句概念（例如：被沙暴掩埋的古城，地面上是市集，地底是墓穴）：", "", { title: "AI 生成一組地點" })) || "").trim();
   if (!idea) return;
   await saver.flush();
   flash("AI 正在產生地點…");
@@ -2630,26 +2630,26 @@ async function aiLocations() {
   try {
     r = await api("/api/generate", { kind: "locations", scenario: sid, idea });
   } catch (e) {
-    return alert(e.message);
+    return LB.alert(e.message);
   }
   const list = r.fields.locations || [];
-  if (!list.length) return alert("AI 的回應裡沒有地點，再試一次或換個說法");
+  if (!list.length) return LB.alert("AI 的回應裡沒有地點，再試一次或換個說法");
   const text = list.map((l) => `・${l.name}${l.indoor ? "（室內）" : ""}：${l.desc}\n　出口：${(l.exits || []).join("、") || "（無）"}`).join("\n");
-  if (!confirm(`AI 草稿：\n\n${text}\n\n建立這些地點嗎？（之後可以個別修改或刪除）`)) return;
+  if (!(await LB.confirm(`AI 草稿：\n\n${text}\n\n建立這些地點嗎？（之後可以個別修改或刪除）`, { title: "AI 生成一組地點", ok: "建立" }))) return;
   try {
     const res = await api("/api/workshop/create_locations", { world: S.world, locations: list });
     await loadWorlds();
     showValidation(res.validation);
     flash(`已建立 ${res.paths.length} 個地點`);
   } catch (e) {
-    alert(e.message);
+    LB.alert(e.message);
   }
 }
 
 // 「AI 生成人物」（0.14.0）：一句話 → /api/generate（card）→ 預覽 → 新增人物並寫入整張人物卡
 async function aiCharacter() {
   const sid = AIHelp.scenarioId();
-  if (!sid) return alert("這個世界還沒有劇本：先新增一個劇本才能使用 AI");
+  if (!sid) return LB.alert("這個世界還沒有劇本：先新增一個劇本才能使用 AI");
   await saver.flush();
   const dlg = $("#dlg-ai-card"), note = $("#aic-note"), view = $("#aic-preview"), ok = $("#aic-ok");
   let fields = null;
@@ -2711,7 +2711,7 @@ async function exportCharacterCard(e) {
     const r = await api("/api/workshop/export_card", { world: S.world, path: e.path });
     flash(`已匯出人物卡：${r.path}`);
   } catch (err) {
-    alert(err.message);
+    LB.alert(err.message);
   }
 }
 
@@ -2825,7 +2825,7 @@ function openScenario(sid, sub) {
 function scenarioPanel(w) {
   const P = listShell("tree-panel");
   const cur = () => w.scenarios.find((s) => s.id === S.doc?.scenario);
-  const need = (fn) => () => { const s = cur(); if (s) fn(s); else alert("先在清單選一個劇本"); };
+  const need = (fn) => () => { const s = cur(); if (s) fn(s); else LB.alert("先在清單選一個劇本"); };
   P.mk("＋ 新增", "新增劇本（可以從空白範本開始，或複製現有的劇本）", () => newScenario(), "add").dataset.add = "scenario";
   P.mk("複製", "複製選取的劇本（含專屬檔案）", need((s) => newScenario(s.id)), "copy");
   P.mk("↑", "上移（開新局的劇本清單照這個順序）", need((s) => moveScenario(w, s, -1)), "up");
@@ -2864,7 +2864,7 @@ async function moveScenario(w, s, dir) {
     await loadWorlds();
     showValidation(r.validation);
   } catch (e) {
-    alert(e.message);
+    LB.alert(e.message);
   }
 }
 
@@ -2924,7 +2924,7 @@ function renderSubtabs(d) {
 
 async function deleteScenario(s) {
   await saver.flush();
-  if (!confirm(`刪除劇本「${s.name}」與它的所有專屬檔案（結局、人際關係、劇本專屬事件、專屬人物與地點…）？\n\n進入編輯這個世界時已自動備份，需要時可以從備份找回。`)) return;
+  if (!(await LB.confirm(`刪除劇本「${s.name}」與它的所有專屬檔案（結局、人際關係、劇本專屬事件、專屬人物與地點…）？\n\n進入編輯這個世界時已自動備份，需要時可以從備份找回。`, { ok: "刪除", danger: true }))) return;
   try {
     const r = await api("/api/workshop/delete_scenario", { world: S.world, id: s.id });
     for (const k of [...S.hist.keys()]) if (k.startsWith(`${S.world}/scn_${s.id}.`) || k.startsWith(`${S.world}/scn_${s.id}__`)) S.hist.delete(k);
@@ -2932,9 +2932,9 @@ async function deleteScenario(s) {
     await loadWorlds();
     showValidation(r.validation);
     await showTab("scenarios");
-    if (r.continued_by.length) alert(`這些劇本原本接在「${s.name}」之後，請到它們的「章節接續」修改：\n` + r.continued_by.join("\n"));
+    if (r.continued_by.length) LB.alert(`這些劇本原本接在「${s.name}」之後，請到它們的「章節接續」修改：\n` + r.continued_by.join("\n"));
   } catch (e) {
-    alert(e.message);
+    LB.alert(e.message);
   }
 }
 
@@ -3013,10 +3013,10 @@ async function loadItems(doc, what = "items") {
 
 // 角色或敵人表單的「＋新增招式」：問名稱，加進世界（或這個劇本）的招式清單，回傳 [id, 名稱]
 async function newMove() {
-  const name = (prompt("新招式的名稱（傷害等細節之後到「招式」分頁設定）：") || "").trim();
+  const name = ((await LB.prompt("新招式的名稱（傷害等細節之後到「招式」分頁設定）：", "", { title: "新增招式" })) || "").trim();
   if (!name) return null;
   const id = makeId(name);
-  if (S.moves.some(([x]) => x === id)) { alert(`已經有招式「${name}」`); return null; }
+  if (S.moves.some(([x]) => x === id)) { LB.alert(`已經有招式「${name}」`); return null; }
   const scen = curWorld().scenarios.find((s) => s.id === S.doc?.scenario);
   const path = scen && S.doc?.path?.startsWith("scn_") ? scen.files.moves : "moves.json";
   const r = await api(`/api/workshop/file?world=${enc(S.world)}&path=${enc(path)}`);
@@ -3048,7 +3048,7 @@ async function openDoc(doc) {
   if (seq !== openSeq) return;
   const listDef = doc.kind === "list" ? Editors.lists[doc.list] : null;
   if (!r.exists && !(listDef && !listDef.listKey)) {
-    alert("檔案不存在：" + doc.path);
+    LB.alert("檔案不存在：" + doc.path);
     await loadWorlds();
     return;
   }
@@ -3243,7 +3243,7 @@ async function revertToOpen() {
   if (!d) return;
   await saver.flush();
   const h = S.hist.get(histKey(d));
-  if (JSON.stringify(d.work) === h.stack[0] || !confirm("還原到這次開啟時的內容？（之後仍可撤銷）")) return;
+  if (JSON.stringify(d.work) === h.stack[0] || !(await LB.confirm("還原到這次開啟時的內容？（之後仍可撤銷）", { ok: "還原" }))) return;
   d.work = JSON.parse(h.stack[0]);
   render();
   await saveDoc(d);
@@ -3708,7 +3708,7 @@ async function newWorld(copyFrom = "") {
     const r = await api("/api/workshop/new_world", tpl ? { ...v, copy_from: null, template: tpl } : v);
     await editWorld(r.world);
   } catch (e) {
-    alert(e.message);
+    LB.alert(e.message);
   }
 }
 
@@ -3756,8 +3756,8 @@ async function fillHome() {
     row.dataset.entry = t.entry;
     row.append(info,
       homeButton("還原", null, () => homeAct("restore_world", { entry: t.entry }, `已還原「${t.name}」。`)),
-      homeButton("永久刪除", "del", () => {
-        if (confirm(`永久刪除「${t.name}」？刪除後就救不回來了。`)) homeAct("purge_trash", { entry: t.entry }, "");
+      homeButton("永久刪除", "del", async () => {
+        if (await LB.confirm(`永久刪除「${t.name}」？刪除後就救不回來了。`, { ok: "永久刪除", danger: true })) homeAct("purge_trash", { entry: t.entry }, "");
       }));
     return row;
   }));
@@ -3773,12 +3773,12 @@ function worldRow(w) {
     `劇本 ${w.scenarios.length}${w.scenarios.length ? `（${w.scenarios.join("、")}）` : ""}・人物 ${w.characters}・地點 ${w.locations}・最後修改 ${w.modified}`));
   const btns = el("div", "wbtns");
   btns.append(
-    homeButton("編輯", "primary", () => editWorld(w.id).catch((e) => alert(e.message))),
+    homeButton("編輯", "primary", () => editWorld(w.id).catch((e) => LB.alert(e.message))),
     homeButton("重新命名", null, () => renameWorld(w)),
     homeButton("複製", null, () => newWorld(w.id)),
     homeButton("匯出", null, () => exportWorld(w), "打包成 zip 放到 data\\exports，可以分享給別人匯入"),
     homeButton("匯出世界卡", null, () => exportWorld(w, "card"), "存成單一檔案 <名稱>.lorebox.json 放到 data\\exports，可以分享給別人匯入"),
-    homeButton("備份", null, () => api("/api/workshop/open_backups", { world: w.id }).catch((e) => alert(e.message)),
+    homeButton("備份", null, () => api("/api/workshop/open_backups", { world: w.id }).catch((e) => LB.alert(e.message)),
       "開啟這個世界的自動備份資料夾（data\\backups）"),
     homeButton("刪除", "del", () => deleteWorld(w)));
   row.append(info, btns);
@@ -3792,13 +3792,13 @@ async function homeAct(name, body, msg) {
     homeMsg(msg);
     return r;
   } catch (e) {
-    alert(e.message);
+    LB.alert(e.message);
     return null;
   }
 }
 
-function renameWorld(w) {
-  const name = (prompt(`「${w.name}」的新名稱（只改顯示的名稱，存檔不受影響）：`, w.name) || "").trim();
+async function renameWorld(w) {
+  const name = ((await LB.prompt(`「${w.name}」的新名稱（只改顯示的名稱，存檔不受影響）：`, w.name, { title: "重新命名" })) || "").trim();
   if (name && name !== w.name) homeAct("rename_world", { world: w.id, name }, `已改名為「${name}」。`);
 }
 
@@ -3806,12 +3806,12 @@ async function exportWorld(w, format = "zip") {
   const r = await homeAct("export_world", { world: w.id, format }, "");
   if (r) {
     homeMsg(`已匯出「${w.name}」：${r.path}　`,
-      homeButton("開啟資料夾", "link", () => api("/api/open_exports", {}).catch((e) => alert(e.message))));
+      homeButton("開啟資料夾", "link", () => api("/api/open_exports", {}).catch((e) => LB.alert(e.message))));
   }
 }
 
-function deleteWorld(w) {
-  if (!confirm(`把「${w.name}」移到回收桶？\n\n之後可以從回收桶還原。還原前，這個世界的存檔與傳承都無法讀取。`)) return;
+async function deleteWorld(w) {
+  if (!(await LB.confirm(`把「${w.name}」移到回收桶？\n\n之後可以從回收桶還原。還原前，這個世界的存檔與傳承都無法讀取。`, { ok: "移到回收桶", danger: true }))) return;
   homeAct("delete_world", { world: w.id }, `已把「${w.name}」移到回收桶。`);
 }
 
@@ -3821,7 +3821,7 @@ async function importWorld() {
   try {
     path = (await api("/api/workshop/pick_zip", {})).path;
   } catch (e) {   // 無法開啟選擇檔案的視窗：改成手動輸入路徑
-    path = (prompt(`${e.message}\n\n請輸入 zip 檔或世界卡的完整路徑：`) || "").trim();
+    path = ((await LB.prompt(`${e.message}\n\n請輸入 zip 檔或世界卡的完整路徑：`, "", { title: "匯入世界" })) || "").trim();
   }
   homeMsg("");
   if (!path) return;
@@ -3863,7 +3863,7 @@ async function newScenario(copyFrom = "") {
     renderTree();
     await openScenario(r.path, "basic");
   } catch (e) {
-    alert(e.message);
+    LB.alert(e.message);
   }
 }
 
@@ -3888,9 +3888,9 @@ function makeId(name) {
 async function createEntity(kind, extra, minor = false) {
   await saver.flush();
   const what = kind === "character" ? (minor ? "配角" : "人物") : "地點";
-  const name = (prompt(`新${what}的名稱：`) || "").trim();
+  const name = ((await LB.prompt(`新${what}的名稱：`, "", { title: `新增${what}` })) || "").trim();
   if (!name) return;
-  if (!makeId(name)) return alert(`「${name}」裡沒有可以當 ID 的文字（只能用中英文、數字）`);
+  if (!makeId(name)) return LB.alert(`「${name}」裡沒有可以當 ID 的文字（只能用中英文、數字）`);
   try {
     const r = await api("/api/workshop/create", { world: S.world, kind, name, scenario: extra.scenario || null });
     await loadWorlds();
@@ -3902,7 +3902,7 @@ async function createEntity(kind, extra, minor = false) {
       await saveDoc(S.doc);
     }
   } catch (e) {
-    alert(e.message);
+    LB.alert(e.message);
   }
 }
 
@@ -3923,7 +3923,7 @@ async function remove() {
 async function importCard() {
   await saver.flush();
   const { cards } = await api("/api/cards");
-  if (!cards.length) return alert("data\\cards 裡沒有人物卡：在遊戲中打開主角的人物卡，按「匯出人物卡」存一張");
+  if (!cards.length) return LB.alert("data\\cards 裡沒有人物卡：在遊戲中打開主角的人物卡，按「匯出人物卡」存一張");
   const sel = $("#card-pick");
   sel.replaceChildren(...cards.map((c) => { const o = el("option", "", `${c.name}${c.brief ? "：" + c.brief : ""}（${c.world || "?"}）`); o.value = c.file; return o; }));
   $("#card-result").textContent = "";
@@ -3935,7 +3935,7 @@ async function importCard() {
       await loadWorlds();
       showValidation(r.validation);
       if (!r.notes?.length) await openDoc({ path: r.path, kind: "character", title: r.path.replace(/^chr_|\.json$/g, ""), tab: S.tab });
-      if (r.notes?.length) alert(`已新增人物（${r.path}）。\n` + r.notes.join("\n"));
+      if (r.notes?.length) LB.alert(`已新增人物（${r.path}）。\n` + r.notes.join("\n"));
     } catch (e) {
       $("#card-result").textContent = e.message;
     }
@@ -3951,7 +3951,7 @@ const LIST_KIND = { items: "item", moves: "move", enemies: "enemy", actions: "ac
 async function renameEntry(kind, row) {
   const d = S.doc;
   const id = row.id || makeId(row.name);
-  if (!id) return alert("這一列還沒有名稱或 ID");
+  if (!id) return LB.alert("這一列還沒有名稱或 ID");
   const seq = openSeq;
   await saver.flush();
   const r = await Refs.rename(null, row.name || id, { kind, id });
@@ -3987,7 +3987,7 @@ function deleteItem(row) {
     S.hist.delete(histKey(d));
     await reopen(d, seq);
     showValidation(r.validation);
-  })().catch((e) => alert(e.message));
+  })().catch((e) => LB.alert(e.message));
   return true;
 }
 

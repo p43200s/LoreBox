@@ -81,7 +81,7 @@ class WebUITests(unittest.TestCase):
 
     def go(self, screen):
         p = self.launcher
-        p.js("window.confirm = () => true")
+        p.js("LB.confirm = async () => true")
         p.js(f"LB.show('{screen}')")
         p.wait(f"!document.querySelector('#scr-{screen}').hidden")
         return p
@@ -141,6 +141,44 @@ class WebUITests(unittest.TestCase):
         p.wait(f"{tip}.hidden", 5)
         self.assertFalse(p.js("[...document.querySelectorAll('#scr-menu p.small')].some(x => x.textContent.includes('背景載入'))"))
         p.screenshot(SHOTS / "01_home.png")
+        self.no_errors(p)
+
+    def test_1c_dialogs(self):
+        """0.15.0：共用訊息框取代瀏覽器內建的 alert／confirm／prompt：在畫面中間、字跟著介面縮放、Enter 確定、Esc 取消。"""
+        p = self.go("menu")
+        d = "document.querySelector('dialog.lb-ask')"
+        p.js("window._r = 'x'; LB.dialogs.confirm('要繼續嗎？\\n第二行', { ok: '繼續' }).then((v) => { window._r = v; }); 0")
+        p.wait(f"{d} && {d}.open", 5)
+        self.assertIn("第二行", p.js(f"{d}.querySelector('.lb-ask-msg').textContent"))
+        self.assertEqual(p.js(f"{d}.querySelector('[data-ask=ok]').textContent"), "繼續")
+        box = p.js(f"(() => {{ const r = {d}.getBoundingClientRect(); return [r.top, innerHeight - r.bottom]; }})()")
+        self.assertLess(abs(box[0] - box[1]), 40)          # 上下置中（內建的對話框偏上）
+        p.screenshot(SHOTS / "01c_dialog.png")
+        p.click("dialog.lb-ask [data-ask=cancel]")
+        p.wait("window._r === false", 5)
+        p.js("LB.dialogs.prompt('名字？', '預設').then((v) => { window._r = v; }); 0")
+        p.wait(f"{d} && {d}.open", 5)
+        p.set_value("dialog.lb-ask .lb-ask-input", "阿明")
+        p.js(f"{d}.querySelector('.lb-ask-input').dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', bubbles: true }}))")
+        p.wait("window._r === '阿明'", 5)
+        p.js("LB.dialogs.prompt('名字？').then((v) => { window._r = v; }); 0")
+        p.wait(f"{d} && {d}.open", 5)
+        p.js(f"{d}.dispatchEvent(new Event('cancel')); {d}.close('cancel')")
+        p.wait("window._r === null", 5)
+        # 介面縮放：字型跟著變大
+        def size():
+            p.js("void LB.dialogs.alert('提示'); 0")
+            p.wait(f"{d} && {d}.open", 5)
+            r = p.js(f"{d}.getBoundingClientRect().width")
+            p.js(f"{d}.close()")
+            p.wait(f"!{d}", 5)
+            return r
+        small = size()
+        p.js("document.body.style.zoom = 1.5")
+        try:
+            self.assertGreater(size(), small * 1.2)
+        finally:
+            p.js("document.body.style.zoom = ''")
         self.no_errors(p)
 
     def open_settings(self, tab):
@@ -232,7 +270,7 @@ class WebUITests(unittest.TestCase):
         self.assertIn("測試系列", groups)
         # 外部檔案沒有「刪除」按鈕；移出清單（確認框自動按確定）
         self.assertFalse(p.js(f"!!document.querySelector('{sel} button[data-act=\"delete\"]')"))
-        p.js("window.confirm = () => true")
+        p.js("LB.confirm = async () => true")
         p.click(f'{sel} button[data-act="remove"]')
         p.wait(f"!document.querySelector('{sel}')")
         self.assertTrue(self.model.exists(), "移出清單不能刪除電腦上的檔案")
@@ -797,7 +835,7 @@ class WebUITests(unittest.TestCase):
         p.wait(f"{step} === 'scenario'", 5)
         p.click('#new-scens .pick[data-id="mini.night"]')
         p.wait(f"{step} === 'hero'", 5)
-        p.js("window.confirm = () => true")
+        p.js("LB.confirm = async () => true")
         p.click("#btn-new")
         p.wait("!document.querySelector('#scr-game').hidden", 15)
         self.assertEqual(self.srv.api("/api/current")["scenario_id"], "mini.night")
@@ -1076,7 +1114,7 @@ class WebUITests(unittest.TestCase):
         p.set_value("#scr-workshop #new-from", "赤焰龍谷", "change")
         p.click("#scr-workshop #new-ok")
         p.wait(f"{w}.querySelector('#world-title').textContent === '{wid}' && !{w}.querySelector('#frame').hidden && {w}.querySelector('#doc-path').textContent.endsWith('world.json')", 15)
-        p.js("window.confirm = () => true")
+        p.js("LB.confirm = async () => true")
 
         def world_json():
             return json.loads(appinfo.read_text(wdir / "world.json"))
@@ -1171,7 +1209,7 @@ class WebUITests(unittest.TestCase):
         wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("birthday") == [3, 15], "人物的生日")
         self.assertIn("（主要）", p.js(f"getComputedStyle({w}.querySelector('#doc-body [data-fp=\"factions\"] .multi label.primary'), '::after').content"))
         # 戰鬥：招式多選，可以直接「＋新增招式」（存進 moves.json 並勾起來）
-        p.js("window.prompt = () => '冰錐術'")
+        p.js("LB.prompt = async () => '冰錐術'")
         p.click('#scr-workshop #doc-body [data-fp="moves"] .multi button.add')
         p.wait(f"[...{w}.querySelectorAll('#doc-body [data-fp=\"moves\"] .multi input:checked')].some(c => c.value === '冰錐術')", 5)
         wait_file(lambda: json.loads(appinfo.read_text(chr_file)).get("moves") == ["火球術", "杖擊", "冰錐術"], "新增招式")
@@ -1200,11 +1238,11 @@ class WebUITests(unittest.TestCase):
         open_chars()
         p.wait(f"!{w}.querySelector('#doc-body .invalid')", 10)
         # 新增人物：清單多一列並打開它；「刪除」先開處理引用的對話框
-        p.js("window.prompt = () => '新來的'")
+        p.js("LB.prompt = async () => '新來的'")
         p.click('#scr-workshop #tree [data-add="chr_"]')
         p.wait(f"{w}.querySelectorAll('#tree .litem').length === 9 && {w}.querySelector('#doc-path').textContent.endsWith('chr_新來的.json')", 10)
         self.assertTrue((wdir / "chr_新來的.json").is_file())
-        p.js("window.confirm = () => true")
+        p.js("LB.confirm = async () => true")
         p.click('#scr-workshop #tree [data-op="del"]')
         p.wait(f"{w}.querySelector('#dlg-refs').open && {w}.querySelector('#refs-summary').textContent", 10)   # 刪除前選擇怎麼處理引用
         p.click("#scr-workshop #refs-ok")
@@ -1212,7 +1250,7 @@ class WebUITests(unittest.TestCase):
         self.assertFalse((wdir / "chr_新來的.json").exists())
         # 複製：所有欄位一起複製，ID 從新名稱產生
         open_char("霍格")
-        p.js("window.prompt = () => '霍格二號'")
+        p.js("LB.prompt = async () => '霍格二號'")
         p.click('#scr-workshop #tree [data-op="copy"]')
         p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('chr_霍格二號.json')", 10)
         copy = json.loads(appinfo.read_text(wdir / "chr_霍格二號.json"))
@@ -1282,8 +1320,8 @@ class WebUITests(unittest.TestCase):
                                               **({"text": "\r"} if kind == "keyDown" else {})})
         p.wait(f"{w}.querySelector('#tree .litem[data-scen=\"測試副本\"].active')", 10)
         self.assertTrue((wdir / "scn_測試副本__chr_馬可.json").is_file())
-        p.js("window.confirm = () => true")
-        p.js("window.alert = () => {}")
+        p.js("LB.confirm = async () => true")
+        p.js("LB.alert = async () => {}")
         p.click('#scr-workshop #tree [data-op="del"]')
         p.wait(f"!{w}.querySelector('#tree .litem[data-scen=\"測試副本\"]')", 10)
         self.assertEqual(sorted(x.name for x in wdir.glob("scn_測試副本*")), [])
@@ -1445,7 +1483,7 @@ class WebUITests(unittest.TestCase):
         p = self.ws_home()
         card = f'#scr-workshop .wcard[data-id="{wid}"]'
         p.wait(f"!!document.querySelector('{card}')", 10)
-        p.js("window.prompt = () => '改名後'")
+        p.js("LB.prompt = async () => '改名後'")
         self.home_btn(p, wid, "button:nth-child(2)")
         p.wait(f"document.querySelector('{card} .title').textContent === '改名後'", 10)
         self.home_btn(p, wid, "button:nth-child(4)")   # 匯出
@@ -1454,7 +1492,7 @@ class WebUITests(unittest.TestCase):
         self.addCleanup(exported.unlink, True)
         self.assertTrue(exported.is_file())
         p.screenshot(SHOTS / "05_workshop_home_export.png")
-        p.js("window.confirm = () => true")
+        p.js("LB.confirm = async () => true")
         self.home_btn(p, wid, "button.del")
         p.wait(f"!document.querySelector('{card}') && !{w}.querySelector('#home-trash').hidden", 10)
         self.assertFalse(wdir.exists())
