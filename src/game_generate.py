@@ -404,14 +404,15 @@ def parse_novel(clean: dict) -> dict:
 
 
 def build_aftermath_request(scen: Scenario, state: dict, narration: str, hints: list[dict],
-                            with_suggest: bool, count: int = 3, novel: list[str] | None = None
-                            ) -> tuple[list[dict], dict, dict, dict] | None:
+                            with_suggest: bool, count: int = 3, novel: list[str] | None = None,
+                            transfers: bool = False) -> tuple[list[dict], dict, dict, dict] | None:
     """回傳 (messages, schema, options, menu)；沒有要做的事時回傳 None。
     options：劇情建議的行動 → 可選對象（和 game_suggest 一致）。
-    novel：小說系統開著時，需要 AI 補動機的人物 id（可以是空清單）；None 表示小說系統關閉。"""
+    novel：小說系統開著時，需要 AI 補動機的人物 id（可以是空清單）；None 表示小說系統關閉。
+    transfers：要不要回報東西換手（0.14.0，game_transfer）。"""
     menu = aftermath_menu(scen, state)
     kinds = menu["kinds"]
-    if not with_suggest and not kinds and novel is None:
+    if not with_suggest and not kinds and novel is None and not transfers:
         return None
     pname = state["player"]["name"]
     props, rules = {}, []
@@ -449,6 +450,10 @@ def build_aftermath_request(scen: Scenario, state: dict, narration: str, hints: 
         nprops, nrules, novel_extra = _novel_parts(scen, state, novel)
         props.update(nprops)
         rules += nrules
+    if transfers:
+        import game_transfer as transfer
+        props["transfers"] = transfer.schema(scen, state)
+        rules.append(transfer.RULE)
     schema = {"type": "object", "properties": props, "required": list(props)}
     system = ("你是互動小說的整理員，閱讀剛發生的劇情，只輸出 JSON。\n\n"
               + (f"【可用行動】\n" + "\n".join(lines) + "\n\n" if lines else "")
@@ -462,6 +467,7 @@ def build_aftermath_request(scen: Scenario, state: dict, narration: str, hints: 
             + (f"【可引導的方向】\n{hint_text}\n【劇情脈絡】\n{plot_context(scen, state)}\n" if with_suggest else "")
             + (f"【已經有的名稱】{'、'.join(names)}\n" if kinds else "")
             + novel_extra
+            + (f"【身上的東西】{transfer.holdings_text(scen, state) or '（都沒有）'}\n" if transfers else "")
             + f"\n【剛發生的劇情】\n{narration[-1200:]}")
     return [{"role": "system", "content": system}, {"role": "user", "content": user}], schema, options, menu
 
@@ -493,4 +499,4 @@ def parse_aftermath(raw, schema: dict, menu: dict) -> tuple[list[dict], list[tup
     plural = {"characters": "character", "items": "item", "locations": "location", "quests": "quest"}
     new = [(plural[k], entity_fields(plural[k], x)) for k in plural for x in clean.get(k, [])
            if isinstance(x, dict) and x.get("name")]
-    return clean.get("options", []), new, notes, parse_novel(clean)
+    return clean.get("options", []), new, notes, {**parse_novel(clean), "transfers": clean.get("transfers") or []}

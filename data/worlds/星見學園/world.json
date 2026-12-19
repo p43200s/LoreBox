@@ -33,7 +33,6 @@
         "weather": {"晴": 1},
         "format": "第{year}學年・{month}{day_cn}（{season}）・{slot}{tick_text}"
     },
-    "trade": {"currency": "零用錢", "sell_ratio": 0.5},
     "dice": {"default": "2d6", "crit": "max", "fumble": "min", "show_chance": true},
     "sheet": {
         "desc": [

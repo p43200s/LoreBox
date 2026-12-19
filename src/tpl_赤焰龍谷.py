@@ -290,11 +290,7 @@
             'skills': {'劍術': 30, '鍛造': 85},
             'schedule': {'清晨': '黑鐵鍛造坊', '正午': '黑鐵鍛造坊', '黃昏': '橡木酒館', '深夜': '黑鐵鍛造坊'},
             'moves': ['戰錘重擊'],
-            'shop': [
-                {'item': '精鋼長劍', 'price': '35 - npc.信任 // 10', 'stock': 1},
-                {'item': '矮人圓盾', 'price': 30, 'stock': 1},
-                {'item': '治療藥水', 'price': 14, 'stock': 2},
-            ],
+            'inventory': {'精鋼長劍': 1, '矮人圓盾': 1, '治療藥水': 2},
             'on_give': [
                 {
                     'items': ['矮人烈酒'],
@@ -403,7 +399,7 @@
             },
             'attrs': {'武勇': 40, '魔導': 10, '魅力': 65},
             'schedule': {'default': '橡木酒館', '清晨': '村莊廣場'},
-            'shop': [{'item': '矮人烈酒', 'price': 6}, {'item': '治療藥水', 'price': 15, 'stock': 2}],
+            'inventory': {'矮人烈酒': 6, '治療藥水': 2},
             'agenda': {
                 'want': '讓酒館撐過這場龍災，順便把消息賣個好價錢',
                 'hide': '他年輕時和伊格尼斯交手過一次，是那支隊伍唯一活下來的人',
@@ -786,8 +782,7 @@
             },
             'attrs': {'武勇': 25, '魔導': 10, '魅力': 60},
             'schedule': {'default': '山腳營地'},
-            'inventory': {'金幣': 80},
-            'shop': [{'item': '治療藥水', 'price': 12, 'stock': 3}, {'item': '聖水', 'price': 18, 'stock': 1}],
+            'inventory': {'金幣': 80, '治療藥水': 3, '聖水': 1},
         },
         'scn_屠龍遠征__quests.json': [
             {
@@ -1125,7 +1120,6 @@
                     'ticks': 1,
                 },
             ],
-            'trade': {'currency': '金幣', 'sell_ratio': 0.5},
             'generate': {'character': True, 'item': True, 'location': True, 'quest': True},
             'combat': {
                 'mode': '龍巢決戰',

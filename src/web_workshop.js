@@ -1042,16 +1042,9 @@ const Editors = (() => {
           { key: "ticks", label: "耗時（刻）", type: "int", width: "70px" },
         ] },
 
-      { type: "section", label: "交易", tab: "rules", folded: !ctx.world.trade,
-        note: "人物身上的物品與商店在「角色」分頁的詳細資料（物品與商店）。有貨幣才能買賣；贈送、索取、偷竊不需要貨幣。" },
-      { key: "trade.currency", label: "貨幣", type: "select", options: () => ctx.items, empty: "（沒有貨幣：不能買賣）",
-        note: "一個物品，例如金幣（先到「物品」分頁新增）" },
-      { key: "trade.sell_ratio", label: "收購價比例", type: "value", expr: false, placeholder: "0.5",
-        note: "開店的人物收購東西時，價格是售價（沒賣這個物品時用物品的價值）的幾成，0～1" },
-      { key: "trade.steal_penalty", label: "偷竊失手時對主角的關係變化", type: "table",
-        note: "沒寫時每個數值關係值降低全距的 20%（沒有上下限時降 10）",
-        keyed: { label: "關係值", type: "select", options: sheetDefs(ctx, "relation").map(([id, sd]) => [id, sd.name || id]), scalar: true, width: "45%" },
-        columns: [{ key: "$value", label: "變化量（負數＝降低）", type: "value", expr: false }] },
+      { type: "section", label: "交給 AI 的部分", tab: "rules", note: "說書人寫完每一回合後，回合後整理照劇情提議變化，程式檢查後才套用（畫面會列出來，撤回回合時一起還原）。" },
+      { key: "ai.items", label: "物品換手上限", type: "int", placeholder: 10,
+        note: "劇情寫到付錢、買賣、收下、交出、偷走時，AI 提議雙方物品的增減，一筆最多幾個；0＝不讓 AI 動物品。要向人物買東西，人物要有「身上的物品」" },
 
       ...generateFields(ctx),
     ];
@@ -1076,14 +1069,10 @@ const Editors = (() => {
     { key: "use.consume", label: "用掉一個", type: "bool", default: true },
   ];
 
-  // 人物身上的物品、商店、收到東西時的反應
+  // 人物身上的物品、收到東西時的反應
   const tradeFields = (ctx) => [
     { key: "inventory", label: "身上的物品", type: "counts", options: () => ctx.items,
-      note: "運算式 npc.inv.<物品>；可以被索取、偷竊，死亡時留在原地供搜刮" },
-    { key: "shop", label: "商店", type: "table", note: "有商店的人物才會收購東西（收購價見世界設定的「交易」）",
-      columns: [{ key: "item", label: "物品", type: "select", options: () => ctx.items, width: "35%" },
-        { key: "price", label: "售價", type: "value", title: "沒寫時用物品的價值；可以寫運算式（npc 是店主），例如 35 - npc.信任 // 10" },
-        { key: "stock", label: "庫存", type: "int", width: "70px", title: "沒寫＝賣不完" }] },
+      note: "運算式 npc.inv.<物品>；商人要賣的東西也寫在這裡（劇情裡買下時 AI 提議換手，程式檢查數量）；死亡時留在原地供搜刮" },
     { key: "on_give", label: "收到東西時", type: "table", note: "依序檢查，第一個符合的生效（with_item 是收到的物品）",
       columns: [{ key: "items", label: "只限這些物品", type: "sub", width: "22%",
         summary: (r) => (r.items || []).join("、") || "任何物品",
@@ -1129,8 +1118,8 @@ const Editors = (() => {
     }
     out.push({ type: "section", label: "戰鬥", folded: !ctx.world.combat, note: "主角的招式在戰鬥模式中變成行動；同行者與敵人自動出招。" },
       ...combatFields(ctx));
-    out.push({ type: "section", label: "物品與商店", folded: !(ctx.items || []).length,
-      note: "身上的物品可以被索取、偷竊，死亡時留在原地；有商店才會買賣（需要世界設定「規則」的貨幣）。" }, ...tradeFields(ctx));
+    out.push({ type: "section", label: "身上的物品", folded: !(ctx.items || []).length,
+      note: "劇情寫到買賣、付錢、交出、偷走時，回合後整理會照劇情調整雙方的物品（程式檢查真的有才套用）；死亡時留在原地。" }, ...tradeFields(ctx));
     out.push({ type: "section", label: "行程", note: "「平時」是平常所在的地點，也可以依時段另外指定。當主角或同行時行程不生效。" },
       { key: "schedule", label: "所在地點", type: "table",
         keyed: { label: "時段", type: "select", options: [["default", "平時"], ...slots(ctx).map((s) => [s, s])],
@@ -1175,9 +1164,9 @@ const Editors = (() => {
       ...stat("attrs", "能力值").map((c) => ({ ...c, show: "attrs" })), ...stat("skills", "技能").map((c) => ({ ...c, show: "skills" })),
       ...stat("status", "狀態").map((c) => ({ ...c, show: "status" })),
       ...(ctx.world.combat ? [{ key: "$combat", label: "戰鬥", type: "sub", summary: (r) => combatText(ctx, r), schema: () => combatFields(ctx), show: "combat" }] : []),
-      { key: "$trade", label: "物品與商店", type: "sub", show: "basic", schema: () => tradeFields(ctx),
+      { key: "$trade", label: "身上的物品", type: "sub", show: "basic", schema: () => tradeFields(ctx),
         summary: (r) => summaryOf([has(r.inventory) && `物品 ${Object.keys(r.inventory).length}`,
-          Array.isArray(r.shop) && r.shop.length && `商店 ${r.shop.length}`, Array.isArray(r.on_give) && r.on_give.length && "收禮反應"]) },
+          Array.isArray(r.on_give) && r.on_give.length && "收禮反應"]) },
       { key: "desc", label: "描述", type: "sub", schema: () => desc, show: "basic",
         summary: (r) => { const n = desc.filter((f) => r.desc?.[f.key.split(".")[1]]).length; return n ? `${n}／${desc.length} 項` : "（未填）"; } },
       { key: "schedule", label: "行程", type: "sub", show: "basic", note: "「平時」是平常所在的地點，也可以依時段另外指定。當主角或同行時行程不生效。",
@@ -1367,7 +1356,7 @@ const Editors = (() => {
           { key: "id", label: "ID（選填）", width: "13%", placeholder: "從名稱產生", title: "空白時從名稱產生；改已經在用的 ID 請按「改 ID」，才會一起改用到它的地方" },
           { key: "desc", label: "描述", type: "textarea" },
           { key: "hidden", label: "不告訴說書人", type: "bool", width: "64px" },
-          { key: "value", label: "價值", type: "int", width: "64px", title: "商店沒寫售價時用它，收購價也從它算" },
+          { key: "value", label: "價值", type: "int", width: "64px", title: "參考價值：說書人寫買賣時參考" },
           { key: "$use", label: "使用", type: "sub", width: "12%", schema: () => useFields(),
             summary: (r) => (r.use ? summaryOf([has(r.use.effects) && "效果", r.use.fact && "事實", r.use.consume === false && "不消耗"]) : "（不能使用）") },
           ...(extra.length ? [{ key: "fields", label: "自訂欄位", type: "sub", width: "14%", schema: () => extra,
@@ -1382,7 +1371,7 @@ const Editors = (() => {
       { key: "id", label: "ID（選填）", placeholder: "空白時從名稱產生", note: "運算式用 inv.<ID> 讀取持有數量；同 ID 的劇本物品會取代世界物品" },
       { key: "desc", label: "描述", type: "textarea", rows: 2, ai: { kind: "item", pick: "desc" } },
       { key: "hidden", label: "不告訴說書人", type: "bool" },
-      { key: "value", label: "價值", type: "int", note: "商店沒寫售價時用它，收購價也從它算" },
+      { key: "value", label: "價值", type: "int", note: "參考價值：說書人寫買賣時參考，程式不結算價格" },
       ...useFields(),
       ...customFields(ctx, "item", "自訂欄位"),
     ],
@@ -1511,7 +1500,7 @@ const Editors = (() => {
       { key: "ticks", label: "耗時（刻）", type: "value", placeholder: ctx.world.default_action_ticks ?? 0, note: "和時段相加；兩個都空白時用世界預設" },
       { key: "requires", label: "可用條件", mono: true, placeholder: "例如 npc.好感 >= 15" },
       { key: "heavy", label: "重行動", type: "bool",
-        note: "會改變狀態的行動（例如邀請同行、買賣）：玩家打字時要明確寫出動作，否則先問「要執行嗎？」，避免只是聊到就觸發" },
+        note: "會改變狀態的行動（例如邀請同行、贈送）：玩家打字時要明確寫出動作，否則先問「要執行嗎？」，避免只是聊到就觸發" },
       { key: "words", label: "明確的動詞", type: "csv", placeholder: "例如：雇用, 招募",
         note: "重行動的玩家輸入要含這些詞之一才直接執行；沒寫時用行動名稱" },
       fx("cost", "代價（不論成敗）"),
@@ -2481,7 +2470,7 @@ const TABS = [
 ];
 // world.json 的哪些段落（表單的 section）在哪個分頁；驗證錯誤也依欄位路徑標到分頁上
 const WORLD_PART_OF = (fp) => /^calendar\b/.test(fp) ? "calendar" : /^factions\b/.test(fp) ? "factions"
-  : /^(dice|sheet|fields|modes|combat|trade)\b/.test(fp) ? "rules" : "world";
+  : /^(dice|sheet|fields|modes|combat|ai)\b/.test(fp) ? "rules" : "world";
 
 // 檔案（與驗證錯誤的欄位路徑）屬於哪個分頁
 function tabOf(file, fp = "") {

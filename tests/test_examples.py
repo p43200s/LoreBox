@@ -263,8 +263,8 @@ class ExampleWorldTests(unittest.TestCase):
                 self.assertTrue(v["ok"], (loc, v["errors"]))
                 # 0.12.0：刪除一個不是貨幣的物品並一併移除引用
                 scen = load_scenario(data, sid)
-                money = scen.trade["currency"]
-                item = next((i for i in sorted(it["id"] for it in scen.items) if i != money), None)
+                text = "".join(f.read_text(encoding="utf-8") for f in (data / "worlds" / wid).glob("*.json"))
+                item = next((i for i in sorted(it["id"] for it in scen.items) if f"inv.{i}" not in text), None)   # 運算式要手動改
                 if item:
                     ws_refs.remove(data, wid, "item", item, "strip", apply=True)
                     v = workshop.validate(data, wid)

@@ -564,7 +564,7 @@ class WebUITests(unittest.TestCase):
         self.no_errors(p)
 
     def test_4g_quests_trade_created(self):
-        """0.11.0：側欄的任務（接下委託）、人物選單的「交易…」視窗、本局新增的「新」標記與移除、詳細資訊的商店。"""
+        """0.11.0：側欄的任務（接下委託）、人物選單的「贈送…」視窗、本局新增的「新」標記與移除、詳細資訊的身上物品。"""
         api = self.srv.api
         g = "document.querySelector('#scr-game')"
         ready = f"{g}.querySelector('#player-name').textContent"
@@ -602,17 +602,18 @@ class WebUITests(unittest.TestCase):
         self.assertFalse(p.js(f"{g}.querySelector('[data-panel=\"created\"]').hidden"))
         self.assertIn("流浪詩人卡洛", p.js(f"{g}.querySelector('#created').textContent"))
         self.assertTrue(p.js(f"[...{g}.querySelectorAll('#col-right [data-ref$=\":{cid}\"]')].every(n => n.classList.contains('is-new'))"))
-        # 交易：巴林的選單有「交易…」，視窗分成購買、出售……
+        # 贈送（0.14.0 拿掉買賣）：巴林的選單有「贈送…」，視窗列出主角身上的東西
         p.click('#scr-game #npcs [data-ref="npc:巴林"]')
         p.wait(f"!{g}.querySelector('#menu-pop').hidden")
-        p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item')].find(b => b.textContent === '交易…').click()")
+        self.assertFalse(p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item')].some(b => b.textContent.startsWith('交易'))"))
+        p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item')].find(b => b.textContent.startsWith('贈送…')).click()")
         p.wait(f"{g}.querySelector('#dlg-trade').open", 5)
         body = p.js(f"{g}.querySelector('#dlg-trade').textContent")
+        self.assertIn("贈送給巴林", body)
         self.assertIn("金幣", body)
-        self.assertIn("出售", body)
         p.screenshot(SHOTS / "16_trade.png")
         p.js(f"{g}.querySelector('#dlg-trade').close()")
-        # 詳細資訊：巴林的商店
+        # 詳細資訊：巴林身上的東西
         p.click('#scr-game #npcs [data-ref="npc:巴林"]')
         p.wait(f"{g}.querySelector('#menu-pop .pop-item.extra')")
         p.js(f"[...{g}.querySelectorAll('#menu-pop .pop-item.extra')].find(b => b.textContent.startsWith('詳細資訊')).click()")

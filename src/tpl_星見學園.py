@@ -329,13 +329,7 @@
                 '秘密設定': '年輕時也在傳說之樹下告白過，結果被拒絕，所以特別想替學生們的戀愛加油。',
             },
             'schedule': {'上學日早上': '星見商店街', '放學後': '星見商店街', '夜晚': 'away'},
-            'inventory': {'零用錢': 3000},
-            'shop': [
-                {'item': '星空書籤', 'price': 300, 'stock': 3},
-                {'item': '手作可麗餅', 'price': 150},
-                {'item': '考前重點筆記', 'price': 500, 'stock': 2},
-                {'item': '海濱花束', 'price': 400, 'stock': 2},
-            ],
+            'inventory': {'零用錢': 3000, '星空書籤': 3, '手作可麗餅': 6, '考前重點筆記': 2, '海濱花束': 2},
         },
         'events.json': [
             {
@@ -700,7 +694,6 @@
                 'weather': {'晴': 1},
                 'format': '第{year}學年・{month}{day_cn}（{season}）・{slot}{tick_text}',
             },
-            'trade': {'currency': '零用錢', 'sell_ratio': 0.5},
             'dice': {'default': '2d6', 'crit': 'max', 'fumble': 'min', 'show_chance': True},
             'sheet': {
                 'desc': [

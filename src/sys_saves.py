@@ -22,7 +22,7 @@ MIN_SAVE_VERSION = 4   # 1.0 前改格式時不寫升級函式，直接停止支
 # 2 V0.7.0：每回合的狀態快照改存「和上一份快照的差異」（turns[i].state_diff，見 pack／unpack），
 #   檔案最上層加 summary（存檔清單用）與 game_id。快照內容不變，所以 1→2 不必轉換快照。
 # 3 V0.9.0：summaries 改成節的列表 sections 與合併摘要 digest（見 game_memory）；快照新增 quests、kills、abandons、
-#   accepts、drops、NPC 的 inv／stock、created、aliases、custom_card。不支援 2 以前的存檔。
+#   accepts、drops、NPC 的 inv、created、aliases、custom_card。不支援 2 以前的存檔。
 
 # 版本 N 升到 N+1 的函式（轉換一份狀態快照）；MIN_SAVE_VERSION 以前的版本不升級
 UPGRADES: dict[int, Callable[[Scenario, dict], None]] = {}
@@ -242,9 +242,9 @@ def reconcile(scen: Scenario, state: dict) -> list[str]:
                 h[k] = stat_init(sd)
         h.setdefault("alive", True)
     known = {it["id"] for it in scen.items}
-    for h in npcs.values():   # 身上的物品、商店庫存：刪掉的物品移除
+    for h in npcs.values():   # 身上的物品：刪掉的物品移除
         h["inv"] = {k: v for k, v in h.get("inv", {}).items() if k in known}
-        h["stock"] = {k: v for k, v in h.get("stock", {}).items() if k in known}
+        h.pop("stock", None)
     state["drops"] = {loc: {k: v for k, v in pile.items() if k in known}
                       for loc, pile in state.get("drops", {}).items() if loc in scen.locations}
     quests.reconcile(scen, state)

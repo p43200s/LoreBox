@@ -34,14 +34,14 @@ SCENARIO_PATHS = {"ending": ("endings",)}
 
 LOC_KEYS = ("where", "default", "location", "home", "at", "board")   # board：任務的布告欄（地點，或環境物）
 CHR_KEYS = ("from", "npc", "giver", "cast", "party", "about", "protagonist", "character", "with", "for")
-ITEM_KEYS = ("item", "items", "currency", "inventory", "shop", "with_item", "drops", "inv")
+ITEM_KEYS = ("item", "items", "inventory", "with_item", "drops", "inv")
 # 0.13.1：其他種類的欄位（值整個等於 ID）
 OTHER_KEYS = {"enemy": "enemy", "enter": "mode", "modes": "mode", "mode": "mode", "factions": "faction",
               "moves": "move", "move": "move", "hp": "status"}
-KEY_PARENTS = {**{k: "item" for k in ("with_item", "inventory", "items", "inv", "shop", "drops")},
+KEY_PARENTS = {**{k: "item" for k in ("with_item", "inventory", "items", "inv", "drops")},
                **{k: "character" for k in ("rel", "relations", "npcs")},
                "stances": "faction", "spawn": "enemy", "attrs": "attr", "skills": "skill", "status": "status",
-               "stats": "relation", "steal_penalty": "relation"}
+               "stats": "relation"}
 # 運算式：npcs.X／rel.X → 人物、inv.X → 物品、quests.X → 任務、status.X → 狀態、skills.X → 技能、player.X／self.X → 能力值；
 # 比較的另一邊是 location／here.id → 地點、npc.id → 人物、with_item → 物品、mode → 模式、….factions → 陣營
 ATTR_BASES = {"npcs": "character", "rel": "character", "relations": "character", "inv": "item", "quests": "quest",
@@ -532,8 +532,6 @@ def remove(data_dir: Path, world: str, kind: str, eid: str, mode: str, target: s
             _apply(wd, eid, target, {h["file"] for h in res["changes"]}, kind)
             if kind == "location":
                 _tidy_exits(wd)
-            if kind == "item":
-                _tidy_shops(wd, {h["file"] for h in res["changes"]})
         return res
     if mode != "strip":
         raise ws.WorkshopError(f"不支援的處理方式：{mode}")
@@ -571,34 +569,6 @@ def _tidy_exits(wd: Path) -> None:
         if len(keep) != len(data["exits"]):
             data["exits"] = keep
             ws.write_json(p, data)
-
-
-def _tidy_shops(wd: Path, files: set) -> None:
-    """改指向物品後：同一個商店裡同一種物品只留第一列。"""
-    def tidy(obj):
-        if isinstance(obj, dict):
-            for k, v in obj.items():
-                if k == "shop" and isinstance(v, list):
-                    seen, keep = set(), []
-                    for x in v:
-                        it = x.get("item") if isinstance(x, dict) else None
-                        if it is not None and it in seen:
-                            continue
-                        seen.add(it)
-                        keep.append(x)
-                    obj[k] = keep
-                else:
-                    tidy(v)
-        elif isinstance(obj, list):
-            for v in obj:
-                tidy(v)
-    for name in sorted(files):
-        data = ws._read_quiet(wd / name)
-        if data is not None:
-            before = repr(data)
-            tidy(data)
-            if repr(data) != before:
-                ws.write_json(wd / name, data)
 
 
 def _strip_top(data, eid, kind=None, fkind=None):

@@ -141,7 +141,6 @@
             "ticks": 1
         }
     ],
-    "trade": {"currency": "金幣", "sell_ratio": 0.5},
     "generate": {"character": true, "item": true, "location": true, "quest": true},
     "combat": {
         "mode": "龍巢決戰",

@@ -1,4 +1,4 @@
-"""NPC 持有物品、商店與交易、搜刮（game_trade），以及任務（game_quests）。不需要模型。"""
+"""NPC 持有物品、贈送、搜刮（game_trade）、AI 提議的物品轉移（game_transfer），以及任務（game_quests）。不需要模型。"""
 import json
 import os
 import random
@@ -9,9 +9,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 用 -I 執行
 import _paths  # noqa: E402
 import game_quests as quests  # noqa: E402
 import game_trade as trade  # noqa: E402
+import game_transfer as transfer  # noqa: E402
 from game_expr import evaluate  # noqa: E402
 from game_rules import apply_effects, find_action, option_name, resolve, target_options  # noqa: E402
-from game_scenario import default_dc, load_scenario  # noqa: E402
+from game_scenario import load_scenario  # noqa: E402
 from game_state import build_ctx, new_state, refresh_npc_locations  # noqa: E402
 
 SID = _paths.SID
@@ -31,28 +32,16 @@ def write(data, name: str, obj) -> None:
     (data / "worlds" / W / name).write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
 
 
-def setup_trade(data, ask=None, steal=None) -> None:
-    edit(data, "world.json", lambda w: w.update(trade={"currency": "金幣"}))
-    edit(data, "items.json", lambda items: [dict(it, value=40) if it["name"] == "寒冰卷軸" else it for it in items])
+def setup_trade(data) -> None:
     edit(data, "chr_巴林.json", lambda c: c.update(
-        inventory={"龍鱗礦石": 1},
-        shop=[{"item": "治療藥水", "price": 10, "stock": 2}, {"item": "聖水", "price": "5 * 2"}],
+        inventory={"龍鱗礦石": 1, "治療藥水": 2},
         on_give=[{"items": ["屠龍聖劍"], "effects": {"npc.信任": 30}, "fact": "{npc.name}感激地收下了聖劍"}]))
-    extra = []
-    if ask is not None:
-        extra.append({"name": "索取", "check": ask})
-    if steal is not None:
-        extra.append({"name": "偷竊", "check": steal})
-    if extra:
-        edit(data, "actions.json", lambda a: a + extra)
 
 
 class Base(unittest.TestCase):
-    ask = steal = None
-
     def setUp(self):
         self.data = _paths.copy_data(self)
-        setup_trade(self.data, self.ask, self.steal)
+        setup_trade(self.data)
         self.extra_setup()
         self.scen = load_scenario(self.data, SID)
         self.st = new_state(self.scen)
@@ -77,30 +66,9 @@ class Base(unittest.TestCase):
 
 
 class TradeTests(Base):
-    def test_buy(self):
-        self.assertIn("ware:巴林.治療藥水", self.opts("購買"))
-        self.assertEqual(option_name(self.scen, self.st, find_action(self.scen, self.st, "購買"), "ware:巴林.聖水"),
-                         "巴林的聖水（10 金幣）")   # 售價可以是運算式
-        r = self.act("購買", "ware:巴林.治療藥水")
-        self.assertEqual(self.st["inv"]["金幣"], 30)
-        self.assertEqual(self.st["inv"]["治療藥水"], 2)
-        self.assertEqual(self.st["npcs"]["巴林"]["stock"]["治療藥水"], 1)
-        self.assertTrue(any("買下了治療藥水" in f for f in r["facts"]))
-        self.act("購買", "ware:巴林.治療藥水")
-        self.assertNotIn("ware:巴林.治療藥水", self.opts("購買"))   # 賣完了
-        self.st["inv"]["金幣"] = 5
-        self.assertEqual(self.opts("購買"), [])                       # 買不起
-
-    def test_sell_only_to_shops(self):
-        self.st["inv"]["寒冰卷軸"] = 1
-        opts = self.opts("出售")
-        self.assertIn("offer:巴林.寒冰卷軸", opts)                    # value 40 × 0.5
-        self.assertNotIn("offer:巴林.金幣", opts)                     # 貨幣不能賣
-        self.assertFalse(any(o.startswith("offer:莉莉絲.") for o in opts))   # 沒開店的人不收
-        self.act("出售", "offer:巴林.寒冰卷軸")
-        self.assertEqual(self.st["inv"]["金幣"], 60)
-        self.assertNotIn("寒冰卷軸", self.st["inv"])
-        self.assertEqual(self.st["npcs"]["巴林"]["inv"]["寒冰卷軸"], 1)
+    def test_no_shop_builtins(self):
+        """0.14.0：拿掉購買、出售、索取、偷竊。"""
+        self.assertFalse({a.get("builtin") for a in self.scen.actions} & {"buy", "sell", "ask", "steal"})
 
     def test_give_and_on_give(self):
         self.st["inv"]["屠龍聖劍"] = 1
@@ -119,12 +87,7 @@ class TradeTests(Base):
         self.assertEqual(evaluate("npc.inv.龍鱗礦石", ctx), 1)
         self.assertEqual(evaluate("npcs.巴林.inv.聖水", ctx), 0)
         apply_effects(self.scen, self.st, ctx, {"npcs.巴林.inv.龍鱗礦石": -1, "npc.inv.聖水": 2}, self.rng, [], "測試")
-        self.assertEqual(self.st["npcs"]["巴林"]["inv"], {"聖水": 2})
-
-    def test_default_checks(self):
-        for b, chance in (("索取", 0.6), ("偷竊", 0.45)):
-            self.assertEqual(self.scen.action(b)["check"], {"dc": default_dc("2d6", chance)})
-        self.assertEqual(default_dc("2d6", 0.6), 7)
+        self.assertEqual(self.st["npcs"]["巴林"]["inv"], {"治療藥水": 2, "聖水": 2})
 
     def test_loot(self):
         self.assertEqual(self.opts("搜刮"), [])
@@ -137,32 +100,53 @@ class TradeTests(Base):
         self.assertEqual(self.opts("搜刮"), [])                       # 一次全拿
 
 
-class AskStealSuccessTests(Base):
-    ask, steal = SURE, SURE
+class TransferTests(Base):
+    """0.14.0：回合後整理提議的物品轉移，程式檢查後套用。"""
 
-    def test_ask_and_steal(self):
-        self.assertIn("ware:巴林.龍鱗礦石", self.opts("索取"))
-        self.act("索取", "ware:巴林.龍鱗礦石")
-        self.assertEqual(self.st["inv"]["龍鱗礦石"], 1)
-        self.st["npcs"]["巴林"]["inv"]["聖水"] = 1
+    def xfer(self, *rows):
+        return transfer.apply(self.scen, self.st, [dict(zip(("item", "qty", "from", "to"), r)) for r in rows])
+
+    def test_buy_with_two_rows(self):
+        gold = self.st["inv"]["金幣"]
+        done, rej = self.xfer(("金幣", 10, "player", "巴林"), ("治療藥水", 1, "巴林", "player"))
+        self.assertEqual(rej, [])
+        self.assertEqual(len(done), 2)
+        self.assertEqual(self.st["inv"]["金幣"], gold - 10)
+        self.assertEqual(self.st["npcs"]["巴林"]["inv"]["金幣"], 10)
+        self.assertEqual(self.st["npcs"]["巴林"]["inv"]["治療藥水"], 1)
+
+    def test_rejects(self):
+        gold = self.st["inv"]["金幣"]
+        done, rej = self.xfer(("金幣", gold + 1, "player", "巴林"),      # 錢不夠
+                              ("聖水", 1, "巴林", "player"),             # 對方沒有
+                              ("治療藥水", 1, "none", "player"),         # 不能憑空拿到
+                              ("治療藥水", 1, "伊格尼斯", "player"),     # 不在場
+                              ("治療藥水", 99, "巴林", "player"))        # 超過上限
+        self.assertEqual(done, [])
+        self.assertEqual(len(rej), 5)
+        self.assertEqual(self.st["inv"]["金幣"], gold)
+
+    def test_give_triggers_on_give_and_none(self):
+        self.st["inv"]["屠龍聖劍"] = 1
         before = self.rel("巴林")
-        r = self.act("偷竊", "ware:巴林.聖水")
-        self.assertEqual(self.st["inv"]["聖水"], 1)
-        self.assertEqual(self.rel("巴林"), before)
-        self.assertTrue(any("沒有察覺" in f for f in r["facts"]))
+        done, _ = self.xfer(("屠龍聖劍", 1, "player", "巴林"))
+        self.assertEqual(self.rel("巴林"), before + 30)
+        self.assertIn("感激", done[0]["text"])
+        done, _ = self.xfer(("金幣", 1, "player", "none"))                # 用掉、給無名的人
+        self.assertEqual(len(done), 1)
 
+    def test_disabled_and_holdings(self):
+        self.assertTrue(transfer.enabled(self.scen))
+        text = transfer.holdings_text(self.scen, self.st)
+        self.assertIn("巴林：", text)
+        self.assertIn("治療藥水×2", text)
+        self.scen.world["ai"] = {"items": 0}
+        self.assertFalse(transfer.enabled(self.scen))
 
-class AskStealFailureTests(Base):
-    ask, steal = NEVER, NEVER
-
-    def test_failures(self):
-        r = self.act("索取", "ware:巴林.龍鱗礦石")
-        self.assertTrue(any("拒絕" in f for f in r["facts"]))
-        before = self.rel("巴林")
-        r = self.act("偷竊", "ware:巴林.龍鱗礦石")
-        self.assertEqual(self.st["npcs"]["巴林"]["inv"]["龍鱗礦石"], 1)
-        self.assertEqual(self.rel("巴林"), max(-50, before - 30))    # 預設：全距 150 的 20%
-        self.assertTrue(any("當場發現" in f for f in r["facts"]))
+    def test_relay_block(self):
+        rows = transfer.parse_relay(self.scen, self.st, "主角 → 巴林：金幣×3\n巴林 → 主角：治療藥水\n亂寫的一行")
+        self.assertEqual(rows, [{"item": "金幣", "qty": 3, "from": "player", "to": "巴林"},
+                                {"item": "治療藥水", "qty": 1, "from": "巴林", "to": "player"}])
 
 
 class LootTableTests(Base):
@@ -291,19 +275,19 @@ class QuestValidationTests(unittest.TestCase):
         self.assertNotIn("壞任務", [q["id"] for q in scen.quests])
         self.assertTrue(any("壞任務" in n for n in scen.disabled))
 
-    def test_trade_format_errors(self):
+    def test_ai_and_inventory_errors(self):
         data = _paths.copy_data(self)
-        edit(data, "world.json", lambda w: w.update(trade={"currency": "鑽石", "sell_ratio": 2}))
-        edit(data, "chr_巴林.json", lambda c: c.update(shop=[{"item": "屠龍聖劍"}], inventory={"龍鱗": 1}))
+        edit(data, "world.json", lambda w: w.update(ai={"items": -1, "verdict": "yes", "foo": 1}))
+        edit(data, "chr_巴林.json", lambda c: c.update(inventory={"龍鱗": 1}))
         with self.assertRaises(ValueError) as cm:
             load_scenario(data, SID)
         err = str(cm.exception)
-        for msg in ("trade.currency：沒有物品「鑽石」", "sell_ratio", "也沒有 value", "inventory：沒有物品「龍鱗」"):
+        for msg in ("ai.items", "ai.verdict", "inventory：沒有物品「龍鱗」"):
             self.assertIn(msg, err)
 
 
 class SampleWorldContentTests(unittest.TestCase):
-    """範例世界本身的任務、商店、贈禮實際走一遍（不改世界）。"""
+    """範例世界本身的任務、贈禮實際走一遍（不改世界）。"""
 
     def setUp(self):
         self.scen = load_scenario(_paths.DATA, SID)
@@ -338,15 +322,10 @@ class SampleWorldContentTests(unittest.TestCase):
         self.assertTrue({o["id"]: o for o in quests.offers(self.scen, self.st)}["巴林的酒"]["accepting"])
         self.assertTrue({q["id"]: q for q in quests.visible(self.scen, self.st)}["巴林的酒"]["accepting"])
 
-    def test_forge_shop_and_drink_quest(self):
+    def test_forge_inventory_and_drink_quest(self):
         st, scen = self.st, self.scen
         self.go_forge()
-        buy = self.builtin("buy")
-        st["inv"]["金幣"] = 20
-        opts = target_options(scen, st, find_action(scen, st, buy))
-        self.assertIn("ware:巴林.治療藥水", opts)
-        self.assertNotIn("ware:巴林.精鋼長劍", opts)                              # 買不起的不列
-        self.assertEqual(trade.buy_price(scen, st, "巴林", scen.characters["巴林"]["shop"][0]), 34)
+        self.assertEqual(st["npcs"]["巴林"]["inv"].get("精鋼長劍"), 1)                # 0.14.0：商店改成身上的物品
         quests.accept(scen, st, "巴林的酒")
         st["inv"]["矮人烈酒"] = 2
         trust = st["rel"]["巴林"]["亞瑟"]["信任"]
@@ -357,15 +336,6 @@ class SampleWorldContentTests(unittest.TestCase):
         self.assertEqual(st["quests"]["巴林的酒"]["status"], "done")
         self.assertEqual(st["inv"]["治療藥水"], 2)
         self.assertTrue(res["facts"])
-
-    def test_buy_sword_when_trusted(self):
-        st, scen = self.st, self.scen
-        self.go_forge()
-        st["inv"]["金幣"] = 40
-        st["rel"]["巴林"]["亞瑟"]["信任"] = 50                                   # 熟客價 30
-        resolve(scen, st, self.builtin("buy"), "ware:巴林.精鋼長劍", self.rng)
-        self.assertEqual((st["inv"]["精鋼長劍"], st["inv"]["金幣"]), (1, 10))
-        self.assertNotIn("ware:巴林.精鋼長劍", target_options(scen, st, find_action(scen, st, self.builtin("buy"))))
 
     def test_lilith_gift_and_amulet(self):
         st, scen = self.st, self.scen

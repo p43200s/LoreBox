@@ -202,7 +202,7 @@
                 "factions": {"type": "array", "items": {"$ref": "#/$defs/faction"}},
                 "combat": {"$ref": "#/$defs/combat"},
                 "order": {"type": "object", "additionalProperties": false, "description": "工坊與開新局的排序（沒列到的照檔名排在後面）", "properties": {"characters": {"$ref": "#/$defs/ids"}, "scenarios": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}}},
-                "trade": {"$ref": "#/$defs/trade"},
+                "ai": {"$ref": "#/$defs/ai"},
                 "generate": {"$ref": "#/$defs/generate"},
                 "director": {"$ref": "#/$defs/director"}
             }
@@ -278,24 +278,13 @@
                 "next": {"type": "string", "description": "接下來會主動做什麼"}
             }
         },
-        "trade": {
+        "ai": {
             "type": "object",
             "additionalProperties": false,
-            "description": "交易設定",
+            "description": "交給 AI 的部分（回合後整理照劇情提議、程式檢查後套用）",
             "properties": {
-                "currency": {"$ref": "#/$defs/id", "description": "貨幣（一個物品，例如金幣）；沒寫時不能買賣"},
-                "sell_ratio": {"type": "number", "minimum": 0, "maximum": 1, "description": "開店的人物收購價是售價的幾成，預設 0.5"},
-                "steal_penalty": {"type": "object", "additionalProperties": {"type": "number"}, "description": "偷竊失手時對方對主角的關係值變化 {關係值: 變化量}；沒寫時每個數值關係值降低全距的 20%"}
-            }
-        },
-        "shop_entry": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["item"],
-            "properties": {
-                "item": {"$ref": "#/$defs/id"},
-                "price": {"type": ["number", "string"], "description": "售價（可寫運算式，npc 是店主）；沒寫時用物品的 value"},
-                "stock": {"type": "integer", "minimum": 0, "description": "庫存；沒寫＝賣不完"}
+                "items": {"type": "integer", "minimum": 0, "description": "劇情寫到東西換手時，AI 提議物品轉移，一筆最多幾個；預設 10，0＝不讓 AI 動物品"},
+                "verdict": {"type": "boolean", "description": "「其他」行動由 AI 裁定成敗（預設 true）"}
             }
         },
         "on_give": {
@@ -383,8 +372,7 @@
                 "summon": {"$ref": "#/$defs/summon"},
                 "moves": {"$ref": "#/$defs/ids", "description": "會的招式（id）"},
                 "on_defeat": {"enum": ["die", "flee", "captured"], "description": "戰敗時：die 死亡（預設）、flee 逃走、captured 被俘"},
-                "inventory": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}, "description": "身上的物品 {物品: 數量}（運算式 npc.inv.<物品>）；主角的會放進起始背包"},
-                "shop": {"type": "array", "items": {"$ref": "#/$defs/shop_entry"}, "description": "商店：開了店的人物也會收購"},
+                "inventory": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}, "description": "身上的物品 {物品: 數量}（運算式 npc.inv.<物品>）；商人要賣的東西也寫在這裡；主角的會放進起始背包"},
                 "on_give": {"type": "array", "items": {"$ref": "#/$defs/on_give"}, "description": "收到東西時（第一個符合的生效）"}
             }
         },
@@ -441,7 +429,7 @@
                 "name": {"$ref": "#/$defs/name"},
                 "hint": {"type": "string"},
                 "target": {"anyOf": [{"$ref": "#/$defs/target"}, {"type": "array", "items": {"$ref": "#/$defs/target"}}]},
-                "builtin": {"enum": ["look", "go", "take", "drop", "wait", "invite", "dismiss", "cover", "retreat", "buy", "sell", "give", "ask", "steal", "loot", "use", "other"], "description": "只有內建行動用"},
+                "builtin": {"enum": ["look", "go", "take", "drop", "wait", "invite", "dismiss", "cover", "retreat", "give", "loot", "use", "other"], "description": "只有內建行動用"},
                 "heavy": {"type": "boolean", "description": "會改變狀態的重行動：AI 判斷到時先請玩家確認"},
                 "words": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "判斷輸入是不是真的要做這件事的關鍵字（行動名稱之外）"},
                 "disabled": {"type": "boolean", "description": "拿掉同名的內建行動"},

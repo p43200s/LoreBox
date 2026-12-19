@@ -308,6 +308,29 @@ class GameNovelTests(unittest.TestCase):
         self.assertNotIn("director", g.turns[-1])
         self.assertEqual(g.state["director"]["quiet"], 0)
 
+    def test_aftermath_transfers(self):
+        """0.14.0：回合後整理提議東西換手 → 程式檢查後套用、記在回合上；沒通過的下一回合當更正告訴說書人；撤回一起還原。"""
+        g = Game(self.scen, FakeLLM(), self.cfg)
+        g.play("", lambda t: None, forced=self.look(g))
+        lily = next(c for c in g.state["npcs"] if g.state["npcs"][c]["name"] == "莉莉絲")
+        gold = g.state["inv"]["金幣"]
+        g.llm.replies = [{"transfers": [{"item": "金幣", "qty": 5, "from": "player", "to": lily},
+                                        {"item": "聖水", "qty": 1, "from": lily, "to": "player"}]}]
+        out = g.after_turn(suggest=False)
+        sch = g.llm.calls[-1]["schema"]["properties"]
+        self.assertIn("transfers", sch)
+        self.assertIn("【身上的東西】", g.llm.calls[-1]["msgs"][1]["content"])
+        self.assertEqual(g.state["inv"]["金幣"], gold - 5)
+        self.assertEqual(len(out["changes"]), 1)
+        self.assertEqual(g.turns[-1]["state"]["inv"]["金幣"], gold - 5)                 # 也寫進最新快照
+        self.assertTrue(g.turns[-1]["rejected"])                                          # 莉莉絲沒有聖水
+        g.play("", lambda t: None, forced=self.look(g))
+        prompt = "\n".join(m["content"] for m in g.llm.streamed[-1])
+        self.assertIn("沒有 1 個聖水", prompt)                                           # 更正
+        g.undo()
+        g.undo()
+        self.assertEqual(g.state["inv"]["金幣"], gold)
+
     def test_aftermath_hooks_agendas_and_undo(self):
         g = Game(self.scen, FakeLLM(), self.cfg)
         self.assertIn("seed", g.state["director"])

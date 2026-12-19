@@ -16,7 +16,7 @@ class ConfirmNeeded(Exception):
         super().__init__(f"要執行「{label}」嗎？")
         self.intent, self.label = intent, label
 
-HEAVY_BUILTINS = ("invite", "dismiss", "give", "steal", "buy", "sell", "take", "drop", "use", "loot")
+HEAVY_BUILTINS = ("invite", "dismiss", "give", "take", "drop", "use", "loot")
 
 
 def words_table() -> dict:

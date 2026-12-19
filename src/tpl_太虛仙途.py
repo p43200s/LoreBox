@@ -382,12 +382,7 @@
             'summon': {'when': 'npc.道誼 >= 20', 'deny_text': '{npc.name}正在閉關或雲遊四方，你們的交情尚不足以傳音相召。'},
             'moves': ['掌心雷'],
             'on_defeat': 'flee',
-            'inventory': {'下品靈石': 500},
-            'shop': [
-                {'item': '陳年靈釀', 'price': 35, 'stock': 3},
-                {'item': '冰心蓮', 'price': 45, 'stock': 1},
-                {'item': '築基丹', 'price': '320 - npc.道誼', 'stock': 1},
-            ],
+            'inventory': {'下品靈石': 500, '陳年靈釀': 3, '冰心蓮': 1, '築基丹': 1},
             'agenda': {
                 'want': '掌握各方勢力的把柄，讓拍賣樓在正魔之間左右逢源',
                 'hide': '她暗中替血煞魔教轉賣血祭用的材料',
@@ -586,12 +581,7 @@
             },
             'summon': {'when': 'npc.道誼 >= 20', 'deny_text': '{npc.name}正在閉關或雲遊四方，你們的交情尚不足以傳音相召。'},
             'moves': ['掌心雷', '青雲劍氣'],
-            'inventory': {'下品靈石': 60, '妖丹': 2},
-            'shop': [
-                {'item': '回氣丹', 'price': 12, 'stock': 4},
-                {'item': '紫猴花', 'price': '18 - npc.道誼 // 20', 'stock': 3},
-                {'item': '清心符', 'price': 25, 'stock': 2},
-            ],
+            'inventory': {'下品靈石': 60, '妖丹': 2, '回氣丹': 4, '紫猴花': 3, '清心符': 2},
             'on_give': [
                 {
                     'items': ['陳年靈釀'],
@@ -1172,7 +1162,6 @@
                 'weather': {'晴朗': 1, '血月異象': 0},
                 'format': '{era}{year}年・{month}{day_cn}（{season}）・{slot}{tick_text}',
             },
-            'trade': {'currency': '下品靈石', 'sell_ratio': 0.5},
             'dice': {'default': '2d6', 'crit': 'max', 'fumble': 'min', 'show_chance': True},
             'factions': [
                 {

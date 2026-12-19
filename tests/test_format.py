@@ -135,10 +135,7 @@ class LenientLoadTest(unittest.TestCase):
         text = "\n".join(scen.disabled)
         self.assertIn("物品「金幣」", text)
         self.assertIn("行動「喝酒請客」", text)
-        # world.json 引用到它的設定只停用那一部分：不能買賣（商店的人物照常）
-        self.assertIsNone(scen.trade["currency"])
         self.assertIn("巴林", scen.characters)
-        self.assertIn("trade.currency", text)
 
     def test_only_the_broken_exit_is_removed(self):
         edit(self.data, "loc_村莊廣場.json", lambda loc: loc["exits"].append({"to": "不存在的地方"}))
@@ -512,7 +509,7 @@ class GuideAndSchemaTest(unittest.TestCase):
                  "keyword": gs.KEYWORD_KEYS, "ending": gs.ENDING_KEYS, "mode": gs.MODE_KEYS, "stat": gs.STAT_KEYS,
                  "tag_option": gs.TAG_OPTION_KEYS, "text_field": gs.TEXT_FIELD_KEYS, "relation": gs.RELATION_KEYS,
                  "faction": gs.FACTION_KEYS, "combat": gs.COMBAT_KEYS, "move": gs.MOVE_KEYS, "enemy": gs.ENEMY_KEYS,
-                 "trade": gs.TRADE_KEYS, "shop_entry": gs.SHOP_KEYS, "on_give": gs.ON_GIVE_KEYS, "loot": gs.LOOT_KEYS,
+                 "ai": gs.AI_KEYS, "on_give": gs.ON_GIVE_KEYS, "loot": gs.LOOT_KEYS,
                  "quest": quests.QUEST_KEYS, "item_use": gs.USE_KEYS, "generate": create.KINDS,
                  "narration": gs.NARRATION_KEYS, "director": gs.DIRECTOR_KEYS, "skeleton": gs.SKELETON_KEYS,
                  "act": gs.ACT_KEYS, "twist": gs.TWIST_KEYS, "agenda": gs.AGENDA_KEYS,

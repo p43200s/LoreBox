@@ -217,13 +217,12 @@ class ServerTests(unittest.TestCase):
         give = next(a for a in st["actions"] if a["builtin"] == "give")
         self.assertTrue(all(t["ref"].startswith("offer:") for t in give["targets"]))
         self.assertIn("（給", give["targets"][0]["name"])
-        # 0.11.0：主角的錢、這裡留下的東西、人物的商店（售價、庫存）
-        self.assertEqual(st["player"]["money"]["name"], "金幣")
+        # 這裡留下的東西、人物身上的東西（0.14.0 拿掉了錢與商店）
+        self.assertNotIn("money", st["player"])
         self.assertEqual(st["drops"], [])
         c = self.api("/api/card?id=" + urllib.parse.quote("巴林"))
-        self.assertEqual([x["name"] for x in c["shop"]], ["精鋼長劍", "矮人圓盾", "治療藥水"])
-        self.assertTrue(all(isinstance(x["price"], int) for x in c["shop"]))
-        self.assertIsInstance(c["inv"], list)
+        self.assertNotIn("shop", c)
+        self.assertIn("精鋼長劍", [x["name"] for x in c["inv"]])
         # 0.13.0：路線圖只有去過的與相鄰的地點；這裡接得到的委託；這一局的說書人設定
         m = self.api("/api/map")
         here = st["location"]["id"]

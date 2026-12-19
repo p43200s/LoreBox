@@ -27,6 +27,7 @@ import game_quests as quests
 import game_rules as rules
 import game_skeleton as skeleton
 import game_suggest as sug
+import game_transfer as transfer
 import sys_appinfo as appinfo
 import sys_saves as saves
 from game_expr import ExprError, evaluate
@@ -286,7 +287,8 @@ class Game:
         if kind == "manual":   # 手動拋接沒有背景摘要：需要壓縮成新的一節時，請網頁版 AI 附上節摘要；伏筆每回合附上
             rng = mem.pending_chunk(len(self.turns), self.sections, self.mem_cfg)
             self.llm.extra = {**(mem.relay_section_request(rng, mem.section_chars(self.mem_cfg)) if rng else {}),
-                              "伏筆": hooks.RELAY_REQUEST}
+                              "伏筆": hooks.RELAY_REQUEST,
+                              **({"物品": transfer.RELAY_REQUEST} if transfer.enabled(self.scen) else {})}
         # 引號在串流時就轉成「」『』；正文和前 3 回合太像時自動重寫（溫度逐次調高），畫面清掉重播
         previous = [t.get("narration", "") for t in self.turns[-prose.LOOKBACK:]]
         attempt = 0
@@ -311,6 +313,8 @@ class Game:
                 record["_relay_section"] = {"range": list(rng), "text": self.llm.last_blocks["節摘要"]}
             if self.llm.last_blocks.get("伏筆"):
                 record["_relay_hooks"] = self.llm.last_blocks["伏筆"]
+            if self.llm.last_blocks.get("物品"):
+                record["_relay_items"] = self.llm.last_blocks["物品"]
         # 清掉亂碼與結尾問玩家的句子；寫到上限被截斷時收在最後一個完整的句子
         # （已經顯示的部分，畫面以 done 的正文為準）。結局也收，只是不截太多；手動拋接是使用者貼回來的完整回覆，只清不截。
         world = msgs[0]["content"] if msgs and msgs[0].get("role") == "system" else ""
@@ -374,7 +378,8 @@ class Game:
 
         foreshadow = foreshadow_text(scen, st, sug.pick_hints(scen, st))
         novel = novel_text(scen, st, record.get("director")) if self.novel else ("", "")
-        corrections = mem.corrections_of(self.sections)
+        prev = next((t for t in reversed(self.turns) if t is not record), {})
+        corrections = mem.corrections_of(self.sections) + list(prev.get("rejected") or [])
         last_said = last_said_text(self.turns, st, record["result"].get("target") or "")
 
         def build():
@@ -768,7 +773,7 @@ class Game:
         return bs
 
     def _aftermath(self, suggest: bool, count: int) -> dict:
-        out = {"suggestions": [], "created": [], "notes": []}
+        out = {"suggestions": [], "created": [], "notes": [], "changes": []}
         self.suggestions = []
         if self.state.get("ending") or len(self.turns) < 2:
             return out
@@ -779,7 +784,7 @@ class Game:
         hints = sug.pick_hints(self.scen, self.state) if suggest else []
         need = self._agenda_needed() if self.novel else None
         req = gen.build_aftermath_request(self.scen, self.state, self.turns[-1]["narration"], hints, suggest, count,
-                                          novel=need)
+                                          novel=need, transfers=self._want_transfers())
         if req is None:
             return out
         msgs, schema, options, menu = req
@@ -800,10 +805,29 @@ class Game:
             self.turns[-1]["created"] = out["created"]
         if need is not None:
             notes += self._apply_novel(report, any(c["kind"] == "character" for c in out["created"]))
+        out["changes"] = self._apply_changes(report)
         out["suggestions"], out["notes"] = self.suggestions, notes
         self.last_suggest_info = {"hints": hints, "seconds": round(self.llm.last_stats.get("seconds", 0), 2),
                                   "created": [c["name"] for c in out["created"]], "notes": notes}
         return out
+
+    def _want_transfers(self) -> bool:
+        """這一回合要不要請 AI 回報東西換手：世界開著，而且規則沒有動過物品（買賣類的自訂行動、贈送、撿起、搜刮
+        已經由程式結算，再請 AI 回報會重複）。"""
+        r = self.turns[-1].get("result") or {}
+        return transfer.enabled(self.scen) and not any(d.get("owner") in ("inv", "npc_inv") for d in r.get("deltas", []))
+
+    def _apply_changes(self, report: dict) -> list[str]:
+        """回合後整理提議的狀態變化（0.14.0）：物品轉移。記在最後一回合的 changes（畫面顯示）與 rejected
+        （沒通過檢查的，下一回合當作更正告訴說書人）；寫進目前狀態與最新快照，撤回這一回合時一起還原。"""
+        done, rejected = transfer.apply(self.scen, self.state, report.get("transfers"))
+        if not done and not rejected:
+            return []
+        rec = self.turns[-1]
+        rec["changes"] = rec.get("changes", []) + [d["text"] for d in done]
+        rec["rejected"] = rec.get("rejected", []) + rejected
+        self._commit()
+        return rec["changes"]
 
     def _agenda_needed(self) -> list[str]:
         """需要 AI 補動機的人物：人物卡沒寫、還沒補過，而且連續 2 回合以上在場（每回合最多 2 位）。"""
@@ -839,6 +863,9 @@ class Game:
         if text and self.novel:
             new, progress = hooks.parse_relay(text)
             self._apply_novel({"new_hook": new, "hook_progress": progress})
+        text = record.pop("_relay_items", None)
+        if text:
+            self._apply_changes({"transfers": transfer.parse_relay(self.scen, self.state, text)})
 
     # === 劇情建議 ===
 

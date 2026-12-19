@@ -62,10 +62,9 @@ def _holder(scen: Scenario, cid: str, card: dict) -> dict:
 
 
 def npc_entry(scen: Scenario, cid: str, card: dict) -> dict:
-    """NPC 的開局資料：人物卡的數值，加上身上的物品（inventory）與有限的商店庫存（shop 的 stock）。"""
+    """NPC 的開局資料：人物卡的數值，加上身上的物品（inventory）。"""
     return {**_holder(scen, cid, card), "location": "away",
-            "inv": {k: int(v) for k, v in (card.get("inventory") or {}).items() if int(v) > 0},
-            "stock": {s["item"]: s["stock"] for s in card.get("shop") or [] if "stock" in s}}
+            "inv": {k: int(v) for k, v in (card.get("inventory") or {}).items() if int(v) > 0}}
 
 
 def empty_legacy() -> dict:

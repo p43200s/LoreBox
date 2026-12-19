@@ -7,12 +7,12 @@ world／劇本的 items.json（劇本專屬的是 scn_<劇本>__items.json）：
 - name 必填、id 選填（從名稱產生）。劇本的 items.json 與世界的合併，同 id 時劇本的取代世界的。
 - desc 與 fields（world.json 的 fields.item 定義）會隨持有物品一起給說書人參考；hidden 為 true 的物品不告訴說書人。
 - use（選填）：{"effects", "fact", "consume"}，內建行動「使用」套用它（consume 沒寫或 true 時用掉一個）。
-- value（選填）是基本價格：商店沒寫售價時用它，開店的人物也照它（乘上收購成數）收購（見 game_trade）。
+- value（選填）是參考價值：說書人寫買賣時參考（0.14.0 拿掉了商店與貨幣，價格不由程式結算）。
 
 起始物品：劇本的 start.items，或 playable 項目的 items（指定主角專屬的起始物品）。
 運算式：inv.<物品id> 是持有數量（沒有時為 0）。效果：「inv.<物品id>」照一般數值規則加減，最少為 0。
 人物身上的物品（人物卡的 inventory）存在 state["npcs"][id]["inv"]：運算式 npc.inv.<物品>、npcs.<人物>.inv.<物品>，
-效果路徑相同（分組 npc_inv，不產生「得到了」的事實：交易的事實由 game_trade 寫）。
+效果路徑相同（分組 npc_inv，不產生「得到了」的事實：贈送的事實由 game_trade、AI 提議的轉移由 game_transfer 寫）。
 環境物撿起後變成物品、丟棄就是數量減少（都在 game_rules 的內建行動處理）；環境物的定義見 game_geo.py。
 """
 import re
@@ -154,7 +154,7 @@ def validate(scen: Scenario, errors: list[str]) -> None:
              + [(("ending", x.get("id")), f"結局「{x.get('name')}」", x) for x in scen.meta.get("endings", [])
                 if isinstance(x, dict)]
              + [(("quest", x["id"]), f"任務「{x['name']}」", x) for x in scen.quests]
-             + [(("character", c), f"人物「{c}」 的 on_give 與 shop", {k: card.get(k) for k in ("on_give", "shop")})
+             + [(("character", c), f"人物「{c}」 的 on_give", {k: card.get(k) for k in ("on_give",)})
                 for c, card in scen.characters.items()]
              + [(None, f"模式「{m.get('name')}」", m) for m in scen.modes.values()])
     for lid, loc in scen.locations.items():

@@ -10,6 +10,7 @@ import game_geo as geo
 import game_items as items
 import game_quests as quests
 import game_relations as relations
+import game_transfer as transfer
 from game_rules import (EXIT_ACTION_ID, available_actions, learned_skills, mode_name, option_name, parse_ref,
                         target_name, with_item_options)
 from game_scenario import NARRATION_DEFAULTS, Scenario, is_tag, narration_settings
@@ -580,6 +581,8 @@ def build_turn_message(scen: Scenario, state: dict, player_input: str, result: d
         + (f"【主角陣營】{pfac}\n" if pfac else "")
         + (f"【主角狀態】{ptiers}\n" if ptiers else "")
         + (f"【主角隨身物品】{held}\n" if (held := items.held_text(scen, state)) else "")
+        + (f"【在場人物身上的東西】{others}（買賣、交換照這些寫；價值是參考價）\n"
+           if transfer.enabled(scen) and (others := transfer.holdings_text(scen, state, with_player=False)) else "")
         + (f"【進行中的任務】{qs}\n" if (qs := quests.narrator_text(scen, state)) else "")
         + (f"\n【重要經歷（大事記）】\n{chronicle}\n" if chronicle else "")
         + (f"\n【相關設定】\n{lore}\n" if lore else "")

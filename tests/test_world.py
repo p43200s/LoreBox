@@ -116,10 +116,9 @@ def world_problems() -> list[str]:
     need(lambda: (_paths.DATA / "worlds" / _paths.WORLD / "scn_集結啟程__relations.json").is_file(),
          "有 scn_集結啟程__relations.json", "test_memory_workshop")
     # 交易、任務、贈禮、AI 新增（0.9.0）
-    need(lambda: s.trade["currency"] == "金幣" and [x["item"] for x in s.characters["巴林"]["shop"]]
-         == ["精鋼長劍", "矮人圓盾", "治療藥水"] and s.characters["巴林"]["shop"][0]["price"] == "35 - npc.信任 // 10"
+    need(lambda: s.characters["巴林"].get("inventory", {}).get("精鋼長劍") == 1
          and s.characters["巴林"]["on_give"][0]["items"] == ["矮人烈酒"],
-         "貨幣是金幣；巴林賣精鋼長劍（35－信任//10）、矮人圓盾、治療藥水，收到矮人烈酒加信任",
+         "巴林身上有精鋼長劍，收到矮人烈酒加信任",
          "test_trade_quests SampleWorldContentTests")
     need(lambda: [q["id"] for q in s.quests][:3] == ["集結勇士", "巴林的酒", "龍鱗之劍"]
          and s.quests[1].get("start") is False and s.quests[1].get("giver") == "巴林" and s.quests[2].get("hidden"),

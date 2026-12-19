@@ -6,7 +6,7 @@
     "self"（自己）、"here"（目前地點）、"npc:<id>"（在場人物）、"absent:<id>"（不在場人物）、
     "item:<id>"（背包物品）、"object:<id>"（環境物）、"exit:<id>"（可前往的地點）、"skill:<id>"（已會的技能）、
     "foe:<範本>#<n>"（戰鬥中的雜兵，見 game_combat.py）、
-    "ware:<人物>.<物品>"（人物身上或店裡的東西）、"offer:<人物>.<物品>"（要賣給或交給人物的東西，見 game_trade.py）
+    "offer:<人物>.<物品>"（要交給人物的東西，見 game_trade.py）
 """
 import random
 
@@ -1347,7 +1347,7 @@ def _resolve(scen: Scenario, state: dict, action_id: str, target: str | None, rn
             items.use_item(scen, state, rid, ctx, rng, deltas, facts)
         else:
             facts.append(f"{state['player']['name']}沒能順利使用{target_name(scen, state, target)}")
-    if npc_target and action.get("builtin") not in ("look", "steal", "dismiss"):   # 任務的「和人物交談」
+    if npc_target and action.get("builtin") not in ("look", "dismiss"):   # 任務的「和人物交談」
         quests.note_talk(state, npc_target)
     apply_effects(scen, state, ctx, block.get("effects", {}), rng, deltas, where)
     grow_skill(scen, state, action, target, check["outcome"] if check else None, ctx, rng, deltas)

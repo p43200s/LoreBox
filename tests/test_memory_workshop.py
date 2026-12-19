@@ -255,7 +255,7 @@ class WorkshopTests(unittest.TestCase):
         import ws_refs
         names = lambda: [x.get("id") or x.get("name") for x in workshop.read(self.data, W, "items.json")["data"]]
         res = ws_refs.remove(self.data, W, "item", "精鋼長劍", "strip")
-        self.assertTrue(any(h["file"] == "chr_巴林.json" and h.get("drop") for h in res["changes"]), res["changes"])
+        self.assertTrue(any(h["file"] == "chr_巴林.json" for h in res["changes"]), res["changes"])
         self.assertFalse(any(h["file"] == "items.json" for h in res["changes"]))   # 自己的那一筆不算引用
         ws_refs.remove(self.data, W, "item", "精鋼長劍", "strip", apply=True)
         self.assertNotIn("精鋼長劍", names())

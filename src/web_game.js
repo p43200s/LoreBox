@@ -140,8 +140,9 @@ function openMenu(ref, anchor) {
       }
     }
     const cid = cardId(ref);
-    if (ref.startsWith("npc:") && tradeOptions(cid).length) {   // 交易：買賣、贈送、索取、偷竊（選一項就是這回合的行動）
-      item(turnItems, "交易…", "", "看看對方賣什麼、身上有什麼，或把東西賣給、送給對方（選一項就當作這一回合的行動）", !ready,
+    if (ref.startsWith("npc:") && tradeOptions(cid).length) {   // 贈送：選一件身上的東西（選了就是這回合的行動）
+      const give = tradeOptions(cid)[0].a;
+      item(turnItems, "贈送…" + costText(give), "", "把身上的東西送給、交給或還給對方（選一件就當作這一回合的行動）", !ready,
         () => { closeMenu(); openTrade(cid); });
     }
     const other = view.actions.find((a) => a.builtin === "other" && a.targets.some((x) => x.ref === ref));
@@ -295,9 +296,10 @@ function renderDrops(v) {
     + "（點地點名稱「搜刮」）" : "";
 }
 
-const TRADE_KINDS = [["buy", "購買"], ["sell", "出售"], ["give", "贈送"], ["ask", "索取"], ["steal", "偷竊"]];
+// 0.14.0 拿掉買賣、索取、偷竊（東西換手改由說書人寫、回合後整理提議、程式檢查後套用），只剩贈送
+const TRADE_KINDS = [["give", "贈送"]];
 
-// 交易行動的對象 ware:<人物>.<物品>／offer:<人物>.<物品>：屬於這個人物的選項
+// 贈送的對象 offer:<人物>.<物品>：屬於這個人物的選項
 function tradeOptions(cid) {
   const out = [];
   for (const [b, label] of TRADE_KINDS) {
@@ -311,9 +313,7 @@ function tradeOptions(cid) {
 function openTrade(cid) {
   const n = view.npcs.find((x) => x.id === cid);
   const groups = tradeOptions(cid);
-  $("#trade-title").replaceChildren(`交易：${n ? n.name : cid}`, " ", LB.info("選一項就當作這一回合的行動送出。"));
-  const m = view.player.money;
-  $("#trade-money").textContent = m ? `你身上有 ${m.count} ${m.name}。` : "這個世界沒有貨幣，只能贈送、索取或偷竊。";
+  $("#trade-title").replaceChildren(`贈送給${n ? n.name : cid}`, " ", LB.info("選一件就當作這一回合的行動送出。買賣、付錢、討要直接打字，說書人寫完後程式會照劇情調整雙方的物品。"));
   const ready = ["ready", "offline"].includes(view.engine.state) && !busy && !view.ending;
   $("#trade-body").replaceChildren(...(groups.length ? groups.map(({ a, label, targets }) => {
     const sec = el("section", "trade-sec");
@@ -331,7 +331,7 @@ function openTrade(cid) {
     }
     sec.append(list);
     return sec;
-  }) : [el("p", "small", "現在沒有可以交易的東西。")]));
+  }) : [el("p", "small", "身上沒有可以送的東西。")]));
   $("#dlg-trade").showModal();
 }
 
@@ -925,6 +925,13 @@ function renderNews(node, list) {
   node.textContent = list?.length ? "新登場：" + list.map((c) => c.name).join("、") : "";
 }
 
+// 回合後整理照劇情套用的變化（0.14.0）：物品換手、敘事數值；沒通過檢查的提議另列
+function renderChanges(node, t) {
+  const ch = t.changes || [], rej = t.rejected || [];
+  node.hidden = !ch.length && !rej.length;
+  node.replaceChildren(...ch.map((c) => el("div", null, "◆ " + c)), ...rej.map((r) => el("div", "rejected", "✕ " + r)));
+}
+
 // 全知視角的幕後場景（0.13.0）：正文下方，不寫進正文
 function renderBackstage(node, bs) {
   node.hidden = !bs?.text;
@@ -940,9 +947,10 @@ function turnNode(t, prev) {
   const narr = el("div", "narration");
   const back = el("div", "backstage");
   const news = el("div", "news small");
+  const changes = el("div", "changes small");
   const debug = el("div");
-  div.append(verdict, narr, back, news, debug);
-  div._parts = { sep, verdict, narr, back, news, debug };
+  div.append(verdict, narr, back, news, changes, debug);
+  div._parts = { sep, verdict, narr, back, news, changes, debug };
   div._prevAt = prev || null;
   div._turn = t;
   fillTurn(div, t, false);
@@ -957,6 +965,7 @@ function fillTurn(div, t, link) {
   renderNarration(div._parts.narr, t.narration || "", link);
   renderBackstage(div._parts.back, t.backstage);
   renderNews(div._parts.news, t.created);
+  renderChanges(div._parts.changes, t);
   renderDebug(div._parts.debug, t);
 }
 
@@ -1499,6 +1508,11 @@ async function runStream(path, body, div) {
         case "created":
           renderNews(div._parts.news, ev.items);
           break;
+        case "changes":
+          div._turn.changes = ev.turn.changes;
+          div._turn.rejected = ev.turn.rejected;
+          renderChanges(div._parts.changes, div._turn);
+          break;
         case "relay":
           showRelay(ev);
           $("#status-msg").textContent = "等待貼回網頁版 AI 的回應…";
@@ -1882,10 +1896,7 @@ function renderCard() {
   if (c.items) secs.push(cardSection("隨身物品", "items", ownedGrid(c.items, (i) => i.value > 0, "inv.", "物品")));
   if (c.inv?.length) secs.push(cardSection("身上的東西", "npcinv",
     [el("div", "small", c.inv.map((i) => i.name + (i.count > 1 ? `×${i.count}` : "")).join("、"))],
-    "看得到的物品（藏起來的不列）。可以從人物的選單「交易…」索取或偷竊。"));
-  if (c.shop?.length) secs.push(cardSection("商店", "shop",
-    [el("div", "small", c.shop.map((i) => `${i.name} ${i.price}` + (i.stock != null ? `（剩 ${i.stock}）` : "")).join("、"))],
-    "售價（沒有寫剩幾件的賣不完）。在場時從人物的選單「交易…」購買或出售。"));
+    "看得到的物品（藏起來的不列）。向對方買、討要時直接打字，說書人寫完後程式會照劇情調整雙方的物品。"));
   for (const r of c.rel || []) {
     const nodes = [statGrid(r.stats, `rel.${r.from}.${r.to}.`)];
     if (editing) {
