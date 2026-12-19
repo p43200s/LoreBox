@@ -13,7 +13,7 @@
 >   - **Dialog**：`web_app.js` 的 `dialogHead(dlg)`（`decorate` 時把第一個 h2／h3 包進 `.dlg-head` 並加 ✕）；底部按鈕放 `.btns` 或 `.dlg-btns`（靠右）。按鈕只用 `mini`、一般、`primary`、`link`。
 > - **Myriad 功能**：`game_worldgen`（`generate_card`、`generate_world`→草稿、`world_files(tpl, draft)`→檔案）；`ws_templates.create_from_files`；世界卡 `ws_workshop.export_world_card`／`import_world`（`.json` 走 `_read_world_card`，共用 `_install_world`）；`game_cards.write_card`／`card_of_character`。API：`/api/ai_world`、`/api/generate {kind: "card"}`、`/api/workshop/ai_world`、`/api/workshop/export_card`、`export_world {format: "card"}`。前端 `aiWorld`／`fillWorldDraft`、`aiCharacter`／`cardPreview`、`exportCharacterCard`。
 > - **模型清單**：`default_models_catalog.py` 24 款（12 組一般／無審核），`sys_config.PRESETS[].models` 前兩個是該檔次的首選。檔名都用 HF API `/api/models/<repo>/tree/main` 確認過；分割檔（`-00001-of-0000N`）下載器不支援，不要放進清單。
-> - **測試**：400 項單元與伺服器 API＋離線腳本＋20 項瀏覽器測試全過。0.14.0 沒跑實機 `tool_playtest --judge`（本機模型未載入時無法跑），試玩前可補跑。
+> - **測試**：400 項單元與伺服器 API＋離線腳本＋20 項瀏覽器測試全過。E2B 實機 `tool_playtest --judge` 在 `_logs\playtest\20261219_130303_0.14.0`：評審平均 赤焰龍谷 3.06／太虛仙途 2.69／星見學園 2.31（0.13.0：3.31／2.75／2.56，只跑一次）；赤焰龍谷反問 31%（0.13.0 17%）；「其他」的 AI 裁定 E2B 只回答成功或無需判定，從未判失敗。`tool_playtest` 的紀錄沒有記 adjust／transfers，要評估得補記。
 > **之前的最後更新**：2026-12-19（**0.13.1 試玩回饋修正版完成，只提交在本機、還沒推上 GitHub**（推送要先問使用者；0.13.0 也還沒推）：git `0.13.1-1`～`0.13.1-3`，內容見 CHANGELOG [0.13.1]。**下一步：等使用者試玩 0.13.1**；`intent_cases.json` 的新案例還沒用真實模型跑 `tool_intent_eval`）  
 > **0.13.1 的實作重點**（2026-12-19）：
 > - **格式**：`faction_categories`／陣營 `category` 刪除（`game_relations.stance_detail` 照清單順序 `(i, j, s)` 取第一組）；`game_scenario.PERSONS = ("third", "second", "first")`；新狀態 `met`（`game_state.mark_met`，開局與每回合 `resolve` 後加入在場人物；reconcile、debug_state 都認得）。
