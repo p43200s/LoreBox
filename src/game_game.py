@@ -25,6 +25,7 @@ import game_memory as mem
 import game_plans as plans
 import game_prose as prose
 import game_quests as quests
+import game_relations as relations
 import game_rules as rules
 import game_skeleton as skeleton
 import game_suggest as sug
@@ -488,9 +489,10 @@ class Game:
                 (self.legacy_dir / removed["legacy"]).unlink(missing_ok=True)
             except OSError:
                 pass
-        overrides = self.state.get("overrides")   # 玩家改的人物卡文字屬於這一局的設定，不跟著撤回
-        self.state = copy.deepcopy(self._snapshot())
-        self.state["overrides"] = overrides
+        overrides = self.state.get("overrides")   # 玩家改的文字（人物卡、物品、地點、任務）屬於這一局的設定，不跟著撤回
+        st = copy.deepcopy(self._snapshot())
+        st["overrides"] = overrides
+        self.state = st   # setter 會重新疊上 overrides 的文字
         redo = self.redo_stack
         self._commit()   # （會清空重做紀錄：先留著，再把這一步加回去）
         with self._mem_lock:
@@ -508,8 +510,9 @@ class Game:
         rec = step["turn"]
         overrides = self.state.get("overrides")
         self.turns.append(rec)
-        self.state = copy.deepcopy(rec["state"])
-        self.state["overrides"] = overrides
+        st = copy.deepcopy(rec["state"])
+        st["overrides"] = overrides
+        self.state = st
         rec["state"]["overrides"] = copy.deepcopy(overrides)
         with self._mem_lock:
             self.sections, self.digest = step["sections"], step["digest"]
@@ -1067,7 +1070,9 @@ class Game:
                          for h in st.get("hooks", [])],
                "director": {k: v for k, v in (st.get("director") or {}).items() if k != "seed"},
                "agendas": dict(st.get("agendas", {})), "met": list(st.get("met", [])),
-               "plans": {c: dict(p) for c, p in st.get("plans", {}).items()}}
+               "plans": {c: dict(p) for c, p in st.get("plans", {}).items()},
+               "strangers": {c: relations.display_name(scen, st, c) for c in st["npcs"]
+                             if not relations.is_known(scen, st, c)}}
         if rec:
             r = rec["result"]
             out.update(input=rec["input"], intent=rec["intent"], action=r["action_name"], target=r["target_name"],

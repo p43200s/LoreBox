@@ -27,6 +27,9 @@ state = {
     "legacy": {"ending", "flags", "summary", "chapter"},  # 上一章的傳承（沒有時是空的），運算式讀 legacy.ending、legacy.flags；
                                                 # summary（大事記）與 chapter（上一章名稱）放進說書人的系統 Prompt
     "overrides": {"cards": {"<id>": {"brief", "desc"}}},  # 玩家改過的人物卡文字（Game 另存一份，撤回、讀檔後蓋回來）
+                                                # 0.15.0 再加 "items"／"locations"／"quests": {"<id>": {"name", "desc"}}（game_create.sync 疊上）
+    "known": ["<人物id>"],                      # 另外認識的人（0.15.0；和主角有關係的本來就算認識，見 game_relations.is_known）
+    "epithets": {"<人物id>": "蒙面人"},          # 不認識的人的稱呼（回合後整理時 AI 取的；沒有時用程式備用稱呼）
     # 小說系統（0.13.0）：
     "visited": ["<地點id>"],                    # 去過的地點（路線圖只畫這些和它們的鄰居）
     "met": ["<人物id>"],                        # 碰過面的人物（關係圖只畫這些和與主角有關係的，0.13.1）
@@ -131,6 +134,7 @@ def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", lega
         "hooks": [], "director": {"quiet": 0, "last_event": 0, "recent": []},
         "skeleton": copy.deepcopy(scen.meta["skeleton"]) if isinstance(scen.meta.get("skeleton"), dict) else None,
         "act": 1, "agendas": {}, "plans": {},
+        "known": [], "epithets": {},   # 認識與稱呼（0.15.0，game_relations）
         "narration": {},   # 玩家在這一局改的說書設定（preset、view、backstage；見 narration_settings）
     }
     if legacy:
@@ -247,7 +251,8 @@ def clock(scen: Scenario, state: dict) -> dict:
             "slot_skies": [SKIES.get(s, "") for s in scen.slot_skies],   # 每個時段的天色（CSS 的 sky-<key>；空字串＝不上色）
             "tick": state["time"].get("tick", 0), "ticks": cal.ticks, "tick_unit": cal.tick_unit,
             "weekday": cal.weekday(state["time"]["day"]), "holiday": (cal.holiday(state["time"]["day"]) or {}).get("name", ""),
-            "rest": cal.is_rest(state["time"]["day"]), "text": time_text(scen, state)}
+            "rest": cal.is_rest(state["time"]["day"]), "text": time_text(scen, state),
+            "clock": cal.clock_fields(slot, state["time"].get("tick", 0))["clock"]}   # "07:40"（0.15.0；沒有時刻是 ""）
 
 
 def update_ages(scen: Scenario, state: dict) -> list[str]:
@@ -348,6 +353,13 @@ def day_kind(scen: Scenario, day: int) -> dict:
     h = cal.holiday(day)
     return {"weekday": cal.weekday(day), "weekday_no": cal.weekday_no(day) if cal.week else -1,
             "holiday": h["name"] if h else "", "rest": cal.is_rest(day)}
+
+
+def clock_expr(scen: Scenario, state: dict) -> dict:
+    """運算式的 time.hour／minute／clock（0.15.0）：clock 是 740 這樣的整數（7:40），方便寫 time.clock >= 800。
+    世界的時段沒有開始時刻時都是 -1。"""
+    c = scen.calendar.clock(state["time"]["slot"], state["time"].get("tick", 0))
+    return {"hour": c[0], "minute": c[1], "clock": c[0] * 100 + c[1]} if c else {"hour": -1, "minute": -1, "clock": -1}
 
 
 def season_info(scen: Scenario, state: dict) -> dict:
@@ -553,7 +565,8 @@ def build_ctx(scen: Scenario, state: dict, target: str | None = None, new_day: b
                  "slot_name": slot_name(scen, state), "new_day": new_day, "crossed": list(crossed or []),
                  "year": date["year"], "month": date["month_no"], "month_name": date["month"],
                  "date": date["date"], "day_of_year": date["day_of_year"],
-                 "season": scen.calendar.season(state["time"]["day"]), **day_kind(scen, state["time"]["day"])},
+                 "season": scen.calendar.season(state["time"]["day"]), **day_kind(scen, state["time"]["day"]),
+                 **clock_expr(scen, state)},
         "weather": current_weather(scen, state),
         "with_item": with_item or "",
         "location": loc_id,

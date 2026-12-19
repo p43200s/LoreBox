@@ -135,7 +135,23 @@ class WorkshopTests(unittest.TestCase):
         workshop.write(self.data, W, "world.json", w)
         self.assertIn("沒有人物「沒有這個人」", str(workshop.validate(self.data, W)))
         with self.assertRaises(workshop.WorkshopError):
-            workshop.set_order(self.data, W, "locations", [])
+            workshop.set_order(self.data, W, "items", [])
+        # 0.15.0：地點也能排序；刪除地點時一併移除；改 ID 時排序裡的 id 跟著改
+        locs = lambda: [x["id"] for x in next(w for w in workshop.tree(self.data) if w["id"] == W)["locations"]]  # noqa: E731
+        w["order"]["characters"].remove("沒有這個人")
+        workshop.write(self.data, W, "world.json", w)
+        lb = locs()
+        workshop.set_order(self.data, W, "locations", [lb[-1], lb[0]])
+        self.assertEqual(locs(), [lb[-1], lb[0], *lb[1:-1]])
+        self.assertEqual(list(load_scenario(self.data, f"{W}.集結啟程").locations)[0], lb[-1])
+        import ws_refs
+        ws_refs.rename(self.data, W, "location", lb[-1], "改名地點", apply=True)
+        self.assertEqual(workshop.read(self.data, W, "world.json")["data"]["order"]["locations"][0], "改名地點")
+        rel = workshop.create(self.data, W, "location", "空地")
+        workshop.set_order(self.data, W, "locations", ["空地", *locs()])
+        workshop.delete(self.data, W, rel)
+        self.assertNotIn("空地", workshop.read(self.data, W, "world.json")["data"]["order"]["locations"])
+        self.assertTrue(workshop.validate(self.data, W)["ok"])
 
     def test_validate_play_effect(self):
         """0.11.0：驗證錯誤標出遊玩時的影響：單一項目的錯誤＝停用那一項，世界設定的錯誤＝劇本不能開始。"""

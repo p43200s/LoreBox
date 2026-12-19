@@ -112,7 +112,7 @@ WORLD_KEYS = ("name", "description", "setting", "narration", "calendar", "dice",
 # 人物卡寫了 schedule.ai 的人）
 AI_KEYS = ("items", "verdict", "schedule")
 AI_DEFAULTS = {"items": 10, "verdict": True, "schedule": False}
-ORDER_KEYS = ("characters", "scenarios")   # world.json 的 order：工坊與開新局的排序（沒列到的照檔名排在後面）
+ORDER_KEYS = ("characters", "locations", "scenarios")   # world.json 的 order：工坊與開新局的排序（沒列到的照檔名排在後面）
 CALENDAR_KEYS = ("time_slots", "ticks", "tick_unit", "era", "days_per_year", "months", "seasons", "weather", "format",
                  "week", "week_start", "holidays")
 # 時段的天色（畫面替時段格子上色用；由創作者決定哪個時段是凌晨還是晚上）。值是 CSS 的 sky-<key>
@@ -121,12 +121,18 @@ SKIES = {"深夜": "night", "黎明": "dawn", "早晨": "morning", "白天": "da
 
 
 def slot_entry(s) -> tuple[str, str]:
-    """時段清單的一項 → (名稱, 天色)。寫成 "名稱" 或 ["名稱", "天色"]（天色可以是空字串＝不上色）。"""
+    """時段清單的一項 → (名稱, 天色)。寫成 "名稱"、["名稱", "天色"] 或 ["名稱", "天色", "HH:MM"]
+    （天色可以是空字串＝不上色；第三格是開始時刻，見 slot_start）。"""
     if isinstance(s, str):
         return s, ""
-    if isinstance(s, list) and len(s) == 2 and all(isinstance(x, str) for x in s):
+    if isinstance(s, list) and len(s) in (2, 3) and all(isinstance(x, str) for x in s):
         return s[0], s[1]
     return "", ""
+
+
+def slot_start(s) -> str:
+    """時段的開始時刻（0.15.0，["名稱", "天色", "07:00"] 的第三格）；沒寫時是空字串。"""
+    return s[2] if isinstance(s, list) and len(s) == 3 and isinstance(s[2], str) else ""
 SCENARIO_KEYS = ("name", "description", "opening", "cast", "playable", "start", "endings", "dice",
                  "narration", "default_action_time", "default_action_ticks", "continues", "inherit", "skeleton")
 START_KEYS = ("location", "year", "month", "date", "day_of_year", "day", "slot", "tick", "items", "flags", "party")
@@ -753,6 +759,8 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool, stric
     locations = r.read_entities(wroot, "location", None)
     for lid, loc in r.read_entities(wroot, "location", sub).items():
         locations[lid] = {**locations.get(lid, {}), **loc}
+    lorder = (world.get("order") or {}).get("locations") if isinstance(world.get("order"), dict) else None
+    locations = {lid: locations[lid] for lid in ordered(locations, lorder)}   # 0.15.0：地點也照 order 排
     for lid, loc in locations.items():
         if "objects" in loc:
             assign_ids(loc["objects"], f"地點「{lid}」的 objects", errors)
@@ -766,6 +774,7 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool, stric
     slot_list = (cal or {}).get("time_slots") if isinstance((cal or {}).get("time_slots"), list) else []
     meta["time_slots"] = [slot_entry(s)[0] for s in slot_list]
     meta["slot_skies"] = [slot_entry(s)[1] for s in slot_list]
+    meta["slot_starts"] = [slot_start(s) for s in slot_list]
     meta.update({k: v for k, v in sc.items() if k != "narration"})
     if isinstance(sc.get("narration"), dict):
         meta["scenario_narration"] = sc["narration"]
@@ -1231,19 +1240,21 @@ def _check_order(scen: Scenario, e: list[str]) -> None:
     if o is None:
         return
     if not isinstance(o, dict):
-        e.append("world.json 的 order（排序）必須是物件 {\"characters\": [人物 id…], \"scenarios\": [劇本 id…]}")
+        e.append("world.json 的 order（排序）必須是物件 {\"characters\": [人物 id…], \"locations\": [地點 id…], \"scenarios\": [劇本 id…]}")
         return
     check_keys(o, ORDER_KEYS, "world.json 的 order", e)
     infos = [classify_file(p.name) for p in scen.root.glob("*.json")]
     known = {"characters": {i["id"] for i in infos if i and i["kind"] == "character"},
+             "locations": {i["id"] for i in infos if i and i["kind"] == "location"},
              "scenarios": {i["scenario"] for i in infos if i and i["kind"] == "scenario"}}
+    label = {"characters": "人物", "locations": "地點", "scenarios": "劇本"}
     for k in ORDER_KEYS:
         v = o.get(k, [])
         if not (isinstance(v, list) and all(isinstance(x, str) for x in v)) or len(set(v)) != len(v):
             e.append(f"world.json 的 order.{k} 必須是不重複的 id 清單")
             continue
         if bad := [x for x in v if x not in known[k]]:
-            e.append(f"world.json 的 order.{k}：沒有{'人物' if k == 'characters' else '劇本'}「{'、'.join(bad)}」")
+            e.append(f"world.json 的 order.{k}：沒有{label[k]}「{'、'.join(bad)}」")
 
 
 def _check_world(scen: Scenario, e: list[str]) -> None:
@@ -1272,6 +1283,8 @@ def _check_world(scen: Scenario, e: list[str]) -> None:
             if sky and sky not in SKIES:
                 e.append(f"world.json calendar.time_slots：時段「{name}」的天色「{sky}」不是可用的天色"
                          f"（可用：{'、'.join(SKIES)}，或留空不上色）")
+        from game_chrono import check_starts   # 開始時刻（0.15.0）
+        check_starts([slot_start(x) for x in slots], names, e)
     for k in ("default_action_time", "default_action_ticks"):
         if k in w and not (isinstance(w[k], int) and not isinstance(w[k], bool) and w[k] >= 0):
             e.append(f"world.json {k} 必須是非負整數")

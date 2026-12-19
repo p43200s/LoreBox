@@ -64,6 +64,8 @@ def _value_kind(path: list, fkind) -> str | None:
     """JSON 值整個等於 ID 時，依所在欄位推斷種類。fkind 是檔案的種類（classify_file）。"""
     keys = _str_keys(path)
     key = keys[-1] if keys else None
+    if fkind == "world" and len(keys) == 2 and keys[0] == "order":   # world.json 的排序（0.15.0 加了地點）
+        return {"characters": "character", "locations": "location", "scenarios": "scenario"}.get(key)
     if "schedule" in keys:
         return "location"
     if key == "to":

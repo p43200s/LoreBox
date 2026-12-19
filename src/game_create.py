@@ -85,7 +85,12 @@ def find(state: dict, eid: str) -> dict | None:
 def sync(scen: Scenario, state: dict) -> None:
     """把 state["created"] 疊到記憶體裡的 Scenario（先拿掉上一次疊上去的）。世界檔不動。"""
     applied = scen.__dict__.setdefault("_created_applied", {"characters": [], "items": [], "quests": [],
-                                                             "locations": [], "exits": [], "objects": []})
+                                                             "locations": [], "exits": [], "objects": [], "text": []})
+    for obj, key, old in reversed(applied["text"]):   # 先還原玩家改過的世界文字（0.15.0）
+        if old is _MISSING:
+            obj.pop(key, None)
+        else:
+            obj[key] = old
     for cid in applied["characters"]:
         scen.characters.pop(cid, None)
     for lid in applied["locations"]:
@@ -135,6 +140,37 @@ def sync(scen: Scenario, state: dict) -> None:
     if custom:
         scen.characters[CUSTOM_ID] = copy.deepcopy(custom)
         applied["characters"].append(CUSTOM_ID)
+    _apply_text_overrides(scen, state, applied["text"])
+
+
+_MISSING = object()
+TEXT_EDIT_KEYS = ("name", "desc")   # 玩家在遊戲中能改的文字（物品、地點、任務；0.15.0）
+EDIT_KINDS = ("item", "location", "quest")
+
+
+def edit_target(scen: Scenario, kind: str, eid: str) -> dict | None:
+    """物品、地點、任務在記憶體 Scenario 裡的那一份定義（玩家改文字時改的就是它）。"""
+    if kind == "item":
+        return next((it for it in scen.items if it["id"] == eid), None)
+    if kind == "location":
+        return scen.meta["locations"].get(eid)
+    if kind == "quest":
+        return next((q for q in scen.quests if q["id"] == eid), None)
+    return None
+
+
+def _apply_text_overrides(scen: Scenario, state: dict, log: list) -> None:
+    """state["overrides"] 的 items／locations／quests（玩家改的名稱與描述）疊到 Scenario；log 記原值，下次 sync 還原。"""
+    ov = state.get("overrides") or {}
+    for kind in EDIT_KINDS:
+        for eid, vals in (ov.get(kind + "s") or {}).items():
+            obj = edit_target(scen, kind, eid)
+            if obj is None or not isinstance(vals, dict):
+                continue
+            for k in TEXT_EDIT_KEYS:
+                if isinstance(vals.get(k), str) and vals[k].strip():
+                    log.append((obj, k, obj.get(k, _MISSING)))
+                    obj[k] = vals[k]
 
 
 # === 建立 ===
@@ -218,6 +254,81 @@ def create_entity(scen: Scenario, state: dict, kind: str, fields: dict) -> dict:
     elif kind == "quest":
         state.setdefault("quests", {})[eid] = quests._entry("pending")
     return {"id": eid, "kind": kind, "name": name, "fact": entry["fact"]}
+
+
+PLAYER_KINDS = ("character", "item", "location")
+
+
+def add_by_player(scen: Scenario, state: dict, kind: str, fields: dict, card: dict | None = None) -> dict:
+    """玩家在遊戲中新增人物、物品、地點（0.15.0）。和 AI 新增事物走同一套（ID 前綴 ai_、另存新世界、移除），
+    但不受世界的開關與數量上限限制，而且一開始就算互動過、檢查過（節檢查不會刪）。
+    人物：fields 是 {name, gender, age, brief, desc, where: "here"|"away"}，或給 card（人物卡內容，例如 AI 生成或匯入的）；
+    人物卡經 game_cards.prepare 檢查，數值超出範圍或格式不對時丟出 CreateError。玩家新增的人物直接算認識。
+    物品：{name, desc, count}，放進主角背包。地點：{name, desc, indoor}，和目前所在的地點相連。"""
+    import game_cards as cards
+    if kind not in PLAYER_KINDS:
+        raise CreateError(f"不能新增「{kind}」")
+    if not isinstance(fields, dict):
+        raise CreateError("欄位必須是物件")
+    src = card if isinstance(card, dict) else fields
+    name = _text(src, "name", NAME_MAX, required=True)
+    if name in _all_names(scen):
+        raise CreateError(f"已經有叫「{name}」的人物、物品、地點或任務")
+    eid = _new_id(scen, name, state)
+    here = state["location"]
+    entry = {"id": eid, "kind": kind, "place": here, "touched": True, "reviewed": True, "turn": state["turn"],
+             "origin": "player"}
+    where = scen.locations[here]["name"]
+    if kind == "character":
+        raw = card if isinstance(card, dict) else {k: fields[k] for k in ("name", "gender", "age", "brief", "desc")
+                                                     if k in fields and fields[k] not in ("", None)}
+        try:
+            d = cards.prepare(scen, {k: v for k, v in raw.items() if k in cards.CARD_KEYS})
+        except ValueError as e:
+            raise CreateError(str(e).replace("自創主角", "新人物")) from e
+        d["name"] = name
+        _clamp_stats(scen, d)
+        away = fields.get("where") == "away"
+        d["schedule"] = {"default": "away" if away else here}
+        entry["def"] = d
+        entry["fact"] = f"{name}" + ("（不在場）" if away else f"出現在{where}")
+    elif kind == "item":
+        count = fields.get("count", 1)
+        if not (isinstance(count, int) and not isinstance(count, bool) and 1 <= count <= 999):
+            raise CreateError("數量必須是 1～999 的整數")
+        entry["def"] = {"id": eid, "name": name, "desc": _text(fields, "desc")}
+        entry["archetype"] = "雜物"
+        entry["count"] = count
+        entry["fact"] = f"主角身上有{name}（{entry['def']['desc']}）" if entry["def"]["desc"] else f"主角身上有{name}"
+    else:
+        entry.update(_make_location(scen, state, settings(scen, "location"), eid, name, fields))
+    entries(state).append(entry)
+    sync(scen, state)
+    if kind == "character":
+        state["npcs"][eid] = npc_entry(scen, eid, scen.characters[eid])
+        if eid not in state.setdefault("known", []):
+            state["known"].append(eid)
+        from game_state import refresh_npc_locations
+        refresh_npc_locations(scen, state)
+    elif kind == "item":
+        inv = state.setdefault("inv", {})
+        inv[eid] = inv.get(eid, 0) + entry["count"]
+    return {"id": eid, "kind": kind, "name": name, "fact": entry["fact"]}
+
+
+def _clamp_stats(scen: Scenario, card: dict) -> None:
+    """人物卡的能力值、技能、數值型狀態夾在定義的範圍內（範圍是運算式時不處理，執行時再夾）。"""
+    from game_scenario import is_tag
+    for g in ("attrs", "skills", "status"):
+        for sid, v in list((card.get(g) or {}).items()):
+            sd = scen.stat_def(g, sid)
+            if sd is None or is_tag(sd) or not isinstance(v, int):
+                continue
+            lo, hi = sd.get("min"), sd.get("max")
+            if isinstance(lo, int) and v < lo:
+                card[g][sid] = lo
+            elif isinstance(hi, int) and v > hi:
+                card[g][sid] = hi
 
 
 def _make_character(scen, state, s, eid, name, fields) -> dict:

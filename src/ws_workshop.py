@@ -136,14 +136,14 @@ def _entities(wd: Path, kind: str, scenario: str | None) -> list[dict]:
                 pairs = [(str(o.get("id") or make_id(o.get("name") or "")), str(o.get("name") or o.get("id") or "")) for o in objs]
                 item["objects"] = [[i, n or i] for i, n in pairs if i]
             out.append(item)
-    if kind == "character":   # 人物照 world.json 的 order.characters（地點照檔名）
+    if kind in ("character", "location"):   # 照 world.json 的 order.characters／order.locations（0.15.0）
         by_id = {x["id"]: x for x in out}
-        out = [by_id[i] for i in ordered(by_id, world_order(wd, "characters"))]
+        out = [by_id[i] for i in ordered(by_id, world_order(wd, kind + "s"))]
     return out
 
 
 def set_order(data_dir: Path, world: str, kind: str, ids) -> None:
-    """把人物或劇本的排序寫進 world.json 的 order（kind：characters／scenarios）。"""
+    """把人物、地點或劇本的排序寫進 world.json 的 order（kind：characters／locations／scenarios）。"""
     if kind not in ORDER_KEYS or not (isinstance(ids, list) and all(isinstance(x, str) for x in ids)):
         raise WorkshopError("排序資料格式錯誤")
     p = world_dir(data_dir, world) / "world.json"
@@ -302,9 +302,10 @@ def delete(data_dir: Path, world: str, rel: str) -> None:
     if not p.is_file():
         raise WorkshopError(f"找不到檔案：{rel}")
     appinfo.remove_file(p)
-    if info["kind"] == "character" and not (world_dir(data_dir, world) / file_name("character", None, info["id"])).exists() \
-            and not any(world_dir(data_dir, world).glob(f"scn_*__chr_{info['id']}.json")):
-        _drop_from_order(data_dir, world, "characters", info["id"])
+    k = info["kind"]
+    if k in ("character", "location") and not (world_dir(data_dir, world) / file_name(k, None, info["id"])).exists() \
+            and not any(world_dir(data_dir, world).glob(f"scn_*__{'chr' if k == 'character' else 'loc'}_{info['id']}.json")):
+        _drop_from_order(data_dir, world, k + "s", info["id"])
 
 
 def files_of_scenario(data_dir: Path, world: str, sid: str) -> list[Path]:

@@ -265,6 +265,14 @@ def reconcile(scen: Scenario, state: dict) -> list[str]:
                                        if s in scen.time_slots and (x in locs or x == "away")}}
                       for k, v in state.get("plans", {}).items() if k in npcs and isinstance(v, dict)}
     state["met"] = [c for c in state.get("met", []) if c in state["npcs"]]
+    state["known"] = [c for c in state.get("known", []) if c in state["npcs"]]   # 認識與稱呼（0.15.0）
+    state["epithets"] = {c: v for c, v in (state.get("epithets") or {}).items() if c in state["npcs"] and isinstance(v, str)}
+    ov = state.setdefault("overrides", {})   # 玩家改的文字：已經不存在的對象拿掉
+    ov.setdefault("cards", {})
+    for key, ids in (("items", {it["id"] for it in scen.items}), ("locations", set(locs)),
+                     ("quests", {q["id"] for q in scen.quests})):
+        if key in ov:
+            ov[key] = {k: v for k, v in ov[key].items() if k in ids and isinstance(v, dict)}
     for k, v in (("hooks", []), ("director", {"quiet": 0, "last_event": 0, "recent": []}), ("skeleton", None), ("act", 1),
                  ("narration", {})):
         state.setdefault(k, v)

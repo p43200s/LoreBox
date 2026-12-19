@@ -3,7 +3,9 @@
 world.json：
 "calendar": {
     "time_slots": [["清晨", "黎明"], ...],   必填：一天的時段，每項是 [名稱, 天色]（或只寫名稱）；
-                                         天色見 game_scenario.SKIES，畫面依此替時段格子上色
+                                         天色見 game_scenario.SKIES，畫面依此替時段格子上色。
+                                         0.15.0：可再加第三格開始時刻 ["早晨", "早晨", "06:00"]（要嘛全寫、
+                                         要嘛全不寫），刻度平均分配到下一個時段開始之前，換算成幾點幾分
     "ticks": 8,                          選填：每個時段的小刻度數（0～999，預設 0＝不分刻度）
     "tick_unit": "刻",                   選填：小刻度的單位名稱（預設「刻」）
     "era": "永寧",                       選填：紀元名稱
@@ -35,13 +37,15 @@ ticks 為 0 時內部當作每個時段 1 刻（per_slot＝1），畫面不顯�
 人物卡的 age 是開場年齡；birthday 選填，可寫 [月, 日] 或一年中的第幾天。沒寫生日的人在每年第一天長一歲。
 
 格式可用的欄位：{era} {year} {year_cn} {month}（月名）{month_no} {date} {day_cn}（初五）{day_of_year} {n}（故事第幾天）
+{clock}（07:40）{hour} {minute}（時段有開始時刻才有，否則是空字串）
 {season}（季節名稱，沒有季節時是空字串）{weekday}（星期，沒有 week 時是空字串）{holiday}（假日名稱，不是假日時是空字串）{slot} {tick} {tick_cn} {tick_unit} {tick_text}（「三刻」；不分刻度或第 0 刻時是空字串）
 """
 from dataclasses import dataclass, field
 
 CN_DIGITS = "〇一二三四五六七八九"
 FIELDS = ("era", "year", "year_cn", "month", "month_no", "date", "day_cn", "day_of_year", "n", "season", "weekday",
-          "holiday", "slot", "tick", "tick_cn", "tick_unit", "tick_text")
+          "holiday", "slot", "tick", "tick_cn", "tick_unit", "tick_text", "clock", "hour", "minute")
+DAY_MINUTES = 24 * 60
 MAX_TICKS = 999
 MONTH_KEYS = ("name", "days", "season", "weather")
 SEASON_KEYS = ("desc", "weather")
@@ -96,6 +100,38 @@ def _weights(w) -> dict[str, float] | None:
     out = {k: float(v) for k, v in w.items()
            if isinstance(k, str) and k.strip() and isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0}
     return out if any(out.values()) else None
+
+
+def parse_hhmm(v) -> int | None:
+    """ "07:40" → 460（一天中的第幾分鐘）；格式不對時是 None。"""
+    if not isinstance(v, str):
+        return None
+    parts = v.strip().split(":")
+    if len(parts) != 2 or not all(x.isdigit() for x in parts):
+        return None
+    h, m = int(parts[0]), int(parts[1])
+    return h * 60 + m if 0 <= h < 24 and 0 <= m < 60 else None
+
+
+def check_starts(starts: list[str], names: list[str], errors: list[str]) -> None:
+    """時段的開始時刻（0.15.0）：要嘛全不寫，要嘛每個時段都寫 HH:MM，照時段順序遞增（可以跨一次午夜）。"""
+    if not any(starts):
+        return
+    where = "world.json calendar.time_slots"
+    if not all(starts):
+        errors.append(f"{where}：開始時刻要每個時段都寫，或全部不寫（沒寫的：{'、'.join(n for n, x in zip(names, starts) if not x)}）")
+        return
+    mins = [parse_hhmm(x) for x in starts]
+    bad = [n for n, m in zip(names, mins) if m is None]
+    if bad:
+        errors.append(f"{where}：時段「{'、'.join(bad)}」的開始時刻要寫成 HH:MM（例如 07:30）")
+        return
+    if len(set(mins)) != len(mins):
+        errors.append(f"{where}：開始時刻不能重複")
+        return
+    drops = sum(1 for a, b in zip(mins, mins[1:]) if b < a)
+    if drops > 1 or (drops == 1 and mins[-1] > mins[0]):
+        errors.append(f"{where}：開始時刻要照時段順序遞增（最多跨過一次午夜，例如 18:00、21:00、00:00、03:00）")
 
 
 def check_weights(w, where: str, errors: list[str]) -> None:
@@ -167,6 +203,8 @@ class Calendar:
     week: list[dict] = field(default_factory=list)           # [{"name", "rest"}]；空串列＝不分星期
     week_start: int = 0                                      # start_day 那天是 week 的第幾天
     holidays: list[dict] = field(default_factory=list)       # [{"name", "doy", "rest", "desc"}]（doy：一年中第幾天）
+    slot_names: list[str] = field(default_factory=list)      # 時段名稱（text() 用名稱找開始時刻）
+    starts: list[int] = field(default_factory=list)          # 每個時段的開始時刻（一天中的第幾分鐘）；空串列＝沒有時刻
 
     @property
     def per_slot(self) -> int:
@@ -193,6 +231,10 @@ class Calendar:
                 for w in cal.get("week") or [] if isinstance(w, dict)] if isinstance(cal.get("week"), list) else []
         ws = cal.get("week_start", 0)
         ws = ws if _is_int(ws) and week and 0 <= ws < len(week) else 0
+        raw = cal.get("time_slots") if isinstance(cal.get("time_slots"), list) else []
+        names = [x if isinstance(x, str) else str(x[0]) if isinstance(x, list) and x else "" for x in raw]
+        starts = [parse_hhmm(x[2]) if isinstance(x, list) and len(x) == 3 else None for x in raw]
+        starts = starts if starts and all(m is not None for m in starts) else []
         dated = "year" in start
         year = int(start.get("year", 0))
         if months and "month" in start:
@@ -205,7 +247,8 @@ class Calendar:
                    year * dpy + doy - 1, int(start.get("day", 1)),
                    slots=len(cal.get("time_slots") or []) or 1, ticks=ticks, tick_unit=str(cal.get("tick_unit", "刻")),
                    seasons=seasons, weather=_weights(cal.get("weather")),
-                   week=week, week_start=ws, holidays=_holidays(cal.get("holidays"), months))
+                   week=week, week_start=ws, holidays=_holidays(cal.get("holidays"), months),
+                   slot_names=names, starts=starts)
 
     # --- 時間的直線換算 ---
 
@@ -227,6 +270,23 @@ class Calendar:
         scaled = raw * max(mult, 0)
         whole = int(scaled)
         return max(1, whole + (1 if scaled > whole else 0))
+
+    def clock(self, slot: int, tick: int = 0) -> tuple[int, int] | None:
+        """時段＋刻度 → (時, 分)（0.15.0）：本時段的開始時刻，加上刻度平均分配到下一個時段開始之前的時間。
+        沒有開始時刻時是 None。"""
+        if not self.starts or not 0 <= slot < len(self.starts):
+            return None
+        begin = self.starts[slot]
+        span = (self.starts[(slot + 1) % len(self.starts)] - begin) % DAY_MINUTES or DAY_MINUTES
+        m = (begin + (span * tick // self.per_slot if self.ticks else 0)) % DAY_MINUTES
+        return divmod(m, 60)
+
+    def clock_fields(self, slot: int, tick: int = 0) -> dict:
+        """格式與運算式用的時刻欄位：clock（"07:40"）、hour、minute；沒有時刻時都是空字串。"""
+        c = self.clock(slot, tick)
+        if c is None:
+            return {"clock": "", "hour": "", "minute": ""}
+        return {"clock": f"{c[0]:02d}:{c[1]:02d}", "hour": c[0], "minute": c[1]}
 
     def tick_text(self, tick: int) -> str:
         if not self.ticks or not tick:
@@ -314,7 +374,8 @@ class Calendar:
         values = {**d, "era": self.era, "year_cn": cn_number(d["year"]), "day_cn": cn_day(d["date"]),
                   "n": day, "season": self.season(day), "weekday": self.weekday(day),
                   "holiday": (self.holiday(day) or {}).get("name", ""), "slot": slot, "tick": tick, "tick_cn": cn_number(tick), "tick_unit": self.tick_unit,
-                  "tick_text": self.tick_text(tick)}
+                  "tick_text": self.tick_text(tick),
+                  **self.clock_fields(self.slot_names.index(slot) if slot in self.slot_names else -1, tick)}
         return self.fmt.format(**values)
 
     # --- 年齡 ---
@@ -426,10 +487,6 @@ class Calendar:
                 errors.append(f"{where} 的 desc：季節說明必須是文字")
             if "weather" in s:
                 check_weights(s["weather"], f"{where} 的 weather", errors)
-        used = {m.get("season") for m in cal.get("months") or [] if isinstance(m, dict)}
-        for name in seasons:
-            if name.strip() and name not in used:
-                errors.append(f"world.json calendar.seasons 的 {name}：沒有任何月份屬於這個季節")
 
     def _validate_week(self, cal: dict, errors: list[str]) -> None:
         week = cal.get("week")

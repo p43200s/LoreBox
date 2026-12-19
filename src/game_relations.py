@@ -238,6 +238,67 @@ def name_of(state: dict, cid: str) -> str:
     return state["npcs"][cid]["name"]
 
 
+# === 認識與稱呼（0.15.0） ===
+# 主角和一個人「沒有關係」（雙方向的關係都是預設值、沒有標籤）時還不認識他：畫面與說書人用稱呼代替名字。
+# 稱呼依序是 state["epithets"]（回合後整理時 AI 依外貌取的）→ 程式依性別與年齡組的備用稱呼。
+# state["known"] 是另外認識的人：回合後整理判定主角得知了名字、玩家手動標記、玩家自己新增的人物。
+
+ALIAS_MAX = 8
+
+
+def _plain(scen: Scenario, rel: dict | None) -> bool:
+    """關係是預設值（沒存、或數值都等於預設且沒有標籤）。"""
+    if rel is None:
+        return True
+    base = defaults(scen)
+    return not rel.get(TAGS) and all(rel.get(k, v) == v for k, v in base.items())
+
+
+def is_known(scen: Scenario, state: dict, cid: str) -> bool:
+    pid = state["player"]["id"]
+    if cid == pid or cid in state.get("known", []):
+        return True
+    stored = state.get("rel", {})
+    return not (_plain(scen, stored.get(cid, {}).get(pid)) and _plain(scen, stored.get(pid, {}).get(cid)))
+
+
+def fallback_alias(scen: Scenario, state: dict, cid: str) -> str:
+    """程式的備用稱呼：依性別與年齡組成「年輕女子」「中年男子」「少年」，資料不夠時是「陌生人」。"""
+    card = scen.characters.get(cid) or {}
+    g = str(card.get("gender") or "")
+    sex = "女" if "女" in g or g.lower() in ("f", "female") else "男" if "男" in g or g.lower() in ("m", "male") else ""
+    age = (state["npcs"].get(cid) or {}).get("age", card.get("age"))
+    if not isinstance(age, int) or isinstance(age, bool):
+        return {"女": "陌生女子", "男": "陌生男子"}.get(sex, "陌生人")
+    if age < 13:
+        return {"女": "小女孩", "男": "小男孩"}.get(sex, "孩子")
+    if age < 18:
+        return {"女": "少女", "男": "少年"}.get(sex, "少年")
+    if age < 30:
+        return {"女": "年輕女子", "男": "年輕男子"}.get(sex, "年輕人")
+    if age < 55:
+        return {"女": "中年女子", "男": "中年男子"}.get(sex, "陌生人")
+    return {"女": "老婦人", "男": "老人"}.get(sex, "老人")
+
+
+def alias_of(scen: Scenario, state: dict, cid: str) -> str:
+    return (state.get("epithets") or {}).get(cid) or fallback_alias(scen, state, cid)
+
+
+def display_name(scen: Scenario, state: dict, cid: str) -> str:
+    """畫面與說書人用的名字：認識的人是真名，不認識的是稱呼。"""
+    if is_known(scen, state, cid):
+        return name_of(state, cid) if cid == state["player"]["id"] or cid in state["npcs"] else \
+            (scen.characters.get(cid) or {}).get("name", cid)
+    return alias_of(scen, state, cid)
+
+
+def clean_alias(text) -> str:
+    """AI 給的稱呼：去掉引號與空白，2～ALIAS_MAX 字；不合格時是空字串。"""
+    t = "".join(str(text or "").split()).strip("「」『』\"'“”")
+    return t if 2 <= len(t) <= ALIAS_MAX else ""
+
+
 def scene_lines(scen: Scenario, state: dict, present: list[str]) -> list[str]:
     """在場 NPC 彼此之間（雙向）、以及主角對在場 NPC 的關係標籤。只列有存的組合。"""
     lines = []

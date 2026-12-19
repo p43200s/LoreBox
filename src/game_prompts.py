@@ -658,6 +658,9 @@ def environment_text(scen: Scenario, state: dict) -> str:
         if h:
             parts.append(f"{h['name']}" + (f"（{h['desc']}）" if h["desc"] else ""))
         out += f"【今天】{'・'.join(parts)}\n"
+    c = cal.clock(state["time"]["slot"], state["time"].get("tick", 0))
+    if c:   # 時段有開始時刻（0.15.0）：給說書人確切的鐘點，避免寫錯早晚
+        out += f"【時刻】{c[0]:02d}:{c[1]:02d}（24 小時制）\n"
     sdesc = (loc.get("slot_desc") or {}).get(slot_name(scen, state))
     if sdesc:
         out += f"【此刻的{loc['name']}】{sdesc}（這個時段以此為準，取代地點清單裡的描述）\n"
