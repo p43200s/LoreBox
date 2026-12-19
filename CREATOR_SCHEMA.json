@@ -104,12 +104,13 @@
             "properties": {
                 "time_slots": {
                     "type": "array", "minItems": 1,
-                    "description": "每項是 [名稱, 天色] 或只寫名稱；天色決定畫面上時段格子的顏色",
+                    "description": "每項是 [名稱, 天色]、[名稱, 天色, 開始時刻] 或只寫名稱；天色決定畫面上時段格子的顏色；開始時刻（HH:MM，24 小時制）要嘛每個時段都寫、要嘛都不寫，照順序遞增（可跨一次午夜）",
                     "items": {"oneOf": [
                         {"type": "string", "minLength": 1},
-                        {"type": "array", "minItems": 2, "maxItems": 2, "prefixItems": [
+                        {"type": "array", "minItems": 2, "maxItems": 3, "prefixItems": [
                             {"type": "string", "minLength": 1},
-                            {"enum": ["", "深夜", "黎明", "早晨", "白天", "午後", "黃昏", "夜晚"]}]}
+                            {"enum": ["", "深夜", "黎明", "早晨", "白天", "午後", "黃昏", "夜晚"]},
+                            {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"}]}
                     ]}
                 },
                 "ticks": {"type": "integer", "minimum": 0, "maximum": 999},
@@ -211,7 +212,7 @@
                 "modes": {"type": "array", "items": {"$ref": "#/$defs/mode"}},
                 "factions": {"type": "array", "items": {"$ref": "#/$defs/faction"}},
                 "combat": {"$ref": "#/$defs/combat"},
-                "order": {"type": "object", "additionalProperties": false, "description": "工坊與開新局的排序（沒列到的照檔名排在後面）", "properties": {"characters": {"$ref": "#/$defs/ids"}, "scenarios": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}}},
+                "order": {"type": "object", "additionalProperties": false, "description": "工坊與開新局的排序（沒列到的照檔名排在後面）", "properties": {"characters": {"$ref": "#/$defs/ids"}, "locations": {"$ref": "#/$defs/ids"}, "scenarios": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}}},
                 "ai": {"$ref": "#/$defs/ai"},
                 "generate": {"$ref": "#/$defs/generate"},
                 "director": {"$ref": "#/$defs/director"}
