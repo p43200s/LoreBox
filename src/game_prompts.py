@@ -651,6 +651,13 @@ def environment_text(scen: Scenario, state: dict) -> str:
         if weather:
             parts.append(f"天氣：{weather}" + ("（主角在室內，只能從窗外、聲響等感知天氣）" if loc.get("indoor") else ""))
         out += f"【季節與天氣】{'；'.join(parts)}\n"
+    cal, day = scen.calendar, state["time"]["day"]
+    h = cal.holiday(day)
+    if cal.week or h:   # 星期與假日（0.14.1）
+        parts = [x for x in (cal.weekday(day), "休息日" if cal.is_rest(day) else ("平日" if cal.week else "")) if x]
+        if h:
+            parts.append(f"{h['name']}" + (f"（{h['desc']}）" if h["desc"] else ""))
+        out += f"【今天】{'・'.join(parts)}\n"
     sdesc = (loc.get("slot_desc") or {}).get(slot_name(scen, state))
     if sdesc:
         out += f"【此刻的{loc['name']}】{sdesc}（這個時段以此為準，取代地點清單裡的描述）\n"

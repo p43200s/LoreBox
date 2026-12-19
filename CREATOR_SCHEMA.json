@@ -131,7 +131,14 @@
                                 "properties": {"desc": {"type": "string"}, "weather": {"$ref": "#/$defs/weather_weights"}}
                             }},
                 "weather": {"$ref": "#/$defs/weather_weights", "description": "全年通用的天氣權重（月份與季節都沒寫權重時使用）"},
-                "format": {"type": "string"}
+                "format": {"type": "string", "description": "時間顯示格式，可用欄位見 CREATOR_GUIDE「曆法」"},
+                "week": {"type": "array", "minItems": 1, "description": "一週的每一天（0.14.1）；rest 為 true 是休息日（人物照 schedule.rest，平日的時段不套用）",
+                    "items": {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {"name": {"$ref": "#/$defs/name"}, "rest": {"type": "boolean"}}}},
+                "week_start": {"type": "integer", "minimum": 0, "description": "故事第 start.day 天是 week 的第幾天（從 0 起，預設 0）"},
+                "holidays": {"type": "array", "description": "每年固定的假日（0.14.1）；有月份時寫 month／date，沒有時寫 day_of_year",
+                    "items": {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {"name": {"$ref": "#/$defs/name"},
+                        "month": {"type": "integer", "minimum": 1}, "date": {"type": "integer", "minimum": 1}, "day_of_year": {"type": "integer", "minimum": 1},
+                        "rest": {"type": "boolean", "description": "放假（預設 true）"}, "desc": {"type": "string", "description": "當天告訴說書人與排行程的 AI"}}}}
             }
         },
         "mode": {
@@ -287,7 +294,8 @@
             "description": "交給 AI 的部分（回合後整理照劇情提議、程式檢查後套用）",
             "properties": {
                 "items": {"type": "integer", "minimum": 0, "description": "劇情寫到東西換手時，AI 提議物品轉移，一筆最多幾個；預設 10，0＝不讓 AI 動物品"},
-                "verdict": {"type": "boolean", "description": "「其他」行動由 AI 裁定成敗（預設 true）"}
+                "verdict": {"type": "boolean", "description": "「其他」行動由 AI 裁定成敗（預設 true）"},
+                "schedule": {"type": "boolean", "description": "所有人物都由 AI 每天排行程（0.14.1，預設 false；人物卡的 schedule.ai 可以個別開關）"}
             }
         },
         "on_give": {
@@ -370,7 +378,8 @@
                 "status": {"type": "object", "additionalProperties": {"type": ["integer", "string"]}},
                 "attrs": {"type": "object", "additionalProperties": {"type": "integer"}},
                 "skills": {"type": "object", "additionalProperties": {"type": "integer"}},
-                "schedule": {"type": "object", "additionalProperties": {"type": "string"}},
+                "schedule": {"type": "object", "description": "行程 {時段或 default: 地點}；rest 是休息日的行程；ai 為 true 時沒手寫的時段由 AI 每天排",
+                    "properties": {"rest": {"type": "object", "additionalProperties": {"type": "string"}}, "ai": {"type": "boolean"}}, "additionalProperties": {"type": "string"}},
                 "agenda": {"$ref": "#/$defs/agenda"},
                 "summon": {"$ref": "#/$defs/summon"},
                 "moves": {"$ref": "#/$defs/ids", "description": "會的招式（id）"},
@@ -416,6 +425,7 @@
                 "indoor": {"type": "boolean"},
                 "desc": {"type": "string"},
                 "slot_desc": {"type": "object", "additionalProperties": {"type": "string"}, "description": "依時段切換的描述 {時段: 描述}，沒寫的時段用 desc"},
+                "open": {"$ref": "#/$defs/expr", "description": "開放條件（0.14.1）：不成立時人物的行程與 AI 行程不會把人排到這裡（玩家能不能進來由出口的 when 決定）"},
                 "weather": {"type": "string", "description": "固定天氣（火山、地底、結界），名稱必須在天氣權重裡出現過"},
                 "fields": {"type": "object", "additionalProperties": {"type": "string"}},
                 "exits": {"type": "array", "items": {"$ref": "#/$defs/exit"}},

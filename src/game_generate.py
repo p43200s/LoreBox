@@ -193,8 +193,8 @@ def generate(llm, scen: Scenario, kind: str, idea: str = "", context: str = "", 
 
 ASSIST_OPS = ("fill", "names", "polish")
 FILL_TYPES = ("text", "long", "int", "bool", "choice")
-FILL_MAX = 40      # 一次最多補幾個欄位
-POLISH_MAX = 30    # 一次最多檢查幾段文字
+FILL_MAX = 60      # 一次最多補幾個欄位（0.14.1 起含表格裡的格子）
+POLISH_MAX = 40    # 一次最多檢查幾段文字
 
 
 def _assist_system(scen: Scenario, kind: str, task: str) -> str:
@@ -262,7 +262,7 @@ def fill_blanks(llm, scen: Scenario, kind: str, fields: list, context: str = "",
     user = (f"【已經寫好的內容】\n{context[:1500] or '（無）'}\n\n【要補的欄位】\n" + "\n".join(lines)
             + f"\n\n【已經有的名稱（不要重複）】{'、'.join(sorted(create._all_names(scen))[:80]) or '（無）'}")
     raw = llm.complete_json([{"role": "system", "content": system}, {"role": "user", "content": user}], schema,
-                            sampling or {"temperature": 0.7, "max_tokens": 1500})
+                            sampling or {"temperature": 0.7, "max_tokens": min(4000, 400 + 90 * len(lines))})
     values, notes = clean_fields(schema, raw)
     values = {k: v for k, v in values.items() if v != ""}
     if not values:
@@ -308,7 +308,7 @@ def polish(llm, scen: Scenario, kind: str, texts: dict, sampling: dict | None = 
                                         "沒有問題的欄位不要列。不要改變原意，也不要加長。")
     user = "\n\n".join(f"【{k}（{v.get('label') or k}）】\n{v['text'][:1200]}" for k, v in items.items())
     raw = llm.complete_json([{"role": "system", "content": system}, {"role": "user", "content": user}], schema,
-                            sampling or {"temperature": 0.3, "max_tokens": 2000})
+                            sampling or {"temperature": 0.3, "max_tokens": min(4000, 600 + 120 * len(items))})
     clean, notes = clean_fields(schema, raw)
     out, seen = [], set()
     for x in clean.get("fixes", []):

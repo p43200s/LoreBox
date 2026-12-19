@@ -346,6 +346,9 @@ def run_world(sid: str, llm, cfg: dict, folder: Path, turns: int) -> list[dict]:
                        intent=r["intent"], narration=r["narration"], stats=r.get("narrate_stats"),
                        created=[c.get("name") for c in r.get("created", [])], sections=len(g.sections),
                        location=g.state["location"],
+                       # 0.14.x：AI 提議的物品轉移、敘事數值與 AI 行程（回合後整理寫在最後一回合）
+                       transfers=g.turns[-1].get("transfers"), adjust=g.turns[-1].get("adjust"),
+                       rejected=g.turns[-1].get("rejected"), plans=g.turns[-1].get("plans"),
                        # 小說系統（0.13.0）：伏筆有沒有推進或新增、導演安排、幕次、伏筆池
                        hooks_moved=g.turns[-1].get("hooks_moved"), director=g.turns[-1].get("director"),
                        act=g.state.get("act", 1), acts=len((g.state.get("skeleton") or {}).get("acts") or []),

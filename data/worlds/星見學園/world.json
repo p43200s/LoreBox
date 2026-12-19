@@ -10,19 +10,30 @@
         "preset": "lightnovel"
     },
     "calendar": {
-        "time_slots": [["上學日早上", "早晨"], ["放學後", "黃昏"], ["夜晚", "夜晚"]],
-        "ticks": 2,
-        "tick_unit": "節",
-        "era": "星見曆",
+        "time_slots": [
+            ["深夜", "深夜"],
+            ["黎明", "黎明"],
+            ["早晨", "早晨"],
+            ["白天", "白天"],
+            ["午後", "午後"],
+            ["黃昏", "黃昏"],
+            ["夜晚", "夜晚"],
+            ["午夜", "深夜"]
+        ],
+        "ticks": 180,
         "months": [
-            {"name": "櫻吹月", "days": 10, "season": "春"},
-            {"name": "新綠月", "days": 10, "season": "春"},
-            {"name": "梅雨月", "days": 10, "season": "夏"},
-            {"name": "盛夏月", "days": 10, "season": "夏"},
-            {"name": "秋楓月", "days": 10, "season": "秋"},
-            {"name": "學園祭月", "days": 10, "season": "秋"},
-            {"name": "初雪月", "days": 10, "season": "冬"},
-            {"name": "畢業月", "days": 10, "season": "冬"}
+            {"name": "一月", "days": 31, "season": "冬"},
+            {"days": 28, "season": "冬", "name": "二月"},
+            {"name": "三月", "days": 31, "season": "春"},
+            {"name": "四月", "days": 30, "season": "春"},
+            {"name": "五月", "days": 31, "season": "春"},
+            {"name": "六月", "days": 30, "season": "夏"},
+            {"name": "七月", "days": 31, "season": "夏"},
+            {"name": "八月", "days": 31, "season": "夏"},
+            {"days": 30, "name": "九月", "season": "秋"},
+            {"days": 31, "name": "十月", "season": "秋"},
+            {"days": 30, "name": "十一月", "season": "秋"},
+            {"days": 31, "name": "十二月", "season": "冬"}
         ],
         "seasons": {
             "春": {"desc": "櫻花紛飛，微風和煦，新學期的氣息瀰漫校園", "weather": {"晴": 6, "多雲": 2, "春雨": 2}},
@@ -31,6 +42,8 @@
             "冬": {"desc": "寒風凜冽，白雪偶爾飄落，距離畢業的日子越來越近", "weather": {"晴": 4, "多雲": 3, "初雪": 3}}
         },
         "weather": {"晴": 1},
+        "tick_unit": "分鐘",
+        "era": "西元",
         "format": "第{year}學年・{month}{day_cn}（{season}）・{slot}{tick_text}"
     },
     "dice": {"default": "2d6", "crit": "max", "fumble": "min", "show_chance": true},
@@ -60,7 +73,7 @@
                     {
                         "name": "過勞病倒",
                         "check_bonus": -3,
-                        "time_scale": 2.0,
+                        "time_scale": 2,
                         "lasts": {"time": 3},
                         "on_expire": {"self.status.疲勞": 40}
                     }
@@ -126,14 +139,23 @@
             {
                 "name": "好感",
                 "ai": {"step": 5},
-                "min": -30,
+                "min": -100,
                 "max": 100,
                 "init": 0,
-                "tiers": [[-30, "冷漠疏離"], [0, "普通同學"], [25, "友善朋友"], [50, "心動在意"], [75, "深愛眷戀"]]
+                "tiers": [
+                    [-50, "冷漠疏離"],
+                    [-30, "厭惡討厭"],
+                    [0, "普通同學"],
+                    [25, "友善朋友"],
+                    [50, "心動在意"],
+                    [75, "深愛眷戀"]
+                ]
             },
             {"name": "心動度", "ai": {"step": 5}, "min": 0, "max": 100, "init": 0, "hidden": true}
         ]
     },
     "generate": {"character": true, "item": true, "location": true, "quest": true},
-    "director": {"enabled": true, "pacing": "緩"}
+    "director": {"enabled": true},
+    "order": {"characters": ["夏樹", "九條朔夜", "如月霧音", "朝比奈陽菜", "白川詩織", "葉山千鶴"]},
+    "factions": [{"name": "學生", "desc": "學校的學生"}, {"name": "老師"}, {"name": "社會人士"}]
 }

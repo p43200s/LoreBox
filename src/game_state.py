@@ -34,6 +34,7 @@ state = {
     "director": {"quiet", "last_event", "recent", "seed"?},   # 敘事導演（game_director）：連續停滯回合、上次事件的回合、最近的事件、亂數種子
     "skeleton": {conflict, goal, acts, twists} 或 None, "act": 1,   # 劇情骨架與目前幕次（game_skeleton；None＝還沒規劃）
     "agendas": {"<人物id>": {"want", "hide", "next"}},   # AI 補的動機（創作者在人物卡寫的 agenda 不複製到這裡）
+    "plans": {"<人物id>": {"day": n, "slots": {"<時段>": "<地點id 或 away>"}}},   # AI 排的行程（0.14.1，game_plans）
     "narration": {"preset", "view", "backstage"},   # 玩家在遊戲裡改的說書設定（沒改是空的）
 }
 主角與 NPC 都來自人物卡；主角不在 npcs 中。每個人物都有全部的技能與狀態（沒寫的是 init）。
@@ -44,8 +45,8 @@ import random
 import game_items as items
 import game_relations as relations
 from game_chrono import pick_weather
-from game_expr import Flags, evaluate
-from game_scenario import SKIES, Scenario, is_tag, stat_init, tag_option
+from game_expr import ExprError, Flags, evaluate
+from game_scenario import SCHEDULE_SPECIAL, SKIES, Scenario, is_tag, stat_init, tag_option
 
 WORLD_AREA = ""   # 天氣的區域鍵：0.6.0 全世界共用一份；日後依地點的 area 分區時，由 weather_area() 決定
 
@@ -129,7 +130,7 @@ def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", lega
         "visited": [entry.get("location") or start["location"]], "met": [],
         "hooks": [], "director": {"quiet": 0, "last_event": 0, "recent": []},
         "skeleton": copy.deepcopy(scen.meta["skeleton"]) if isinstance(scen.meta.get("skeleton"), dict) else None,
-        "act": 1, "agendas": {},
+        "act": 1, "agendas": {}, "plans": {},
         "narration": {},   # 玩家在這一局改的說書設定（preset、view、backstage；見 narration_settings）
     }
     if legacy:
@@ -245,7 +246,8 @@ def clock(scen: Scenario, state: dict) -> dict:
             "slot": scen.time_slots[slot], "slot_index": slot, "slots": list(scen.time_slots),
             "slot_skies": [SKIES.get(s, "") for s in scen.slot_skies],   # 每個時段的天色（CSS 的 sky-<key>；空字串＝不上色）
             "tick": state["time"].get("tick", 0), "ticks": cal.ticks, "tick_unit": cal.tick_unit,
-            "text": time_text(scen, state)}
+            "weekday": cal.weekday(state["time"]["day"]), "holiday": (cal.holiday(state["time"]["day"]) or {}).get("name", ""),
+            "rest": cal.is_rest(state["time"]["day"]), "text": time_text(scen, state)}
 
 
 def update_ages(scen: Scenario, state: dict) -> list[str]:
@@ -340,6 +342,14 @@ def current_weather(scen: Scenario, state: dict) -> str:
     return (state.get("weather") or {}).get(weather_area(scen, state["location"]), {}).get("id", "")
 
 
+def day_kind(scen: Scenario, day: int) -> dict:
+    """星期與假日（0.14.1，運算式的 time.weekday／weekday_no／holiday／rest）。"""
+    cal = scen.calendar
+    h = cal.holiday(day)
+    return {"weekday": cal.weekday(day), "weekday_no": cal.weekday_no(day) if cal.week else -1,
+            "holiday": h["name"] if h else "", "rest": cal.is_rest(day)}
+
+
 def season_info(scen: Scenario, state: dict) -> dict:
     """目前的季節：{"name", "desc"}（沒有季節時 name 是 ""）。"""
     name = scen.calendar.season(state["time"]["day"])
@@ -382,8 +392,8 @@ def _expired(state: dict, until) -> bool:
 def refresh_npc_locations(scen: Scenario, state: dict) -> None:
     """NPC 目前所在地：同行者一律在主角身邊（位置的唯一例外，不看行程與覆寫）；
     其他人有位置覆寫（呼喚、事件、分道揚鑣）時照覆寫，否則照人物卡的行程（時段名 → 地點，沒寫的用 default）。"""
-    sname = slot_name(scen, state)
     party = set(state.get("party", []))
+    opens: dict = {}
     for cid, npc in state["npcs"].items():
         if not npc.get("alive", True):   # 死者不再出現在任何地方
             npc["location"] = "away"
@@ -399,8 +409,72 @@ def refresh_npc_locations(scen: Scenario, state: dict) -> None:
         if ov:
             npc["location"] = ov["location"]
             continue
-        sched = scen.characters[cid].get("schedule") or {}
-        npc["location"] = sched.get(sname, sched.get("default", "away"))
+        npc["location"] = scheduled_location(scen, state, cid, opens=opens)
+
+
+def location_open(scen: Scenario, state: dict, lid: str, day: int | None = None, slot: int | None = None) -> bool:
+    """地點的開放條件（open，0.14.1）在 (day, slot) 成不成立；沒寫＝一直開放。條件執行錯誤時當作開放。"""
+    cond = (scen.locations.get(lid) or {}).get("open")
+    if cond is None:
+        return True
+    st = state if day is None else {**state, "time": {**state["time"], "day": day, "slot": slot, "tick": 0}}
+    try:
+        return bool(evaluate(cond, build_ctx(scen, st)))
+    except ExprError:
+        return True
+
+
+def ai_scheduled(scen: Scenario, cid: str) -> bool:
+    """這個人物的行程要不要由 AI 每天排（人物卡 schedule.ai，或世界 ai.schedule；人物卡寫 false 可以排除）。"""
+    sched = (scen.characters.get(cid) or {}).get("schedule") or {}
+    return sched.get("ai", scen.ai.get("schedule", False)) is True
+
+
+def written_slots(scen: Scenario, cid: str, day: int) -> dict:
+    """創作者手寫、這一天適用的時段 {時段: 地點}：休息日用 schedule.rest（rest 的 default 等於每個時段都寫了），
+    平日用 schedule 裡的時段名稱。休息日不套用平日的時段，才不會週日還去上學。"""
+    sched = scen.characters[cid].get("schedule") or {}
+    if scen.calendar.is_rest(day):
+        rest = sched.get("rest") if isinstance(sched.get("rest"), dict) else {}
+        if "default" in rest:
+            return {s: rest.get(s, rest["default"]) for s in scen.time_slots}
+        return {s: v for s, v in rest.items() if s in scen.time_slots}
+    return {s: v for s, v in sched.items() if s not in SCHEDULE_SPECIAL and s != "default"}
+
+
+def scheduled_location(scen: Scenario, state: dict, cid: str, day: int | None = None, slot: int | None = None,
+                       opens: dict | None = None) -> str:
+    """照行程這個人物在 (day, slot) 應該在哪裡（不看同行與位置覆寫）：
+    手寫的時段（休息日看 schedule.rest）→ AI 排的行程 → default。排到關閉的地點（open 不成立）就往下一個退，
+    default 也關閉時是 away。opens 是同一次計算共用的快取 {地點: 開不開}（只在 day、slot 是現在時使用）。"""
+    now = day is None
+    day = state["time"]["day"] if now else day
+    slot = state["time"]["slot"] if slot is None else slot
+    sname = scen.time_slots[slot]
+    sched = scen.characters[cid].get("schedule") or {}
+    cands = []
+    hand = written_slots(scen, cid, day).get(sname)
+    if hand:
+        cands.append(hand)
+    else:
+        plan = (state.get("plans") or {}).get(cid)
+        if plan and plan.get("day") == day and (plan.get("slots") or {}).get(sname):
+            cands.append(plan["slots"][sname])
+    cands.append(sched.get("default", "away"))
+    for lid in cands:
+        if lid == "away":
+            return lid
+        if lid not in scen.locations:
+            continue
+        if now and opens is not None:
+            if lid not in opens:
+                opens[lid] = location_open(scen, state, lid)
+            ok = opens[lid]
+        else:
+            ok = location_open(scen, state, lid, day, slot)
+        if ok:
+            return lid
+    return "away"
 
 
 def release_on_leave(scen: Scenario, state: dict, left: str) -> list[str]:
@@ -479,7 +553,7 @@ def build_ctx(scen: Scenario, state: dict, target: str | None = None, new_day: b
                  "slot_name": slot_name(scen, state), "new_day": new_day, "crossed": list(crossed or []),
                  "year": date["year"], "month": date["month_no"], "month_name": date["month"],
                  "date": date["date"], "day_of_year": date["day_of_year"],
-                 "season": scen.calendar.season(state["time"]["day"])},
+                 "season": scen.calendar.season(state["time"]["day"]), **day_kind(scen, state["time"]["day"])},
         "weather": current_weather(scen, state),
         "with_item": with_item or "",
         "location": loc_id,

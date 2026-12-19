@@ -670,7 +670,8 @@ def expr_names(data_dir: Path, world: str) -> list[dict]:
     for k, desc in (("day", "第幾天（從 1 開始）"), ("slot", "時段的序號（從 0 開始）"), ("slot_name", "時段名稱"),
                     ("tick", "時段裡的第幾刻"), ("new_day", "這回合跨日了"), ("year", "年"), ("month", "月（數字）"),
                     ("month_name", "月份名稱"), ("date", "日期（這個月第幾天）"), ("day_of_year", "一年中的第幾天"),
-                    ("season", "季節名稱")):
+                    ("season", "季節名稱"), ("weekday", "星期名稱（calendar.week）"), ("weekday_no", "星期的序號（從 0 開始）"),
+                    ("holiday", "假日名稱（不是假日時是空字串）"), ("rest", "今天是休息日（週休或放假的假日）")):
         add("時間", f"time.{k}", desc)
     for k in ("weather", "location", "target", "party", "mode", "turn", "with_item"):
         add("其他", k, EXPR_ROOTS[k])

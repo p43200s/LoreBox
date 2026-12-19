@@ -22,6 +22,7 @@ import game_generate as gen
 import game_heavy as heavy
 import game_hooks as hooks
 import game_memory as mem
+import game_plans as plans
 import game_prose as prose
 import game_quests as quests
 import game_rules as rules
@@ -813,10 +814,31 @@ class Game:
         if need is not None:
             notes += self._apply_novel(report, any(c["kind"] == "character" for c in out["created"]))
         out["changes"] = self._apply_changes(report)
+        notes += self._plan_day()
         out["suggestions"], out["notes"] = self.suggestions, notes
         self.last_suggest_info = {"hints": hints, "seconds": round(self.llm.last_stats.get("seconds", 0), 2),
                                   "created": [c["name"] for c in out["created"]], "notes": notes}
         return out
+
+    def _plan_day(self) -> list[str]:
+        """AI 排行程（0.14.1）：還沒排到下一個時段那一天的人物，一次 JSON 呼叫排好（一天一次）。
+        寫進目前狀態與最新快照、記在最後一回合的 plans；失敗只寫在 notes，不影響這一回合。"""
+        cids = plans.due(self.scen, self.state)
+        req = plans.build_request(self.scen, self.state, cids) if cids else None
+        if req is None:
+            return []
+        msgs, schema, todo = req
+        try:
+            raw = self.llm.complete_json(msgs, schema, {**self.cfg["sampling"].get("suggest", {}), "temperature": 0.7,
+                                                        "max_tokens": 200 + 120 * len(todo)})
+        except LLMError as e:   # 回合已經成立：這一天照 default，下一回合再試
+            return [f"AI 行程沒有排成：{e}"]
+        got, notes = plans.parse(self.scen, self.state, raw, todo)
+        plans.apply(self.state, got)
+        self.turns[-1]["plans"] = {c: p["slots"] for c, p in got.items() if p["slots"]}
+        self._commit()
+        names = [self.state["npcs"][c]["name"] for c, p in got.items() if p["slots"]]
+        return ([f"AI 排好了{'、'.join(names)}的行程"] if names else []) + notes
 
     def _want_transfers(self) -> bool:
         """這一回合要不要請 AI 回報東西換手：世界開著，而且規則沒有動過物品（買賣類的自訂行動、贈送、撿起、搜刮
@@ -1044,7 +1066,8 @@ class Game:
                "hooks": [{k: h[k] for k in ("id", "text", "stage", "created", "progress", "archived", "act", "seen") if k in h}
                          for h in st.get("hooks", [])],
                "director": {k: v for k, v in (st.get("director") or {}).items() if k != "seed"},
-               "agendas": dict(st.get("agendas", {})), "met": list(st.get("met", []))}
+               "agendas": dict(st.get("agendas", {})), "met": list(st.get("met", [])),
+               "plans": {c: dict(p) for c, p in st.get("plans", {}).items()}}
         if rec:
             r = rec["result"]
             out.update(input=rec["input"], intent=rec["intent"], action=r["action_name"], target=r["target_name"],

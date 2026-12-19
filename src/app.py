@@ -1321,7 +1321,8 @@ class Handler(BaseHTTPRequestHandler):
         if name == "worlds":
             return self.send_json(workshop.tree(DATA))
         if name == "styles":   # 說書人的預設風格（default_styles.py）
-            return self.send_json({"styles": [[k, v["label"]] for k, v in styles().items()]})
+            return self.send_json({"styles": [[k, v["label"]] for k, v in styles().items()],   # 工坊的預覽與「複製來改」（0.14.1）
+                                   "texts": {k: {"text": v["text"], "rules": v.get("rules", [])} for k, v in styles().items()}})
         if name == "file":
             return self.send_json(workshop.read(DATA, q.get("world", ""), q.get("path", "")))
         if name == "files":   # 一次讀多個檔案（角色表）：paths 用逗號分隔
@@ -1649,8 +1650,10 @@ class Handler(BaseHTTPRequestHandler):
             scen = load_scenario(DATA, sid, strict=False)
             app.freeze(g)
             try:
+                avoid = [str(x) for x in body.get("avoid") or [] if isinstance(x, str)][:40]
                 return self.send_json(worldgen.generate_card(app.llm, scen, str(body.get("idea") or ""),
-                                                             {**app.cfg["sampling"].get("suggest", {}), "max_tokens": 1500}))
+                                                             {**app.cfg["sampling"].get("suggest", {}), "max_tokens": 1500},
+                                                             avoid=avoid))
             except gen.GenerateError as e:
                 return self.error(str(e))
             finally:

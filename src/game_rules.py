@@ -24,7 +24,7 @@ from game_scenario import (GROW_FACTOR, TRADE_BUILTINS, Scenario, effect_target,
                            tag_option, targets_of)
 from game_state import (absent_npcs, advance_time, build_ctx, current_weather, holder, join_party, lasts_ticks,
                         leave_party, mark_met, now_ticks, present_npcs, refresh_npc_locations, release_on_leave, set_timer,
-                        set_weather, slots_between, time_text, update_ages, weather_area)
+                        scheduled_location, set_weather, slots_between, time_text, update_ages, weather_area)
 
 
 class RuleError(Exception):
@@ -1152,11 +1152,10 @@ def cancel_send_off(state: dict, npc: str) -> None:
 
 def _schedule_leaves(scen: Scenario, state: dict, cid: str, here: str) -> dict:
     """行程上第一個不在 here 的時段（從下一個時段起找一天）；整天都在這裡時是明天的同一時段。"""
-    sched = scen.characters[cid].get("schedule") or {}
     n = now_ticks(scen, state) // scen.calendar.per_slot
     for k in range(1, scen.calendar.slots + 1):
         day, slot = divmod(n + k, scen.calendar.slots)
-        if sched.get(scen.time_slots[slot], sched.get("default", "away")) != here:
+        if scheduled_location(scen, state, cid, day, slot) != here:
             return {"day": day, "slot": slot}
     day, slot = divmod(n + scen.calendar.slots, scen.calendar.slots)
     return {"day": day, "slot": slot}

@@ -108,11 +108,13 @@ WORLD_KEYS = ("name", "description", "setting", "narration", "calendar", "dice",
               "default_action_ticks", "sheet", "fields", "modes", "factions", "order", "combat",
               "ai", "generate", "director")
 # 交給 AI 的部分（world.json 的 ai，0.14.0）：items 每回合 AI 提議的物品轉移最多幾件（0＝不讓 AI 動物品）、
-# verdict 「其他」行動由 AI 裁定成敗（false＝照舊不判定）
-AI_KEYS = ("items", "verdict")
-AI_DEFAULTS = {"items": 10, "verdict": True}
+# verdict 「其他」行動由 AI 裁定成敗（false＝照舊不判定）、schedule 所有人物都由 AI 每天排行程（0.14.1，預設只有
+# 人物卡寫了 schedule.ai 的人）
+AI_KEYS = ("items", "verdict", "schedule")
+AI_DEFAULTS = {"items": 10, "verdict": True, "schedule": False}
 ORDER_KEYS = ("characters", "scenarios")   # world.json 的 order：工坊與開新局的排序（沒列到的照檔名排在後面）
-CALENDAR_KEYS = ("time_slots", "ticks", "tick_unit", "era", "days_per_year", "months", "seasons", "weather", "format")
+CALENDAR_KEYS = ("time_slots", "ticks", "tick_unit", "era", "days_per_year", "months", "seasons", "weather", "format",
+                 "week", "week_start", "holidays")
 # 時段的天色（畫面替時段格子上色用；由創作者決定哪個時段是凌晨還是晚上）。值是 CSS 的 sky-<key>
 SKIES = {"深夜": "night", "黎明": "dawn", "早晨": "morning", "白天": "day", "午後": "afternoon", "黃昏": "dusk",
          "夜晚": "evening"}
@@ -134,7 +136,10 @@ CARD_KEYS = ("id", "name", "gender", "age", "birthday", "brief", "minor", "facti
 ON_GIVE_KEYS = ("items", "when", "effects", "fact")   # 人物卡的 on_give：收到東西時（第一個符合的生效）
 ON_DEFEAT = ("die", "flee", "captured")   # 具名人物戰敗（瀕死後再受攻擊或傷重不治）時：死亡／逃走／被俘
 SUMMON_KEYS = ("when", "deny_text")
-LOCATION_KEYS = ("id", "name", "aliases", "area", "indoor", "desc", "slot_desc", "weather", "fields", "exits", "objects")
+LOCATION_KEYS = ("id", "name", "aliases", "area", "indoor", "desc", "slot_desc", "open", "weather", "fields", "exits",
+                 "objects")
+# 人物卡 schedule（0.14.1）：時段名稱與 default 是地點；rest 是休息日的子行程 {時段: 地點}；ai 為 true 時由 AI 每天排行程
+SCHEDULE_SPECIAL = ("rest", "ai")
 EXIT_KEYS = ("to", "time", "ticks", "desc", "when", "oneway")
 OBJECT_KEYS = ("id", "name", "desc", "when", "item")
 ACTION_KEYS = ("id", "name", "hint", "target", "builtin", "disabled", "where", "for", "modes", "items", "objects",
@@ -1287,8 +1292,9 @@ def _check_ai(scen: Scenario, e: list[str]) -> None:
     n = t.get("items", AI_DEFAULTS["items"])
     if not (isinstance(n, int) and not isinstance(n, bool) and n >= 0):
         e.append("world.json ai.items（AI 每回合物品轉移的上限）必須是非負整數，0＝不讓 AI 動物品")
-    if "verdict" in t and not isinstance(t["verdict"], bool):
-        e.append("world.json ai.verdict 必須是 true 或 false")
+    for k in ("verdict", "schedule"):
+        if k in t and not isinstance(t[k], bool):
+            e.append(f"world.json ai.{k} 必須是 true 或 false")
 
 
 def _check_factions(scen: Scenario, e: list[str]) -> None:
@@ -1454,17 +1460,40 @@ def _check_card(scen: Scenario, cid: str, card: dict, e: list[str]) -> None:
     for k in card.get("desc") or {}:
         if k not in desc_ids:
             e.append(f"{who}：描述「{k}」未在 world.json 的 sheet.desc 中定義")
-    for slot, loc in (card.get("schedule") or {}).items():
-        if loc not in scen.locations and loc != "away":
-            e.append(f"{who} 的 schedule[{slot}] 地點「{loc}」不存在")
-        if slot != "default" and slot not in scen.time_slots:
-            e.append(f"{who} 的 schedule 時段「{slot}」不在 time_slots 中")
+    _check_schedule(scen, card.get("schedule"), who, e)
     _check_stats(scen, card, who, e)
     if "moves" in card:
         _check_id_list(card["moves"], scen.moves, "招式", f"{who} 的 moves", e)
     if "on_defeat" in card and card["on_defeat"] not in ON_DEFEAT:
         e.append(f"{who}：on_defeat（戰敗時）必須是 die（死亡，預設）、flee（逃走）或 captured（被俘）")
     _check_card_trade(scen, card, who, e)
+
+
+def _check_schedule(scen: Scenario, sched, who: str, e: list[str]) -> None:
+    """人物卡的行程：{時段或 default: 地點, "rest": {時段或 default: 地點}, "ai": true}。"""
+    if sched is None:
+        return
+    if not isinstance(sched, dict):
+        e.append(f"{who} 的 schedule（行程）必須是 {{時段: 地點}}，例如 {{\"default\": \"茶館\"}}")
+        return
+
+    def places(d: dict, where: str) -> None:
+        for slot, loc in d.items():
+            if loc not in scen.locations and loc != "away":
+                e.append(f"{who} 的 {where}[{slot}] 地點「{loc}」不存在")
+            if slot != "default" and slot not in scen.time_slots:
+                e.append(f"{who} 的 {where} 時段「{slot}」不在 time_slots 中")
+
+    places({k: v for k, v in sched.items() if k not in SCHEDULE_SPECIAL}, "schedule")
+    if "rest" in sched:
+        if not isinstance(sched["rest"], dict):
+            e.append(f"{who} 的 schedule.rest（休息日行程）必須是 {{時段: 地點}}")
+        else:
+            places(sched["rest"], "schedule.rest")
+            if not scen.calendar.week and not scen.calendar.holidays:
+                e.append(f"{who} 的 schedule.rest：世界沒有休息日（先在 calendar 設定 week 或 holidays）")
+    if "ai" in sched and not isinstance(sched["ai"], bool):
+        e.append(f"{who} 的 schedule.ai（由 AI 排行程）必須是 true 或 false")
 
 
 def _check_card_trade(scen: Scenario, card: dict, who: str, e: list[str]) -> None:

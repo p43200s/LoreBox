@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import copy
+import random
 
 import game_create as create
 from game_generate import LONG, NAME, SHORT, TEXT, GenerateError, clean_fields
@@ -100,8 +101,19 @@ def card_fields(clean: dict, factions: list[str]) -> dict:
     return out
 
 
+# 名字開頭的提示（0.14.1）：小模型每次都想出同一個名字，由程式隨機指定第一個字，中式與音譯的名字都用得上
+NAME_STARTS = "林陳白葉秦蘇沈顧江洛艾莉賽維卡諾瑞伊奧塔米羅菲雷歐克莫柯安黎溫夏秋程方唐許韓鍾霍梅嵐凱薇希蕾妮露芙斯亞桐楚岳寧"
+
+
+def name_hint(rng: random.Random, avoid: set[str]) -> str:
+    """隨機挑一個沒被已有名字用作開頭的字。"""
+    used = {n[0] for n in avoid if n}
+    pool = [c for c in NAME_STARTS if c not in used] or list(NAME_STARTS)
+    return rng.choice(pool)
+
+
 def build_card_request(setting: str, sheet: dict, ranges: dict, factions: list[str], names: list[str],
-                       idea: str, context: str = "") -> tuple[list[dict], dict]:
+                       idea: str, context: str = "", start: str = "") -> tuple[list[dict], dict]:
     schema = card_schema(sheet, ranges, factions)
     system = ("你是互動小說的創作助手，替創作者寫一張完整的人物卡，只輸出 JSON。\n\n"
               f"【世界觀】\n{setting[:1500]}\n\n"
@@ -109,22 +121,42 @@ def build_card_request(setting: str, sheet: dict, ranges: dict, factions: list[s
               + (f"；faction 從清單挑最適合的陣營（不屬於任何陣營填空字串）" if factions else "") + "。\n"
               "【要求】使用繁體中文（台灣用語）；內容符合世界觀；人物要有自己的立場與秘密；不要和【已經有的名稱】重複。")
     user = (f"【創作者的想法】{idea or '（自由發揮）'}\n" + (f"【參考】{context[:1500]}\n" if context else "")
-            + f"【已經有的名稱】{'、'.join(names[:80]) or '（無）'}")
+            + f"【已經有的名稱】{'、'.join(names[:80]) or '（無）'}"
+            + (f"\n【名字】以「{start}」開頭（創作者的想法已經指定名字時照想法；這個字不合世界觀時換一個發音相近的字）" if start else ""))
     return [{"role": "system", "content": system}, {"role": "user", "content": user}], schema
 
 
-def generate_card(llm, scen, idea: str = "", sampling: dict | None = None) -> dict:
-    """工坊的「AI 生成人物」：{"fields": 人物檔內容, "notes"}。"""
+def generate_card(llm, scen, idea: str = "", sampling: dict | None = None, avoid: list[str] | None = None,
+                  rng: random.Random | None = None) -> dict:
+    """工坊的「AI 生成人物」：{"fields": 人物檔內容, "notes"}。avoid 是這次已經生成過（還沒新增）的名字。
+    名字重複時再請 AI 給幾個候選，換成第一個沒用過的（0.14.1）。"""
     _need_json(llm)
     ranges = stat_ranges(scen.sheet, list(scen.characters.values()))
     factions = list(scen.factions)
+    have = create._all_names(scen)
+    taken = have | {str(x) for x in avoid or [] if x}
+    rng = rng or random.Random()
     msgs, schema = build_card_request(scen.meta.get("setting", ""), scen.sheet, ranges, factions,
-                                      sorted(create._all_names(scen)), idea)
-    raw = llm.complete_json(msgs, schema, sampling or {"temperature": 0.8, "max_tokens": 1500})
+                                      sorted(taken), idea, start=name_hint(rng, taken))
+    sampling = {"max_tokens": 1500, **(sampling or {})}
+    sampling["temperature"] = max(float(sampling.get("temperature", 1.0)), 1.0)
+    raw = llm.complete_json(msgs, schema, sampling)
     clean, notes = clean_fields(schema, raw)
     fields = card_fields(clean, factions)
     if not fields.get("name"):
         raise GenerateError("AI 的回應沒有人物名字：" + "；".join(notes))
+    if fields["name"] in taken:
+        from game_generate import random_names
+        try:
+            alt = [n for n in random_names(llm, scen, "人物", 5, f"{fields['name']}：{fields.get('brief', '')}")["names"]
+                   if n not in taken]
+        except GenerateError:
+            alt = []
+        if alt:
+            notes.append(f"「{fields['name']}」已經用過，改成「{alt[0]}」")
+            fields["name"] = alt[0]
+        else:
+            notes.append(f"「{fields['name']}」已經用過，新增前請改名")
     return {"fields": fields, "notes": notes}
 
 

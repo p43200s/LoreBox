@@ -328,6 +328,27 @@ class WorldgenTests(unittest.TestCase):
         self.assertNotEqual(f["attrs"].get("武勇"), 999)
         self.assertEqual(llm.calls[0]["properties"]["attrs"]["properties"]["武勇"]["maximum"], hi)
 
+    def test_generate_card_avoids_names(self):
+        """0.14.1：名字和已有的或這次生成過的重複 → 再要候選換名；提示裡有指定的開頭字與 avoid 名單。"""
+        import random
+        import game_worldgen as wg
+        scen = load_scenario(_paths.DATA, SID)
+        calls = []
+
+        class LLM(_JsonLLM):
+            def complete_json(self, msgs, schema, sampling):
+                calls.append((msgs, sampling))
+                return super().complete_json(msgs, schema, sampling)
+        llm = LLM({"name": "灰鴉", "brief": "獵人", "desc": {}, "agenda": {"want": "a", "hide": "b", "next": "c"}},
+                  {"names": ["灰鴉", "白隼", "夜梟"]})
+        out = wg.generate_card(llm, scen, "", avoid=["灰鴉"], rng=random.Random(1))
+        self.assertEqual(out["fields"]["name"], "白隼")
+        self.assertTrue(any("已經用過" in n for n in out["notes"]))
+        user = calls[0][0][1]["content"]
+        self.assertIn("灰鴉", user)
+        self.assertIn("【名字】以「", user)
+        self.assertGreaterEqual(calls[0][1]["temperature"], 1.0)
+
     def test_generate_world_and_create(self):
         import game_worldgen as wg
         import ws_templates as tpl

@@ -10,7 +10,7 @@
     {
         "name": "詩織的晨間問候",
         "check_on": "enter",
-        "at": ["星見學園教室"],
+        "at": ["教室"],
         "when": "npcs.白川詩織.好感 >= 35 and time.slot_name == '上學日早上'",
         "once": true,
         "effects": {"npcs.白川詩織.心動度": 10},
@@ -47,7 +47,7 @@
         "name": "放學後的來訪",
         "kind": "random",
         "check_on": "slot",
-        "when": "'放學後' in time.crossed and location in ['主角房間', '圖書室']",
+        "when": "'放學後' in time.crossed and location in ['房間', '圖書室']",
         "chance": 50,
         "once": false,
         "cooldown": 2,

@@ -15,6 +15,12 @@ world.json：
                                          選填：季節的說明與天氣權重（相對比例）；季節依附月份，需要 months
     "weather": {"晴": 6, "雨": 3},       選填：全年通用的天氣權重（沒有月份的世界也能用）
     "format": "{era}{year_cn}年{month}{day_cn}・{slot}{tick_text}"   選填：時間顯示格式
+    "week": [{"name": "週一"}, ..., {"name": "週日", "rest": true}]
+                                         選填（0.14.1）：一週的每一天；rest 為 true 是休息日
+    "week_start": 0,                     選填：故事第 start.day 天是星期幾（week 的索引，預設 0）
+    "holidays": [{"name": "聖誕節", "month": 12, "date": 25, "rest": false, "desc": "街上掛滿燈飾"}]
+                                         選填（0.14.1）：每年固定的假日；沒有月份時用 "day_of_year"。
+                                         rest＝放假（預設 true）；desc 當天告訴說書人與排行程的 AI
 }
 劇本（scn_<劇本>.json）的 start：{"year": 12, "month": 3, "date": 5, "day": 1, "slot": 3, "tick": 0}
     year／month／date 是開場日期（month、date 從 1 起算；沒有 months 時用 "day_of_year"）；
@@ -29,16 +35,18 @@ ticks 為 0 時內部當作每個時段 1 刻（per_slot＝1），畫面不顯�
 人物卡的 age 是開場年齡；birthday 選填，可寫 [月, 日] 或一年中的第幾天。沒寫生日的人在每年第一天長一歲。
 
 格式可用的欄位：{era} {year} {year_cn} {month}（月名）{month_no} {date} {day_cn}（初五）{day_of_year} {n}（故事第幾天）
-{season}（季節名稱，沒有季節時是空字串）{slot} {tick} {tick_cn} {tick_unit} {tick_text}（「三刻」；不分刻度或第 0 刻時是空字串）
+{season}（季節名稱，沒有季節時是空字串）{weekday}（星期，沒有 week 時是空字串）{holiday}（假日名稱，不是假日時是空字串）{slot} {tick} {tick_cn} {tick_unit} {tick_text}（「三刻」；不分刻度或第 0 刻時是空字串）
 """
 from dataclasses import dataclass, field
 
 CN_DIGITS = "〇一二三四五六七八九"
-FIELDS = ("era", "year", "year_cn", "month", "month_no", "date", "day_cn", "day_of_year", "n", "season", "slot",
-          "tick", "tick_cn", "tick_unit", "tick_text")
+FIELDS = ("era", "year", "year_cn", "month", "month_no", "date", "day_cn", "day_of_year", "n", "season", "weekday",
+          "holiday", "slot", "tick", "tick_cn", "tick_unit", "tick_text")
 MAX_TICKS = 999
 MONTH_KEYS = ("name", "days", "season", "weather")
 SEASON_KEYS = ("desc", "weather")
+WEEKDAY_KEYS = ("name", "rest")
+HOLIDAY_KEYS = ("name", "month", "date", "day_of_year", "rest", "desc")
 
 
 def cn_number(n: int) -> str:
@@ -114,6 +122,26 @@ def pick_weather(weights: dict[str, float] | None, rng) -> str | None:
     return rng.choices(list(weights), weights=list(weights.values()))[0]
 
 
+def _holidays(raw, months: list) -> list[dict]:
+    """calendar.holidays → [{"name", "doy", "rest", "desc"}]；日期不合法的略過（驗證另外報錯）。"""
+    out = []
+    for h in raw if isinstance(raw, list) else []:
+        if not (isinstance(h, dict) and isinstance(h.get("name"), str) and h["name"].strip()):
+            continue
+        if months:
+            m, d = h.get("month"), h.get("date")
+            if not (_is_int(m) and 1 <= m <= len(months) and _is_int(d) and 1 <= d <= months[m - 1].days):
+                continue
+            doy = sum(x.days for x in months[: m - 1]) + d
+        else:
+            doy = h.get("day_of_year")
+            if not _is_int(doy):
+                continue
+        out.append({"name": h["name"], "doy": doy, "rest": h.get("rest", True) is not False,
+                    "desc": h["desc"] if isinstance(h.get("desc"), str) else ""})
+    return out
+
+
 @dataclass
 class Month:
     name: str
@@ -136,6 +164,9 @@ class Calendar:
     tick_unit: str = "刻"
     seasons: dict[str, dict] = field(default_factory=dict)   # 季節名稱 -> {"desc", "weather"}（依 world.json 的順序）
     weather: dict[str, float] | None = None                  # 全年通用的天氣權重
+    week: list[dict] = field(default_factory=list)           # [{"name", "rest"}]；空串列＝不分星期
+    week_start: int = 0                                      # start_day 那天是 week 的第幾天
+    holidays: list[dict] = field(default_factory=list)       # [{"name", "doy", "rest", "desc"}]（doy：一年中第幾天）
 
     @property
     def per_slot(self) -> int:
@@ -158,6 +189,10 @@ class Calendar:
         seasons = cal.get("seasons") if isinstance(cal.get("seasons"), dict) else {}
         seasons = {str(k): {"desc": str(v.get("desc", "")), "weather": _weights(v.get("weather"))}
                    for k, v in seasons.items() if isinstance(v, dict)}
+        week = [{"name": str(w.get("name", "")), "rest": w.get("rest") is True}
+                for w in cal.get("week") or [] if isinstance(w, dict)] if isinstance(cal.get("week"), list) else []
+        ws = cal.get("week_start", 0)
+        ws = ws if _is_int(ws) and week and 0 <= ws < len(week) else 0
         dated = "year" in start
         year = int(start.get("year", 0))
         if months and "month" in start:
@@ -169,7 +204,8 @@ class Calendar:
         return cls(months, dpy, str(cal.get("era", "")), cal.get("format") or default_fmt, dated,
                    year * dpy + doy - 1, int(start.get("day", 1)),
                    slots=len(cal.get("time_slots") or []) or 1, ticks=ticks, tick_unit=str(cal.get("tick_unit", "刻")),
-                   seasons=seasons, weather=_weights(cal.get("weather")))
+                   seasons=seasons, weather=_weights(cal.get("weather")),
+                   week=week, week_start=ws, holidays=_holidays(cal.get("holidays"), months))
 
     # --- 時間的直線換算 ---
 
@@ -216,6 +252,27 @@ class Calendar:
             rest -= m.days
         return {"year": year, "day_of_year": doy, "month_no": month_no, "month": month, "date": date}
 
+    # --- 星期與假日（0.14.1） ---
+
+    def weekday_no(self, day: int) -> int | None:
+        """這一天是 week 的第幾天（沒有 week 時是 None）。"""
+        return (self.week_start + day - self.start_day) % len(self.week) if self.week else None
+
+    def weekday(self, day: int) -> str:
+        i = self.weekday_no(day)
+        return self.week[i]["name"] if i is not None else ""
+
+    def holiday(self, day: int) -> dict | None:
+        """這一天的假日 {"name", "rest", "desc"}（同一天有好幾個時取第一個；不是假日時是 None）。"""
+        doy = self.date(day)["day_of_year"]
+        return next((h for h in self.holidays if h["doy"] == doy), None)
+
+    def is_rest(self, day: int) -> bool:
+        """休息日：一週裡標了 rest 的日子，或放假的假日。"""
+        i = self.weekday_no(day)
+        h = self.holiday(day)
+        return bool((i is not None and self.week[i]["rest"]) or (h and h["rest"]))
+
     # --- 季節與天氣 ---
 
     def _month(self, day: int) -> Month | None:
@@ -255,7 +312,8 @@ class Calendar:
     def text(self, day: int, slot: str, tick: int = 0) -> str:
         d = self.date(day)
         values = {**d, "era": self.era, "year_cn": cn_number(d["year"]), "day_cn": cn_day(d["date"]),
-                  "n": day, "season": self.season(day), "slot": slot, "tick": tick, "tick_cn": cn_number(tick), "tick_unit": self.tick_unit,
+                  "n": day, "season": self.season(day), "weekday": self.weekday(day),
+                  "holiday": (self.holiday(day) or {}).get("name", ""), "slot": slot, "tick": tick, "tick_cn": cn_number(tick), "tick_unit": self.tick_unit,
                   "tick_text": self.tick_text(tick)}
         return self.fmt.format(**values)
 
@@ -296,6 +354,8 @@ class Calendar:
                           + ("（世界沒有設定 calendar.ticks，只能是 0）" if not self.ticks else ""))
         self._validate_months(cal, errors)
         self._validate_seasons(cal, errors)
+        self._validate_week(cal, errors)
+        self._validate_holidays(cal, errors)
         if "weather" in cal:
             check_weights(cal["weather"], "world.json calendar.weather", errors)
         if self.days_per_year <= 0:
@@ -370,6 +430,71 @@ class Calendar:
         for name in seasons:
             if name.strip() and name not in used:
                 errors.append(f"world.json calendar.seasons 的 {name}：沒有任何月份屬於這個季節")
+
+    def _validate_week(self, cal: dict, errors: list[str]) -> None:
+        week = cal.get("week")
+        if week is not None:
+            if not isinstance(week, list) or not week:
+                errors.append("world.json calendar.week：一週的日子必須是清單，例如 [{\"name\": \"週一\"}, {\"name\": \"週日\", \"rest\": true}]")
+            else:
+                names = set()
+                for i, w in enumerate(week):
+                    where = f"world.json calendar.week[{i}]"
+                    if not isinstance(w, dict):
+                        errors.append(f"{where}：必須是物件（name、rest）")
+                        continue
+                    for k in w:
+                        if k not in WEEKDAY_KEYS:
+                            errors.append(f"{where} 的 {k}：不認得的欄位（可用：{'、'.join(WEEKDAY_KEYS)}）")
+                    name = w.get("name")
+                    if not (isinstance(name, str) and name.strip()):
+                        errors.append(f"{where} 的 name：星期名稱必須是文字")
+                    elif name in names:
+                        errors.append(f"{where} 的 name：星期名稱「{name}」重複")
+                    else:
+                        names.add(name)
+                    if "rest" in w and not isinstance(w["rest"], bool):
+                        errors.append(f"{where} 的 rest：休息日必須是 true 或 false")
+        if "week_start" in cal:
+            n = len(week) if isinstance(week, list) else 0
+            ws = cal["week_start"]
+            if not n:
+                errors.append("world.json calendar.week_start：沒有設定 calendar.week 時不能寫開場是星期幾")
+            elif not (_is_int(ws) and 0 <= ws < n):
+                errors.append(f"world.json calendar.week_start：開場是星期幾必須是 0～{n - 1} 的整數（week 的第幾天，從 0 起）")
+
+    def _validate_holidays(self, cal: dict, errors: list[str]) -> None:
+        hs = cal.get("holidays")
+        if hs is None:
+            return
+        if not isinstance(hs, list):
+            errors.append("world.json calendar.holidays：假日必須是清單，例如 [{\"name\": \"聖誕節\", \"month\": 12, \"date\": 25}]")
+            return
+        for i, h in enumerate(hs):
+            where = f"world.json calendar.holidays[{i}]"
+            if not isinstance(h, dict):
+                errors.append(f"{where}：假日必須是物件（name、month、date、rest、desc）")
+                continue
+            for k in h:
+                if k not in HOLIDAY_KEYS:
+                    errors.append(f"{where} 的 {k}：不認得的欄位（可用：{'、'.join(HOLIDAY_KEYS)}）")
+            if not (isinstance(h.get("name"), str) and h["name"].strip()):
+                errors.append(f"{where} 的 name：假日名稱必須是文字")
+            for k in ("rest",):
+                if k in h and not isinstance(h[k], bool):
+                    errors.append(f"{where} 的 rest：放假必須是 true 或 false")
+            if "desc" in h and not isinstance(h["desc"], str):
+                errors.append(f"{where} 的 desc：假日說明必須是文字")
+            if self.months:
+                m, d = h.get("month"), h.get("date")
+                if not (_is_int(m) and 1 <= m <= len(self.months)):
+                    errors.append(f"{where} 的 month：月份必須是 1～{len(self.months)} 的整數")
+                elif not (_is_int(d) and 1 <= d <= self.months[m - 1].days):
+                    errors.append(f"{where} 的 date：日期必須是 1～{self.months[m - 1].days} 的整數")
+            else:
+                d = h.get("day_of_year")
+                if not (_is_int(d) and 1 <= d <= self.days_per_year):
+                    errors.append(f"{where} 的 day_of_year：沒有月份的世界用一年中的第幾天（1～{self.days_per_year}）")
 
     def validate_birthday(self, birthday, who: str, errors: list[str]) -> None:
         if birthday is None:

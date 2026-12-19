@@ -6,6 +6,8 @@
     "area": "邊境荒野",        選填：所屬區域（顯示與分組用）
     "indoor": false,           選填：室內／室外，給說書人參考（室內只能從窗外、雨聲感知天氣）
     "slot_desc": {"深夜": "……"},   選填：依時段切換的描述（沒寫的時段用 desc）
+    "open": "not time.rest",   選填（0.14.1）：開放條件（運算式）。不成立時人物的行程與 AI 行程不會把人排到這裡，
+                               玩家能不能進來仍由出口的 when 決定
     "weather": "灼熱",         選填：固定天氣（火山、地底、結界）；主角在這裡時一律是這個天氣，
                                名稱必須在 calendar 的天氣權重裡出現過（只在這裡出現的天氣可在權重裡寫 0）
     "fields": {...},           選填：world.json 的 fields.location 定義的自訂欄位
@@ -242,6 +244,8 @@ def _validate_location(scen: Scenario, lid: str, loc: dict, field_ids, item_ids,
                     errors.append(f"{where} 的 slot_desc：「{slot}」不是時段（可用：{'、'.join(scen.time_slots)}）")
                 elif not isinstance(text, str):
                     errors.append(f"{where} 的 slot_desc 的 {slot}：描述必須是文字")
+    if "open" in loc:
+        _check_expr(loc["open"], f"{where} 的 open", errors)
     if "weather" in loc:
         names = scen.calendar.weather_names()
         if not names:
