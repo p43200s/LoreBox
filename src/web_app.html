@@ -120,6 +120,7 @@
           <h3 class="phead"><span id="player-name" class="ref" data-ref="self">主角</span></h3>
           <div id="player-card"></div>
           <div id="player-items" class="refs"></div>
+          <div class="row small"><button type="button" id="btn-add-item" class="link" title="自己加一件東西到身上（不花時間；之後說書人會知道你有這件東西）">＋ 新增物品</button></div>
         </section>
         <section class="panel" data-panel="party" hidden>
           <h3 class="phead">同行 <small id="party-info"></small></h3>
@@ -136,7 +137,7 @@
           <div id="quests"></div>
         </section>
         <section class="panel" data-panel="created" hidden>
-          <h3 class="phead" data-info="說書人在這一局新增的人物、物品、地點與任務，只存在這一局的存檔。沒有互動過的會在節檢查時由程式決定要不要留下；不想要的可以直接移除（撤回仍然有效）。">本局新增 <small id="created-info"></small></h3>
+          <h3 class="phead" data-info="說書人或你在這一局新增的人物、物品、地點與任務，只存在這一局的存檔（可以「另存為新世界」帶回工坊）。說書人新增、沒有互動過的會在節檢查時由程式決定要不要留下；不想要的可以直接移除。">本局新增 <small id="created-info"></small></h3>
           <div id="created"></div>
         </section>
         <section class="panel" data-panel="memory">
@@ -208,7 +209,8 @@
         </section>
         <section class="panel" data-panel="people">
           <h3 class="phead">在場人物</h3>
-          <div class="row small"><button type="button" id="btn-relgraph" class="link">◎ 關係圖</button></div>
+          <div class="row small"><button type="button" id="btn-relgraph" class="link">◎ 關係圖</button>
+            <button type="button" id="btn-add-char" class="link" title="自己加一個人物到這一局（填表、AI 一句話生成、或從人物卡匯入；不花時間）">＋ 新增角色</button></div>
           <div id="npcs" class="cards"></div>
         </section>
         <section class="panel" data-panel="pool">
@@ -289,6 +291,7 @@
       <h3 data-info="只畫出去過的地點，和與它們相連、還沒去過的地點（虛線框）。箭頭是單向的路；灰色虛線是現在走不通的路。點一下地點選擇前往：相鄰的地點直接過去，比較遠的地點一回合沿最快的路線走過去（最多 6 站，路上有事會停下）。">路線圖</h3>
       <div id="map-info" class="small"></div>
       <div id="map-acts" class="row"></div>
+      <button type="button" id="btn-add-loc" title="自己加一個地點，和目前所在的地方相連（不花時間）">＋ 新增地點</button>
       <button type="button" value="close">關閉</button>
     </div>
     <div id="map-box" class="graph-box"></div>
@@ -299,6 +302,23 @@
     <h3><span id="quest-title"></span> <span id="quest-badge" class="badge"></span></h3>
     <div id="quest-body"></div>
     <div class="dlg-btns"><span id="quest-ops"></span><button type="button" value="close">關閉</button></div>
+  </dialog>
+
+  <!-- 玩家新增人物、物品、地點（0.15.0）：人物可以用 AI 一句話或人物卡先填好表單，再自己改 -->
+  <dialog id="dlg-add" class="add-dlg">
+    <h3 data-info="只加進這一局（不改世界檔），不花時間；說書人從下一回合開始就會知道。新增的東西列在左欄「本局新增」，可以移除，也可以「另存為新世界」帶回工坊。"><span id="add-title">新增</span></h3>
+    <div id="add-helpers"></div>
+    <div id="add-body"></div>
+    <p id="add-note" class="small"></p>
+    <div class="dlg-btns"><button type="button" value="close">取消</button><button type="button" id="add-ok" class="primary">新增</button></div>
+  </dialog>
+
+  <!-- 編輯物品、地點、任務（0.15.0）：AI 寫錯時自己改。文字存在這一局；新增的地點、任務還能改出口與進度 -->
+  <dialog id="dlg-edit" class="add-dlg">
+    <h3 data-info="只改這一局，不改世界檔。名稱、描述清空就恢復原本的內容；撤回回合不會還原文字的修改。"><span id="edit-title">編輯</span></h3>
+    <div id="edit-body"></div>
+    <p id="edit-note" class="small"></p>
+    <div class="dlg-btns"><button type="button" value="close">取消</button><button type="button" id="edit-ok" class="primary">儲存</button></div>
   </dialog>
 
   <!-- 委託（0.13.0）：布告欄、委託人那裡可以接的委託 -->
@@ -344,7 +364,8 @@
         <div id="card-meta" class="small"></div>
       </div>
       <span class="spacer"></span>
-      <button type="button" id="card-export" hidden title="把主角存成人物卡（data\cards），可以在其他世界開新局時匯入">匯出人物卡</button>
+      <button type="button" id="card-known" hidden title="主角已經知道這個人的名字了：之後畫面與說書人都用真名">我知道他的名字了</button>
+      <button type="button" id="card-export" hidden title="把這個人物（含目前的數值）存成人物卡（data\cards），可以在工坊「從人物卡匯入」或其他世界開新局時使用">匯出人物卡</button>
       <button type="button" id="card-edit">修改</button>
       <button type="button" id="card-cancel" hidden>取消</button>
       <button type="button" id="card-save" class="primary" hidden>儲存</button>

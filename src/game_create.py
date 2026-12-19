@@ -566,7 +566,8 @@ def _remove(scen: Scenario, state: dict, x: dict) -> None:
 
 def visible(state: dict) -> list[dict]:
     return [{"id": x["id"], "kind": x["kind"], "kind_label": KIND_LABEL[x["kind"]], "name": x["def"]["name"],
-             "touched": x.get("touched", False), "reviewed": x.get("reviewed", False)} for x in state.get("created", [])]
+             "touched": x.get("touched", False), "reviewed": x.get("reviewed", False),
+             "player": x.get("origin") == "player"} for x in state.get("created", [])]
 
 
 def menu(scen: Scenario, state: dict) -> dict:

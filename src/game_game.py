@@ -727,9 +727,12 @@ class Game:
         self._commit()
         return names
 
-    def export_card(self, folder: Path, name: str = "") -> Path:
-        """目前主角存成人物卡（data/cards）。"""
-        return cards.export_card(self.scen, self.state, folder, name)
+    def export_card(self, folder: Path, name: str = "", cid: str = "") -> Path:
+        """目前主角（或人物 cid，0.15.0）存成人物卡（data/cards）。"""
+        try:
+            return cards.export_card(self.scen, self.state, folder, name, cid)
+        except ValueError as e:
+            raise InvalidAction(str(e)) from e
 
     def save_as_world(self, data_dir: Path, name: str) -> str:
         """原世界＋保留下來的生成物另存成新世界，回傳新世界 ID（原世界不動）。"""

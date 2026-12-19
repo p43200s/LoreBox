@@ -274,9 +274,9 @@ def fallback_alias(scen: Scenario, state: dict, cid: str) -> str:
         return {"女": "小女孩", "男": "小男孩"}.get(sex, "孩子")
     if age < 18:
         return {"女": "少女", "男": "少年"}.get(sex, "少年")
-    if age < 30:
+    if age < 40:
         return {"女": "年輕女子", "男": "年輕男子"}.get(sex, "年輕人")
-    if age < 55:
+    if age < 60:
         return {"女": "中年女子", "男": "中年男子"}.get(sex, "陌生人")
     return {"女": "老婦人", "男": "老人"}.get(sex, "老人")
 

@@ -680,6 +680,84 @@ class WebUITests(unittest.TestCase):
         self.api_new()
         self.no_errors(p)
 
+    def test_4h_player_add_and_edit(self):
+        """0.15.0：遊戲中新增物品、角色、地點；編輯物品與新增的地點；任何人物都能匯出人物卡。"""
+        api = self.srv.api
+        g = "document.querySelector('#scr-game')"
+        api("/api/new", {"scenario": _paths.SID})
+        self.go("menu")
+        p = self.go("game")
+        p.wait(f"{g}.querySelector('#player-items').childElementCount > 0 && !{g}.querySelector('#btn-add-item').disabled", 20)
+        pick = lambda sel, text: p.js(f"[...{g}.querySelectorAll('{sel}')].find(b => b.textContent.startsWith('{text}')).click()")  # noqa: E731
+        # 新增物品：放進身上
+        p.click("#scr-game #btn-add-item")
+        p.wait(f"{g}.querySelector('#dlg-add').open", 5)
+        p.set_value("#scr-game #add-body [name=name]", "測試護符")
+        p.set_value("#scr-game #add-body [name=desc]", "刻著星星的小護符")
+        p.set_value("#scr-game #add-body [name=count]", "2")
+        p.click("#scr-game #add-ok")
+        p.wait(f"!{g}.querySelector('#dlg-add').open && {g}.querySelector('#player-items').textContent.includes('測試護符×2')", 10)
+        self.assertIn("測試護符", p.js(f"{g}.querySelector('#created').textContent"))
+        # 編輯物品：改名稱與數量
+        p.js(f"[...{g}.querySelectorAll('#player-items [data-ref]')].find(b => b.textContent.startsWith('測試護符')).click()")
+        p.wait(f"!{g}.querySelector('#menu-pop').hidden")
+        pick("#menu-pop .pop-item.extra", "編輯")
+        p.wait(f"{g}.querySelector('#dlg-edit').open && {g}.querySelector('#edit-body [name=name]').value === '測試護符'", 5)
+        p.set_value("#scr-game #edit-body [name=name]", "星之護符")
+        p.set_value("#scr-game #edit-body [name=count]", "3")
+        p.screenshot(SHOTS / "18_edit_item.png")
+        p.click("#scr-game #edit-ok")
+        p.wait(f"!{g}.querySelector('#dlg-edit').open && {g}.querySelector('#player-items').textContent.includes('星之護符×3')", 10)
+        # 新增角色：表單（沒有模型時 AI 一句話停用），出現在這裡，可以匯出人物卡
+        p.click("#scr-game #btn-add-char")
+        p.wait(f"{g}.querySelector('#dlg-add').open && {g}.querySelector('#add-helpers [name=cardfile]')", 5)
+        self.assertTrue(p.js(f"{g}.querySelector('#add-helpers [name=idea]').disabled"))
+        p.set_value("#scr-game #add-body [name=name]", "測試路人甲")
+        p.set_value("#scr-game #add-body [name=brief]", "提著燈籠的老人")
+        p.screenshot(SHOTS / "19_add_character.png")
+        p.click("#scr-game #add-ok")
+        p.wait(f"!{g}.querySelector('#dlg-add').open && {g}.querySelector('#npcs').textContent.includes('測試路人甲')", 10)
+        cid = p.js(f"[...{g}.querySelectorAll('#npcs [data-ref]')].find(b => b.textContent === '測試路人甲').dataset.ref.slice(4)")
+        p.click(f'#scr-game #npcs [data-ref="npc:{cid}"]')
+        p.wait(f"!{g}.querySelector('#menu-pop').hidden")
+        pick("#menu-pop .pop-item.extra", "詳細資訊")
+        p.wait(f"{g}.querySelector('#dlg-card').open", 5)
+        self.assertFalse(p.js(f"{g}.querySelector('#card-export').hidden"))
+        self.assertTrue(p.js(f"{g}.querySelector('#card-known').hidden"))   # 自己新增的人物一開始就認識
+        p.js(f"{g}.querySelector('#dlg-card').close()")
+        # 新增地點：和目前的地點相連，路線圖上看得到；編輯時可以改相連的地點
+        p.click("#scr-game #btn-map")
+        p.wait(f"{g}.querySelector('#dlg-map').open", 10)
+        p.click("#scr-game #btn-add-loc")
+        p.wait(f"{g}.querySelector('#dlg-add').open", 5)
+        p.set_value("#scr-game #add-body [name=name]", "測試小屋")
+        p.click("#scr-game #add-ok")
+        node = f"[...{g}.querySelectorAll('#map-box .rm-node')].find(n => n.textContent === '測試小屋')"
+        p.wait(f"!{g}.querySelector('#dlg-add').open && {node}", 10)
+        p.js(f"{node}.dispatchEvent(new MouseEvent('click'))")
+        p.wait(f"[...{g}.querySelectorAll('#map-acts button')].some(b => b.textContent === '編輯…')", 5)
+        pick("#map-acts button", "編輯")
+        p.wait(f"{g}.querySelector('#dlg-edit').open && {g}.querySelectorAll('#edit-body [name=exit]:checked').length === 1", 5)
+        p.js(f"{g}.querySelector('#edit-body [name=exit]:checked').click()")
+        p.click("#scr-game #edit-ok")
+        self.assertIn("至少要連著一個地方", p.js(f"{g}.querySelector('#edit-note').textContent"))
+        p.js(f"{g}.querySelector('#dlg-edit').close()")
+        p.js(f"{g}.querySelector('#dlg-map').close()")
+        # 還不認識的人（星見學園的喫茶店店長）：未登場角色顯示稱呼與「還不認識」，選單可以標記知道名字
+        api("/api/new", {"scenario": "星見學園.青春三年戀愛物語"})
+        self.go("menu")
+        p = self.go("game")
+        row = f"[...{g}.querySelectorAll('#pool .pool-row')].find(r => r.textContent.includes('還不認識'))"
+        p.wait(f"{row}", 20)
+        self.assertNotIn("葉山千鶴", p.js(f"{g}.querySelector('#pool').textContent"))
+        self.assertIn("年輕女子", p.js(f"{row}.textContent"))
+        p.js(f"{row}.querySelector('[data-ref]').click()")
+        p.wait(f"!{g}.querySelector('#menu-pop').hidden")
+        pick("#menu-pop .pop-item.extra", "我知道他的名字了")
+        p.wait(f"{g}.querySelector('#pool').textContent.includes('葉山千鶴')", 10)
+        api("/api/new", {"scenario": _paths.SID})   # 換回測試世界（之後的測試照目前的劇本開新局）
+        self.no_errors(p)
+
     def api_new(self):
         """把測試改過的局面換掉（人物簡介、排隊）：開新局。"""
         self.srv.api("/api/new", {})

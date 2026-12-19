@@ -403,6 +403,21 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-game #dlg-card label { font-size: 12px; color: var(--muted); }
 #scr-game #dlg-card .error, #scr-game #export-result .error { color: var(--bad); font-size: 12px; }
 #scr-game #summon-quick { margin-top: 6px; gap: 6px; }
+/* 新增與編輯（0.15.0） */
+#scr-game dialog.add-dlg { width: min(560px, calc((100vw - 40px) / var(--ui-zoom, 1))); max-height: calc((100vh - 60px) / var(--ui-zoom, 1)); overflow-y: auto; }
+#scr-game dialog.add-dlg label { font-size: 12px; color: var(--muted); }
+#scr-game dialog.add-dlg :is(input, textarea, select) { display: block; width: 100%; box-sizing: border-box; margin-top: 2px; border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; background: var(--input-bg); color: var(--text); font-size: 14px; }
+#scr-game dialog.add-dlg input[type=checkbox] { display: inline; width: auto; margin: 0 4px 0 0; }
+#scr-game dialog.add-dlg .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+#scr-game dialog.add-dlg .helper { display: flex; gap: 6px; align-items: center; margin: 0 0 6px; font-size: 12px; }
+#scr-game dialog.add-dlg .helper :is(input, select) { flex: 1; margin: 0; }
+#scr-game dialog.add-dlg .helper b { white-space: nowrap; color: var(--muted); font-weight: normal; }
+#scr-game dialog.add-dlg #add-helpers:not(:empty) { border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 6px; }
+#scr-game dialog.add-dlg .checks { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+#scr-game dialog.add-dlg .checks label { color: inherit; font-size: 13px; margin: 2px 0; }
+#scr-game dialog.add-dlg .qops { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+#scr-game dialog.add-dlg .qops button.on { border-color: var(--accent); color: var(--accent); font-weight: bold; }
+#scr-game #add-note.error, #scr-game #edit-note.error { color: var(--bad); }
 #scr-game dialog::backdrop { background: var(--backdrop); }
 #scr-game dialog h3 { margin: 0 0 10px; }
 #scr-game dialog label { display: block; margin: 6px 0; }

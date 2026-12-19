@@ -92,6 +92,7 @@ class ValidationRobustnessTest(unittest.TestCase):
         scen = load_scenario(self.data, SID)
         self.assertTrue(any("孤島" in w and "走不到" in w for w in scenario_warnings(scen)))
         edit(self.data, "scn_屠龍遠征.json", lambda m: {**m, "cast": [c for c in m["cast"] if c != "艾德蒙"]})
+        edit(self.data, "scn_屠龍遠征__relations.json", lambda rs: [r for r in rs if "艾德蒙" not in (r["from"], r["to"])])
         ch2 = load_scenario(self.data, f"{W}.屠龍遠征")
         self.assertTrue(any("集結啟程" in w and "艾德蒙" in w for w in scenario_warnings(ch2)))
         # 劇本專屬事件和世界事件同名：會無聲取代世界的，提醒創作者

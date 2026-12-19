@@ -37,11 +37,12 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/created_remove {id}       移除一項 AI 新增事物（依賴它的 AI 任務一起移除）→ {removed: [名稱], view}
   POST /api/entity_add {kind, fields} | {kind: "character", card}   玩家新增人物、物品、地點（0.15.0）→ {created, view}
   POST /api/known {id}                玩家標記「知道這個人的名字了」（0.15.0）→ view
+  GET  /api/edit_info?kind=&id=       「編輯」對話框的目前內容（名稱、描述、數量、新增地點的出口、任務進度；0.15.0）
   POST /api/edit {kind, id, values}   玩家修改物品、地點、任務（文字、物品數量、AI 事物的出口與任務進度；0.15.0）→ view
   GET  /api/cards                     data/cards 的人物卡 {cards: [{file, name, world, brief, time}]}
   GET  /api/card_blank?scenario=<劇本>  自創主角的空白人物卡 {card, fields}（fields 是 sheet.desc 的描述欄位）
   POST /api/card_import {file, scenario}   人物卡轉成這個劇本的自創主角人物卡 {card, notes}（跨世界只帶文字）
-  POST /api/card_export {name}        目前主角存成 data/cards/<名稱>.json {file}（同名不覆蓋）
+  POST /api/card_export {name, id}    目前主角（或人物 id，0.15.0）存成 data/cards/<名稱>.json {file}（同名不覆蓋）
   POST /api/export   {format, with_input, with_rolls}   故事匯出到 data/exports
   POST /api/export_legacy {file}      傳承包（data/legacy 的檔名）複製到 data/exports
   POST /api/open_exports              用檔案總管開啟 data/exports
@@ -889,6 +890,29 @@ class App:
         return {"current": {k: cur[k] for k in keys}, "base": {k: base[k] for k in keys},
                 "presets": [{"id": k, "label": v["label"]} for k, v in styles().items()], "novel": g.novel}
 
+    def edit_info(self, kind: str, eid: str) -> dict:
+        """遊戲中「編輯」對話框的目前內容（0.15.0）：{kind, id, name, desc, made（AI 或玩家新增的）, count（物品）,
+        exits／options（新增的地點：相連的地點與可以選的地點 [[id, 名稱]]）, status／stage／stages（任務的狀態、目前第幾階段、階段總數）}。"""
+        g = self.game
+        scen, s = g.scen, g.state
+        obj = create.edit_target(scen, kind, eid) if kind in create.EDIT_KINDS else None
+        if obj is None:
+            raise InvalidAction(f"沒有「{eid}」")
+        made = create.find(s, eid) is not None
+        out = {"kind": kind, "id": eid, "name": obj.get("name", eid), "desc": obj.get("desc", "") if isinstance(obj.get("desc"), str) else "",
+               "made": made, "edited": eid in (s.get("overrides", {}).get(kind + "s") or {})}
+        if kind == "item":
+            out["count"] = s.get("inv", {}).get(eid, 0)
+        elif kind == "location" and made:
+            out["exits"] = [e["to"] for e in obj.get("exits", []) if isinstance(e, dict)]
+            ids = list(dict.fromkeys([*s.get("visited", []), *out["exits"]]))
+            out["options"] = [[x, scen.locations[x]["name"]] for x in ids if x in scen.locations and x != eid]
+        elif kind == "quest":
+            st = s.get("quests", {}).get(eid) or {}
+            # 後面的階段不送（玩家只看得到已完成與目前的階段），只給總數
+            out.update(status=st.get("status", ""), stage=st.get("stage", 0), stages=len(obj.get("stages", [])))
+        return self.masked(out)
+
     def map_view(self) -> dict:
         """路線圖（0.13.0）：去過的地點與相鄰的地點；排版位置優先用工坊的連接圖（workshop_layout.json）。"""
         s, scen = self.game.state, self.game.scen
@@ -1326,6 +1350,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"turns": app.masked([turn_view(t) for t in turns[start:before]],
                                                            fz["state"] if fz and fz["game"] is g else None),
                                        "from": start})
+            if path == "/api/edit_info":   # 遊戲中編輯物品、地點、任務的目前內容（0.15.0）
+                q = self.query()
+                with app.lock:
+                    try:
+                        return self.send_json(app.edit_info(q.get("kind", ""), q.get("id", "")))
+                    except InvalidAction as e:
+                        return self.error(str(e))
             if path == "/api/card":
                 cid = self.query().get("id", "")
                 fz = app.frozen
@@ -1825,7 +1856,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(f"人物卡讀不進來：{e}")
             return self.send_json({"card": card, "notes": notes})
         if path == "/api/card_export":
-            p = g.export_card(CARDS, clean_name(body.get("name")))
+            p = g.export_card(CARDS, clean_name(body.get("name")), str(body.get("id") or ""))
             return self.send_json({"file": p.name})
         if path in ("/api/quest_abandon", "/api/quest_abandon_cancel"):
             qid = str(body.get("quest") or "")

@@ -176,6 +176,16 @@ function openMenu(ref, anchor) {
       if (block) sysItems.push(el("div", "pop-desc", block));
     }
     if (cid) item(sysItems, "詳細資訊…", "extra", "看描述、陣營、數值與關係，也可以修改（不花時間）", false, () => { closeMenu(); openCard(cid); });
+    const who = cid && view.npcs.find((n) => n.id === cid);
+    if (who && who.known === false) {   // 還不認識的人（0.15.0）：顯示的是稱呼
+      item(sysItems, "我知道他的名字了", "extra", "主角已經知道這個人的名字：之後畫面與說書人都用真名（不花時間）",
+        busy, () => { closeMenu(); markKnown(cid); });
+    }
+    // 編輯（0.15.0）：AI 寫錯的物品、地點自己改，不花時間
+    const editable = t.kind === "item" ? ["item", ref.slice(5)] : ref === "here" ? ["location", view.location.id]
+      : ref.startsWith("exit:") ? ["location", ref.slice(5)] : null;
+    if (editable) item(sysItems, "編輯…", "extra", "改名稱、描述" + (t.kind === "item" ? "、數量" : "") + "（只改這一局，不花時間）",
+      busy || !!view.ending, () => { closeMenu(); openEdit(...editable); });
     if (!turnItems.length && !offers.length) pop.append(el("div", "pop-desc", "現在沒有能做的事"));
     pop.append(...turnItems);
     if (turnItems.length && sysItems.length) pop.append(el("div", "pop-sep"));
@@ -244,6 +254,12 @@ function openQuest(id, refresh) {
   if (q.accepting) btn("取消接下", "不接這個委託了", "/api/quest_accept_cancel");
   else if (q.status === "active") btn(q.abandoning ? "取消放棄" : "放棄任務", "下一回合開始時放棄這個任務",
     q.abandoning ? "/api/quest_abandon_cancel" : "/api/quest_abandon", q.abandoning ? "" : "del");
+  const ed = el("button", "", "編輯…");   // 0.15.0：改名稱、描述；新增的任務還能改進度
+  ed.type = "button";
+  ed.title = "改任務的名稱、描述（說書人或你新增的任務還能改進度）；只改這一局";
+  ed.disabled = off;
+  ed.onclick = () => openEdit("quest", q.id);
+  ops.push(ed);
   $("#quest-ops").replaceChildren(...ops);
   if (!refresh && !dlg.open) openDialog("dlg-quest");
 }
@@ -257,7 +273,7 @@ function renderCreated(v) {
     const ref = { character: "npc", item: "item", location: "exit" }[c.kind];
     const t = ref && (thing(`${ref}:${c.id}`) || (c.kind === "character" && thing(`absent:${c.id}`)));
     row.append(t ? refNode("span", t.ref, c.name) : el("span", null, c.name),
-      el("small", null, c.kind_label + (c.touched ? "・互動過" : "") + (c.reviewed ? "・已檢查" : "")));
+      el("small", null, c.kind_label + (c.player ? "・你新增的" : (c.touched ? "・互動過" : "") + (c.reviewed ? "・已檢查" : ""))));
     const b = el("button", "mini del", "移除");
     b.type = "button";
     b.title = "從這一局拿掉（撤回可以還原）";
@@ -282,6 +298,266 @@ async function removeCreated(c) {
   } finally {
     setBusy(false);
   }
+}
+
+// === 玩家新增人物、物品、地點；編輯物品、地點、任務；認識的人（0.15.0） ===
+
+const ADD_KIND = { character: "角色", item: "物品", location: "地點" };
+const EDIT_KIND = { item: "物品", location: "地點", quest: "任務" };
+let adding = null;      // 新增對話框：{kind, extra（AI 生成、人物卡匯入帶來的其他欄位：數值、目標、陣營…）, made（AI 生成過的名字）}
+let editTarget = null;  // 編輯對話框：/api/edit_info 的內容＋op（任務進度）
+
+const labeled = (text, ctl, cls) => { const l = el("label", cls || null, text); l.append(ctl); return l; };
+function box(tag, name, props = {}) {
+  const b = el(tag);
+  b.name = name;
+  Object.assign(b, props);
+  return b;
+}
+function noteOf(id, msg = "", bad = false) {
+  const n = $(id);
+  n.textContent = msg;
+  n.classList.toggle("error", bad);
+}
+
+async function openAdd(kind) {
+  if (busy || view.ending) return;
+  adding = { kind, extra: {}, made: [] };
+  $("#add-title").textContent = "新增" + ADD_KIND[kind];
+  noteOf("#add-note");
+  const body = [labeled("名稱", box("input", "name", { type: "text", maxLength: 20 }))];
+  const helpers = [];
+  if (kind === "character") {
+    let blank, cards;
+    try {
+      [blank, cards] = await Promise.all([api(`/api/card_blank?scenario=${encodeURIComponent(view.scenario.id)}`),
+        api("/api/cards").catch(() => ({ cards: [] }))]);
+    } catch (e) {
+      return notice(e.message);
+    }
+    const ai = view.engine.state === "ready";
+    const idea = box("input", "idea", { type: "text", placeholder: ai ? "例如：總是在圖書館打瞌睡的學姐（可以留空）" : "模型就緒後才能用" });
+    const go = el("button", "mini", "生成");
+    Object.assign(go, { type: "button", disabled: !ai, title: "請 AI 寫一張完整的人物卡填進下面的表單（數值照這個世界的範圍），可以再修改" });
+    go.onclick = () => addAI(go);
+    idea.disabled = !ai;
+    idea.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); go.click(); } });
+    const pick = box("select", "cardfile");
+    for (const [v, t] of [["", cards.cards.length ? "選擇人物卡…" : "（data\\cards 裡沒有人物卡）"],
+      ...cards.cards.map((c) => [c.file, c.name + (c.world ? `（${c.world}）` : "")])]) {
+      const o = el("option", null, t);
+      o.value = v;
+      pick.append(o);
+    }
+    const imp = el("button", "mini", "匯入");
+    Object.assign(imp, { type: "button", disabled: !cards.cards.length, title: "用人物卡填好下面的表單（其他世界的人物卡只帶文字）" });
+    imp.onclick = () => addCard(pick.value);
+    const row = (label, ...xs) => { const r = el("div", "helper"); r.append(el("b", null, label), ...xs); return r; };
+    helpers.push(row("AI 一句話", idea, go), row("從人物卡", pick, imp));
+    const pair = el("div", "pair");
+    pair.append(labeled("性別", box("input", "gender", { type: "text", maxLength: 10 })),
+      labeled("年齡", box("input", "age", { type: "number", min: 0, max: 9999 })));
+    body.push(pair, labeled("簡介（一句話）", box("input", "brief", { type: "text", maxLength: 60 })));
+    for (const f of blank.fields || []) {
+      const d = box(f.multiline ? "textarea" : "input", "desc." + f.id, f.multiline ? { rows: 2 } : { type: "text" });
+      d.dataset.desc = f.id;
+      body.push(labeled(f.name, d));
+    }
+    const where = box("select", "where");
+    for (const [v, t] of [["here", `出現在這裡（${view.location.name}）`], ["away", "不在場（列在未登場角色，可以安排出場）"]]) {
+      const o = el("option", null, t);
+      o.value = v;
+      where.append(o);
+    }
+    body.push(labeled("出場", where));
+  } else {
+    body.push(labeled("描述", box("textarea", "desc", { rows: 3, maxLength: 400 })));
+    if (kind === "item") body.push(labeled("數量", box("input", "count", { type: "number", min: 1, max: 999, value: 1 })));
+    else {
+      const io = box("select", "indoor");
+      for (const [v, t] of [["", "（不指定）"], ["true", "室內"], ["false", "室外"]]) {
+        const o = el("option", null, t);
+        o.value = v;
+        io.append(o);
+      }
+      body.push(labeled("室內／室外", io), el("p", "small", `會和目前所在的「${view.location.name}」相連。`));
+    }
+  }
+  $("#add-helpers").replaceChildren(...helpers);
+  $("#add-body").replaceChildren(...body);
+  openDialog("dlg-add");
+  $("#add-body [name=name]").focus();
+}
+
+// 人物卡（AI 生成或匯入）填進表單；表單沒有的欄位（數值、目標、陣營…）留在 adding.extra，新增時一起送
+function fillAdd(card) {
+  const { name, gender, age, brief, desc, ...extra } = card || {};
+  adding.extra = extra;
+  const b = $("#add-body");
+  b.querySelector("[name=name]").value = name || "";
+  b.querySelector("[name=gender]").value = gender || "";
+  b.querySelector("[name=age]").value = age ?? "";
+  b.querySelector("[name=brief]").value = brief || "";
+  for (const d of b.querySelectorAll("[data-desc]")) d.value = (desc || {})[d.dataset.desc] || "";
+}
+
+async function addAI(btn) {
+  btn.disabled = true;
+  noteOf("#add-note", "AI 正在寫人物卡…");
+  try {
+    const r = await api("/api/generate", { kind: "card", scenario: view.scenario.id,
+      idea: $("#add-helpers [name=idea]").value.trim(), avoid: adding.made });
+    if (r.fields.name) adding.made.push(r.fields.name);
+    fillAdd(r.fields);
+    noteOf("#add-note", "已填入 AI 草稿，可以直接修改。" + (r.notes?.length ? `（已略過：${r.notes.join("；")}）` : ""));
+  } catch (e) {
+    noteOf("#add-note", e.message, true);
+  } finally {
+    btn.disabled = view.engine.state !== "ready";
+  }
+}
+
+async function addCard(file) {
+  if (!file) return noteOf("#add-note", "先選一張人物卡", true);
+  try {
+    const r = await api("/api/card_import", { file, scenario: view.scenario.id });
+    fillAdd(r.card);
+    noteOf("#add-note", "已匯入人物卡，可以直接修改。" + (r.notes?.length ? r.notes.join("；") : ""));
+  } catch (e) {
+    noteOf("#add-note", e.message, true);
+  }
+}
+
+async function addNow() {
+  if (!adding || busy) return;
+  const b = $("#add-body");
+  const v = (n) => (b.querySelector(`[name="${n}"]`)?.value ?? "").trim();
+  if (!v("name")) return noteOf("#add-note", "名稱不能空白", true);
+  let req;
+  if (adding.kind === "character") {
+    const card = { ...adding.extra, name: v("name") };
+    for (const k of ["gender", "brief"]) if (v(k)) card[k] = v(k);
+    if (v("age") !== "") card.age = Number(v("age"));
+    const desc = {};
+    for (const d of b.querySelectorAll("[data-desc]")) if (d.value.trim()) desc[d.dataset.desc] = d.value.trim();
+    if (Object.keys(desc).length) card.desc = desc;
+    req = { kind: "character", card, fields: { where: v("where") } };
+  } else if (adding.kind === "item") {
+    const count = Number(v("count") || 1);
+    if (!Number.isInteger(count) || count < 1 || count > 999) return noteOf("#add-note", "數量必須是 1～999 的整數", true);
+    req = { kind: "item", fields: { name: v("name"), desc: v("desc"), count } };
+  } else {
+    const fields = { name: v("name"), desc: v("desc") };
+    if (v("indoor")) fields.indoor = v("indoor") === "true";
+    req = { kind: "location", fields };
+  }
+  setBusy(true);
+  try {
+    const r = await api("/api/entity_add", req);
+    view = r.view;
+    $("#dlg-add").close();
+    buildNames();
+    renderStory();
+    renderSide();
+    notice(`已新增${ADD_KIND[adding.kind]}「${r.created.name}」` + (adding.kind === "character"
+      ? "。想帶回工坊：點名字開「詳細資訊」→「匯出人物卡」，或用「另存為新世界」" : ""));
+    if ($("#dlg-map").open) openMap();
+  } catch (e) {
+    noteOf("#add-note", e.message, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function openEdit(kind, id) {
+  if (busy || view.ending) return;
+  let info;
+  try {
+    info = await api(`/api/edit_info?kind=${kind}&id=${encodeURIComponent(id)}`);
+  } catch (e) {
+    return notice(e.message);
+  }
+  editTarget = { ...info, op: "" };
+  $("#edit-title").textContent = `編輯${EDIT_KIND[kind]}：${info.name}`;
+  noteOf("#edit-note");
+  const nodes = [labeled("名稱（清空＝恢復原本的）", box("input", "name", { type: "text", maxLength: 20, value: info.name })),
+    labeled("描述（清空＝恢復原本的）", box("textarea", "desc", { rows: 4, maxLength: 400, value: info.desc }))];
+  if (kind === "item") nodes.push(labeled("身上的數量（0＝拿掉；撤回時一起還原）", box("input", "count", { type: "number", min: 0, max: 999, value: info.count })));
+  if (info.exits) {
+    const checks = el("div", "checks");
+    for (const [lid, name] of info.options) {
+      const c = box("input", "exit", { type: "checkbox", value: lid, checked: info.exits.includes(lid) });
+      const l = el("label");
+      l.append(c, name);
+      checks.append(l);
+    }
+    nodes.push(el("h4", null, "相連的地點"), el("p", "small", "出口一律雙向，至少要連著一個地方；只列去過的地點。"), checks);
+  }
+  if (kind === "quest" && info.made && info.status === "active") {
+    const ops = el("div", "qops");
+    for (const [op, label, title] of [["next", "進到下一個階段", "目前的階段當作完成（最後一個階段時就是完成任務）"],
+      ["done", "完成任務", "直接當作完成（照任務的獎勵與後續）"], ["fail", "任務失敗", "直接當作失敗"]]) {
+      const b = el("button", "mini" + (op === "fail" ? " del" : ""), label);
+      Object.assign(b, { type: "button", title });
+      b.dataset.op = op;
+      b.onclick = () => {
+        editTarget.op = editTarget.op === op ? "" : op;
+        for (const x of ops.children) x.classList.toggle("on", x.dataset.op === editTarget.op);
+      };
+      ops.append(b);
+    }
+    nodes.push(el("h4", null, "進度"), el("p", "small", `目前在第 ${Math.min(info.stage + 1, info.stages)}／${info.stages} 階段。選一個，按「儲存」才生效（撤回時一起還原）。`), ops);
+  } else if (!info.made && kind !== "item") {
+    nodes.push(el("p", "small", `世界原本就有的${EDIT_KIND[kind]}只能改名稱與描述；說書人或你新增的還能改${kind === "location" ? "相連的地點" : "進度"}。`));
+  }
+  $("#edit-body").replaceChildren(...nodes);
+  openDialog("dlg-edit");
+  $("#edit-body [name=name]").focus();
+}
+
+async function editNow() {
+  const t = editTarget;
+  if (!t || busy) return;
+  const b = $("#edit-body");
+  const values = {};
+  const name = b.querySelector("[name=name]").value.trim(), desc = b.querySelector("[name=desc]").value.trim();
+  if (name !== t.name) values.name = name;
+  if (desc !== t.desc) values.desc = desc;
+  if (t.kind === "item") {
+    const c = Number(b.querySelector("[name=count]").value);
+    if (c !== t.count) {
+      if (!Number.isInteger(c) || c < 0 || c > 999) return noteOf("#edit-note", "數量必須是 0～999 的整數", true);
+      values.count = c;
+    }
+  }
+  if (t.exits) {
+    const on = [...b.querySelectorAll("[name=exit]:checked")].map((x) => x.value);
+    if ([...on].sort().join("|") !== [...t.exits].sort().join("|")) {
+      if (!on.length) return noteOf("#edit-note", "至少要連著一個地方，不然到不了", true);
+      values.exits = on;
+    }
+  }
+  if (t.op) values.quest_op = t.op;
+  if (!Object.keys(values).length) return $("#dlg-edit").close();
+  setBusy(true);
+  try {
+    view = await api("/api/edit", { kind: t.kind, id: t.id, values });
+    $("#dlg-edit").close();
+    buildNames();
+    renderStory();
+    renderSide();
+    if ($("#dlg-map").open) openMap();
+  } catch (e) {
+    noteOf("#edit-note", e.message, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+// 主角知道這個人的名字了（手動標記）：之後畫面與說書人都用真名
+async function markKnown(cid) {
+  await simple("/api/known", { id: cid });
+  if ($("#dlg-card").open && card?.id === cid) openCard(cid);
 }
 
 // 側欄與故事裡屬於「本局新增」的名稱加上「新」標記
@@ -461,7 +737,15 @@ function mapActions(n) {
     b.onclick = () => { $("#dlg-map").close(); fn(); };
     acts.append(b);
   };
-  if (n.here) { $("#map-info").textContent = `你在「${n.name}」。`; return; }
+  const edit = () => {   // 編輯（0.15.0）：不花時間，所有地點都可以改名稱與描述
+    const b = el("button", "", "編輯…");
+    b.type = "button";
+    b.title = "改這個地點的名稱、描述（新增的地點還能改相連的地點）；只改這一局";
+    b.disabled = busy || !!view.ending;
+    b.onclick = () => openEdit("location", n.id);
+    acts.append(b);
+  };
+  if (n.here) { $("#map-info").textContent = `你在「${n.name}」。`; edit(); return; }
   const ref = `exit:${n.id}`;
   const direct = actionsFor(ref);
   const route = (view.routes || []).find((r) => r.id === n.id);
@@ -478,6 +762,7 @@ function mapActions(n) {
   } else {
     $("#map-info").textContent = `「${n.name}」現在到不了${n.visited ? "" : "（還沒去過）"}。`;
   }
+  edit();
 }
 
 function drawMap() {
@@ -1361,7 +1646,7 @@ function renderSide() {
     const row = el("div", "pool-row" + (n.summoned ? " queued" : ""));
     const name = refNode("span", n.ref, n.name);
     name.title = n.brief || "";
-    row.append(name, el("small", null, n.minor ? "配角" : ""));
+    row.append(name, el("small", null, [n.minor && "配角", n.known === false && "還不認識"].filter(Boolean).join("・")));
     if (n.summon_block && !n.summoned) {   // 人物卡不允許：不給按鈕，改寫「不能安排」，滑過顯示原因
       row.title = n.summon_block;
       const no = el("small", "pool-no", "不能安排");
@@ -1433,6 +1718,7 @@ function updateButtons() {
   for (const b of root.querySelectorAll("#suggestions button")) b.disabled = busy || !ready || ended;
   for (const b of root.querySelectorAll("#pool button, #summons button, #quests button")) b.disabled = busy || ended;
   for (const b of root.querySelectorAll("#created button")) b.disabled = busy;
+  for (const id of ["#btn-add-char", "#btn-add-item", "#btn-add-loc"]) $(id).disabled = busy || ended;
   $("#input").placeholder = ended ? "故事已經結束：可以撤回上一回合，或從主選單開新局"
     : llm ? modeHint()
     : ready ? (view.engine.source === "none" ? "無 AI 模式：點人名、地點、物品，或下面的行動" : "離線模式：點人名、地點、物品選擇行動")
@@ -1930,7 +2216,9 @@ function renderCard() {
   $("#card-meta").textContent = [c.player ? "主角" : c.minor ? "配角" : "", c.gender, c.age != null ? `${c.age} 歲` : ""]
     .filter(Boolean).join("・");
   $("#card-edit").hidden = editing;
-  $("#card-export").hidden = editing || !c.player;
+  $("#card-export").hidden = editing;   // 0.15.0：所有人物都可以匯出（遊戲中新增的人物用這個帶回工坊）
+  $("#card-known").hidden = editing || c.player || c.known !== false;
+  $("#card-known").disabled = busy;
   $("#card-edit").disabled = busy;
   $("#card-cancel").hidden = $("#card-save").hidden = !editing;
   $("#card-error").hidden = true;
@@ -1961,10 +2249,10 @@ function renderCard() {
 }
 
 async function exportCard() {
-  const name = await LB.prompt("人物卡的檔名（存在 data\\cards，可以在其他世界開新局時匯入）", card.name, { title: "匯出人物卡" });
+  const name = await LB.prompt("人物卡的檔名（存在 data\\cards；工坊可以「從人物卡匯入」，開新局時可以當自創主角）", card.name, { title: "匯出人物卡" });
   if (name === null) return;
   try {
-    const r = await api("/api/card_export", { name: name.trim() || card.name });
+    const r = await api("/api/card_export", { name: name.trim() || card.name, id: card.id });
     notice(`已匯出人物卡：data\\cards\\${r.file}`);
   } catch (e) { showCardError(e.message); }
 }
@@ -2186,6 +2474,17 @@ function bind() {
   $("#relay-cancel").onclick = () => api("/api/stop", {}).catch(() => {});
   $("#dlg-relay").addEventListener("cancel", (e) => e.preventDefault());   // Esc 不關（要取消請按「取消這一回合」）
   $("#card-export").onclick = exportCard;
+  $("#card-known").onclick = () => markKnown(card.id);
+  $("#btn-add-char").onclick = () => openAdd("character");
+  $("#btn-add-item").onclick = () => openAdd("item");
+  $("#btn-add-loc").onclick = () => openAdd("location");
+  $("#add-ok").onclick = addNow;
+  $("#edit-ok").onclick = editNow;
+  for (const id of ["#add-body", "#edit-body"]) {   // 單行輸入欄按 Enter＝新增／儲存
+    $(id).addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing && e.target.tagName === "INPUT") { e.preventDefault(); (id === "#add-body" ? addNow : editNow)(); }
+    });
+  }
   $("#saveworld-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveWorld(); } });
   for (const b of root.querySelectorAll("[data-open]")) b.onclick = () => openDialog(b.dataset.open);
   for (const d of root.querySelectorAll("dialog")) {

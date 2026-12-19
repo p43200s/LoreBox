@@ -101,14 +101,19 @@ def prepare(scen: Scenario, card) -> dict:
     return out
 
 
-def current_card(scen: Scenario, state: dict) -> dict:
-    """目前主角的完整人物卡：文字欄位（含玩家這一局改過的簡介、描述）加上目前的數值。
-    自創主角與原主角都可以匯出。"""
+def current_card(scen: Scenario, state: dict, cid: str = "") -> dict:
+    """目前主角（或人物 cid，0.15.0）的完整人物卡：文字欄位（含玩家這一局改過的簡介、描述）加上目前的數值。
+    自創主角、原主角、世界的人物、AI 或玩家新增的人物都可以匯出。"""
     from game_state import card as card_with_overrides
-    p = state["player"]
-    base = card_with_overrides(scen, state, p["id"])
+    if cid and cid != state["player"]["id"]:
+        if cid not in state["npcs"] or cid not in scen.characters:
+            raise ValueError(f"沒有「{cid}」這個人物")
+        p = state["npcs"][cid]
+    else:
+        p = state["player"]
+    base = card_with_overrides(scen, state, cid or p["id"])
     out = {k: copy.deepcopy(base[k]) for k in TEXT_KEYS if k in base}
-    out["name"] = p.get("name") or base.get("name", "")
+    out["name"] = (p.get("name") if p is state["player"] else "") or base.get("name", "")
     out["attrs"] = {k: p[k] for k in scen.sheet["attrs"] if k in p}
     out["skills"] = dict(p.get("skills", {}))
     out["status"] = dict(p.get("status", {}))
@@ -121,9 +126,9 @@ def _file_name(name: str) -> str:
     return re.sub(r'[\\/:*?"<>|\s]+', "_", name).strip("_.") or "card"
 
 
-def export_card(scen: Scenario, state: dict, folder: Path, name: str = "") -> Path:
-    """把目前主角存成 data/cards/<名稱>.json；同名檔案已存在時加上 -2、-3…（不覆蓋）。"""
-    return write_card(scen, current_card(scen, state), folder, name)
+def export_card(scen: Scenario, state: dict, folder: Path, name: str = "", cid: str = "") -> Path:
+    """把目前主角（或人物 cid）存成 data/cards/<名稱>.json；同名檔案已存在時加上 -2、-3…（不覆蓋）。"""
+    return write_card(scen, current_card(scen, state, cid), folder, name)
 
 
 def card_of_character(data: dict) -> dict:

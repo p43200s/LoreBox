@@ -286,6 +286,22 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(next(x for x in st["npcs"] if x["id"] == cid)["known"])
         with self.assertRaises(ApiError):
             self.api("/api/known", {"id": "沒有這個人"})
+        # 編輯對話框的內容：新增的地點有出口清單；物品有數量；世界原本的地點沒有出口清單
+        info = self.api(f"/api/edit_info?kind=location&id={urllib.parse.quote(lid)}")
+        self.assertTrue(info["made"])
+        self.assertEqual(info["exits"], [st["location"]["id"]])
+        self.assertIn(st["location"]["id"], [x[0] for x in info["options"]])
+        self.assertNotIn("exits", self.api(f"/api/edit_info?kind=location&id={urllib.parse.quote(st['location']['id'])}"))
+        self.assertEqual(self.api(f"/api/edit_info?kind=item&id={urllib.parse.quote(iid)}")["count"], 5)
+        with self.assertRaises(ApiError):
+            self.api("/api/edit_info?kind=character&id=x")
+        # 匯出人物卡：任何人物都可以（遊戲中新增的人物帶回工坊）
+        out = self.api("/api/card_export", {"name": "測試匯出旅人", "id": res["created"]["id"]})
+        f = _paths.DATA / "cards" / out["file"]
+        self.addCleanup(f.unlink, True)
+        self.assertEqual(json.loads(f.read_text(encoding="utf-8"))["card"]["name"], "神秘旅人")
+        with self.assertRaises(ApiError):
+            self.api("/api/card_export", {"name": "x", "id": "沒有這個人"})
 
     def test_a2_card_summon_export(self):
         """人物檢視與修改、安排出場佇列、回合的 at、故事匯出、開新局預覽、全域預設。"""
