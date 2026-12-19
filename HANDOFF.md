@@ -1,6 +1,6 @@
 # LoreBox 專案交接筆記（給下一個 AI 對話）
 
-> **最後更新**：2026-12-19（**0.15.0「0.14.1 試玩回饋版」完成，只提交在本機、還沒推上 GitHub**（推送要先問使用者；0.13.0～0.14.1 也還沒推）：git `0.15.0-1`～`0.15.0-6`，加欄位，存檔仍是第 5 版。內容見 CHANGELOG [0.15.0]。**下一步：等使用者試玩 0.15.0**；有模型時照 ROADMAP 0.15.0 的未勾選項實測）
+> **最後更新**：2026-12-19（**0.15.0「0.14.1 試玩回饋版」完成，0.13.0～0.15.0 已全部推上 GitHub（2026-12-19，main 與 origin/main 一致）**（之後推送仍要先問使用者）：git `0.15.0-1`～`0.15.0-6`，加欄位，存檔仍是第 5 版。內容見 CHANGELOG [0.15.0]。**下一步：等使用者試玩 0.15.0**；有模型時照 ROADMAP 0.15.0 的未勾選項實測）
 > **0.15.0 的實作重點**（2026-12-19）：
 > - **時刻**：`game_chrono.parse_hhmm`、`check_starts`；`Calendar.starts`（分鐘）、`clock(slot, tick)`、`clock_fields`；`game_scenario.slot_entry` 接受 2～3 格、`slot_start`、`meta["slot_starts"]`；`game_state.clock_expr` 併進運算式 `time`（hour／minute／clock，沒有時刻是 -1）。
 > - **地點排序**：`ORDER_KEYS = ("characters", "locations", "scenarios")`；載入器照 `order.locations` 排地點；`ws_refs._value_kind` 認得 `order.*`；前端 `moveEntity(w, kind, e, dir)`（連按排隊，每次讀最新的 `curWorld()`）。
