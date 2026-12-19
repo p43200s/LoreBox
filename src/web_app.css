@@ -941,3 +941,19 @@ dialog .dlg-head > .dlg-x { flex: none; margin-left: auto; border-color: transpa
 dialog .dlg-head > .dlg-x:hover { border-color: var(--line); }
 dialog :is(.btns, .dlg-btns) { display: flex; justify-content: flex-end; gap: 6px; margin-top: 12px; }
 dialog :is(.btns, .dlg-btns) button { margin-left: 0; }
+
+/* AI 生成世界／人物（0.14.0） */
+#scr-workshop .aiw-draft, #scr-workshop #aiw-draft { max-height: 60vh; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+#scr-workshop .aiw-field { display: flex; flex-direction: column; gap: 2px; }
+#scr-workshop .aiw-field input { width: 100%; }
+#scr-workshop .aiw-title { font-weight: bold; margin-top: 6px; }
+#scr-workshop .aiw-row { display: flex; align-items: flex-start; gap: 6px; padding: 4px 0; border-top: 1px solid var(--line); }
+#scr-workshop .aiw-row input { margin-top: 4px; }
+#scr-workshop .aiw-card .aiw-title { margin-top: 0; }
+#scr-workshop :is(#dlg-ai-world, #dlg-ai-card) .row { display: flex; gap: 6px; align-items: center; }
+#scr-workshop :is(#dlg-ai-world, #dlg-ai-card) .row input { flex: 1; width: auto; }
+#scr-workshop .aiw-field, #scr-workshop .aiw-row { margin: 0; }
+#scr-workshop #aiw-draft > p { margin: 0; }
+#scr-workshop #aiw-draft label.aiw-row { display: flex; flex-direction: row; text-align: left; }
+#scr-workshop #aiw-draft label.aiw-row > input { width: auto; flex: none; }
+#scr-workshop #aiw-draft label.aiw-row > :not(input) { flex: 1; }

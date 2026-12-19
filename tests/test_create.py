@@ -297,5 +297,93 @@ class CreateTests(unittest.TestCase):
             self.assertIn(msg, err)
 
 
+class _JsonLLM:
+    kind, can_json = "local", True
+
+    def __init__(self, *replies):
+        self.replies, self.calls = list(replies), []
+
+    def complete_json(self, msgs, schema, sampling):
+        self.calls.append(schema)
+        return self.replies.pop(0)
+
+
+class WorldgenTests(unittest.TestCase):
+    """0.14.0：AI 生成人物卡、一句話生成世界、世界卡與人物卡匯出（假模型）。"""
+
+    def test_generate_card(self):
+        import game_worldgen as wg
+        scen = load_scenario(_paths.DATA, SID)
+        llm = _JsonLLM({"name": "灰鴉", "gender": "男", "age": 40, "brief": "沉默的獵人",
+                        "desc": {"身分性格": "獵人", "外貌裝備": "灰斗篷", "說話方式": "簡短"},
+                        "agenda": {"want": "復仇", "hide": "曾是盜賊", "next": "追蹤龍的足跡"},
+                        "faction": "不存在的陣營", "attrs": {"武勇": 999, "魔導": 1, "魅力": 50},
+                        "skills": {"劍術": 30, "元素魔法": 0, "鍛造": 10}})
+        out = wg.generate_card(llm, scen, "獵人")
+        f = out["fields"]
+        self.assertEqual(f["name"], "灰鴉")
+        self.assertNotIn("factions", f)
+        lo, hi = wg.stat_ranges(scen.sheet, list(scen.characters.values()))["attrs"]["武勇"]
+        self.assertTrue(lo <= f["attrs"].get("武勇", lo) <= hi, f)
+        self.assertNotEqual(f["attrs"].get("武勇"), 999)
+        self.assertEqual(llm.calls[0]["properties"]["attrs"]["properties"]["武勇"]["maximum"], hi)
+
+    def test_generate_world_and_create(self):
+        import game_worldgen as wg
+        import ws_templates as tpl
+        import ws_workshop as workshop
+        data = _paths.copy_data(self)
+        locs = [{"name": "霧港", "desc": "港口", "indoor": False, "exits": ["燈塔"]},
+                {"name": "燈塔", "desc": "老燈塔", "indoor": True, "exits": []},
+                {"name": "鹽市", "desc": "市集", "indoor": False, "exits": ["霧港"]}]
+        cast = {"characters": [{"name": n, "brief": "人", "desc": {}, "agenda": {"want": "a", "hide": "b", "next": "c"},
+                                "attrs": {"武勇": 50}} for n in ("海妲", "老葛", "蜜拉")]}
+        llm = _JsonLLM({"template": W, "name": "霧港奇譚", "description": "港口的冒險", "setting": "海邊的王國",
+                        "style": "冷峻", "opening": "霧裡傳來鐘聲。", "locations": locs}, cast)
+        draft = wg.generate_world(llm, "霧中的港口冒險", tpl.list_templates(), tpl.load)
+        self.assertEqual((draft["template"], len(draft["characters"]), len(draft["locations"])), (W, 3, 3))
+        files = wg.world_files(tpl.load(W), draft)
+        self.assertEqual(files["loc_燈塔.json"]["exits"], [{"to": "霧港"}])   # 出口補成雙向
+        self.assertEqual(files["scn_序章.json"]["start"]["location"], "霧港")
+        self.assertEqual(files["chr_老葛.json"]["schedule"], {"default": "霧港"})
+        self.assertEqual(files["world.json"]["sheet"], tpl.load(W)["files"]["world.json"]["sheet"])
+        wid = tpl.create_from_files(data, files, draft["name"])
+        v = workshop.validate(data, wid)
+        self.assertTrue(v["ok"], v)
+        self.assertIn("霧港", load_scenario(data, f"{wid}.序章").locations)
+        with self.assertRaises(tpl.TemplateError):
+            tpl.create_from_files(data, {"../x.json": {}}, "壞")
+
+    def test_world_card_and_character_card(self):
+        import tempfile
+        from pathlib import Path
+        import game_cards
+        import ws_workshop as workshop
+        data = _paths.copy_data(self)
+        with tempfile.TemporaryDirectory(dir=_paths.TEMP) as d:
+            out = workshop.export_world_card(data, W, Path(d))
+            self.assertTrue(out.name.endswith(".lorebox.json"))
+            res = workshop.import_world(data, str(out))
+            self.assertNotEqual(res["world"], W)
+            a, b = workshop.world_dir(data, W), workshop.world_dir(data, res["world"])
+            names = sorted(p.name for p in a.glob("*.json"))
+            self.assertEqual(names, sorted(p.name for p in b.glob("*.json")))
+            for n in names:
+                if n != "world.json":
+                    self.assertEqual(json.loads((a / n).read_text(encoding="utf-8")),
+                                     json.loads((b / n).read_text(encoding="utf-8")), n)
+            self.assertTrue(workshop.validate(data, res["world"])["ok"])
+            bad = Path(d) / "x.lorebox.json"
+            bad.write_text('{"format": "other"}', encoding="utf-8")
+            with self.assertRaises(workshop.WorkshopError):
+                workshop.import_world(data, str(bad))
+            scen = load_scenario(data, SID)
+            raw = workshop.read(data, W, "chr_莉莉絲.json")["data"]
+            p = game_cards.write_card(scen, game_cards.card_of_character(raw), Path(d))
+            card = game_cards.read_card_file(p)
+            self.assertEqual(card["card"]["name"], raw["name"])
+            self.assertNotIn("schedule", card["card"])
+
+
 if __name__ == "__main__":
     unittest.main()

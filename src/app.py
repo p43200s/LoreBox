@@ -92,8 +92,11 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/workshop/delete_world {world}         搬到回收桶 data\trash
   POST /api/workshop/restore_world {entry}        從回收桶還原（ID 被占用時自動改）
   POST /api/workshop/purge_trash {entry}          永久刪除回收桶裡的世界
-  POST /api/workshop/export_world {world}         匯出成 data\exports\<名稱>.zip
-  POST /api/workshop/import_world {path}          匯入 zip（ID、名稱重複時自動改）
+  POST /api/workshop/export_world {world, format}  匯出成 data\exports\<名稱>.zip（format "card"：<名稱>.lorebox.json 世界卡）
+  POST /api/workshop/import_world {path}          匯入 zip 或世界卡（ID、名稱重複時自動改）
+  POST /api/workshop/export_card {world, path}    工坊的人物 → data\cards 的人物卡
+  POST /api/workshop/ai_world {draft}             AI 生成世界的草稿（/api/ai_world）建成新世界
+  POST /api/ai_world {idea}                       一句話 → 世界草稿（範本、世界觀、地點、人物；不建檔）
   POST /api/workshop/pick_zip                     跳出選擇 zip 的視窗 {path}
   POST /api/workshop/open_backups {world}         用檔案總管開啟這個世界的備份資料夾
 """
@@ -147,6 +150,7 @@ from game_expr import ExprError  # noqa: E402
 import eng_hardware as hardware  # noqa: E402
 import eng_narrative as nar  # noqa: E402
 import game_generate as gen  # noqa: E402
+import game_worldgen as worldgen  # noqa: E402
 import eng_installer as installer  # noqa: E402
 import eng_models as models  # noqa: E402
 from eng_server import LlamaServer, ServerError  # noqa: E402
@@ -1346,14 +1350,16 @@ class Handler(BaseHTTPRequestHandler):
             out["world"] = workshop.restore_world(DATA, str(body.get("entry") or ""))
         elif name == "purge_trash":
             workshop.purge_trash(DATA, str(body.get("entry") or ""))
-        elif name == "export_world":
-            p = workshop.export_world(DATA, world, appinfo.EXPORTS)
+        elif name == "export_world":   # format：zip（預設）或 card（世界卡 .lorebox.json，0.14.0）
+            p = (workshop.export_world_card if body.get("format") == "card" else workshop.export_world)(
+                DATA, world, appinfo.EXPORTS)
             out.update(file=p.name, path=appinfo.short_path(p))
         elif name == "import_world":
             out.update(workshop.import_world(DATA, body.get("path")))
         elif name == "pick_zip":
             try:
-                return {"path": models.pick_file("選擇要匯入的世界（.zip）", "世界壓縮檔 (*.zip)|*.zip|所有檔案 (*.*)|*.*")}
+                return {"path": models.pick_file("選擇要匯入的世界（.zip 或世界卡 .lorebox.json）",
+                                                 "世界（*.zip、*.lorebox.json）|*.zip;*.lorebox.json|所有檔案 (*.*)|*.*")}
             except installer.InstallError as e:
                 raise workshop.WorkshopError(str(e)) from None
         elif name == "open_backups":
@@ -1410,6 +1416,23 @@ class Handler(BaseHTTPRequestHandler):
             log(f"工坊：人物卡 {p.name} → {world}/{rel}")
             return self.send_json({"ok": True, "world": world, "path": rel, "notes": notes,
                                    "validation": workshop.validate(DATA, world)})
+        elif name == "export_card":   # 工坊的人物 → data/cards 的人物卡（遊戲的自創主角、其他世界的「從人物卡匯入」都讀得到）
+            data = workshop.read(DATA, world, rel)
+            if not data["exists"] or not isinstance(data["data"], dict):
+                raise workshop.WorkshopError(f"找不到人物：{rel}")
+            sids = [sid for sid, _ in workshop.scenario_files(workshop.world_dir(DATA, world))]
+            if not sids:
+                raise workshop.WorkshopError("這個世界還沒有劇本：先新增一個劇本才能匯出人物卡")
+            scen = load_scenario(DATA, f"{world}.{sids[0]}", strict=False)
+            p = game_cards.write_card(scen, game_cards.card_of_character(data["data"]), CARDS)
+            log(f"工坊：匯出人物卡 {world}/{rel} → {p.name}")
+            return self.send_json({"ok": True, "file": p.name, "path": appinfo.short_path(p)})
+        elif name == "ai_world":   # AI 生成世界（0.14.0）：草稿（game_worldgen.generate_world）經過預覽、修改後建立
+            draft = body.get("draft") if isinstance(body.get("draft"), dict) else {}
+            files = worldgen.world_files(ws_templates.load(str(draft.get("template") or ws_templates.BLANK)), draft)
+            world = ws_templates.create_from_files(DATA, files, str(draft.get("name") or ""))
+            log(f"工坊：AI 生成世界 {world}")
+            return self.send_json({"ok": True, "world": world, "validation": workshop.validate(DATA, world)})
         elif name == "rename_id":
             kind, old, new = str(body.get("kind") or ""), str(body.get("id") or ""), str(body.get("new") or "").strip()
             res = ws_refs.rename(DATA, world, kind, old, new, apply=apply)
@@ -1574,7 +1597,7 @@ class Handler(BaseHTTPRequestHandler):
         app = self.app
         # 開新局、讀檔、刪存檔在沒有可玩的劇本時也能用；其他操作需要進行中的遊戲（沒有時回報原因）
         g = app._game if path in ("/api/new", "/api/load", "/api/delete_save", "/api/card_import",
-                                  "/api/generate", "/api/assist") else app.game
+                                  "/api/generate", "/api/assist", "/api/ai_world") else app.game
         if path in ("/api/undo", "/api/redo"):
             rec = g.undo() if path == "/api/undo" else g.redo()
             if rec is None:
@@ -1600,6 +1623,34 @@ class Handler(BaseHTTPRequestHandler):
             app.freeze(g)
             try:   # 取樣參數用各項輔助自己的（潤飾要穩定、取名要多樣）
                 return self.send_json(gen.assist(app.llm, scen, body))
+            except gen.GenerateError as e:
+                return self.error(str(e))
+            finally:
+                app.frozen = None
+        if path == "/api/ai_world":   # 一句話生成世界（0.14.0）：回傳草稿，工坊預覽後才建立
+            if not app.ready:
+                return self.error(f"模型尚未就緒：{app.engine['message']}")
+            app.freeze(g)
+            try:
+                tpls = ws_templates.list_templates()
+                out = worldgen.generate_world(app.llm, str(body.get("idea") or ""), tpls, ws_templates.load,
+                                              app.cfg["sampling"].get("suggest", {}))
+            except (gen.GenerateError, workshop.WorkshopError) as e:
+                return self.error(str(e))
+            finally:
+                app.frozen = None
+            return self.send_json(out)
+        if path == "/api/generate" and body.get("kind") == "card":   # AI 生成人物（完整人物卡，0.14.0）
+            if not app.ready:
+                return self.error(f"模型尚未就緒：{app.engine['message']}")
+            sid = str(body.get("scenario") or "")
+            if not sid:
+                return self.error("這個世界還沒有劇本：先新增一個劇本才能使用 AI")
+            scen = load_scenario(DATA, sid, strict=False)
+            app.freeze(g)
+            try:
+                return self.send_json(worldgen.generate_card(app.llm, scen, str(body.get("idea") or ""),
+                                                             {**app.cfg["sampling"].get("suggest", {}), "max_tokens": 1500}))
             except gen.GenerateError as e:
                 return self.error(str(e))
             finally:

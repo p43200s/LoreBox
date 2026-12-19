@@ -2480,6 +2480,8 @@ function entityPanel(w, kind) {
   P.mk("改 ID…", "改 ID，並一起改用到它的地方（敘述文字不會改）", need(() => renameId()), "rename");
   if (isChar) {
     P.mk("從人物卡匯入…", "把 data\\cards 裡的人物卡（遊戲中「匯出人物卡」存的）另存成這個世界的人物", importCard, "card").id = "btn-from-card";
+    P.mk("AI 生成人物…", "寫一句想法，請 AI 寫一張完整的人物卡（數值照這個世界已有人物的範圍，先預覽再新增）", aiCharacter, "ai-card", "ai-btn");
+    P.mk("匯出人物卡", "把選取的人物存成 data\\cards 的人物卡（其他世界可以「從人物卡匯入」，遊戲可以當自創主角）", need(exportCharacterCard), "export-card");
   } else {
     P.mk("AI 生成一組地點…", "寫一句概念，請 AI 產生 2～6 個彼此相連的地點（先預覽，確定後才建檔）", aiLocations, "ai", "ai-btn");
   }
@@ -2575,6 +2577,156 @@ async function aiLocations() {
   } catch (e) {
     alert(e.message);
   }
+}
+
+// 「AI 生成人物」（0.14.0）：一句話 → /api/generate（card）→ 預覽 → 新增人物並寫入整張人物卡
+async function aiCharacter() {
+  const sid = AIHelp.scenarioId();
+  if (!sid) return alert("這個世界還沒有劇本：先新增一個劇本才能使用 AI");
+  await saver.flush();
+  const dlg = $("#dlg-ai-card"), note = $("#aic-note"), view = $("#aic-preview"), ok = $("#aic-ok");
+  let fields = null;
+  note.textContent = "";
+  view.hidden = true;
+  ok.disabled = true;
+  $("#aic-close").onclick = () => dlg.close();
+  $("#aic-go").onclick = async () => {
+    note.textContent = "AI 正在寫人物卡…（要等模型就緒）";
+    ok.disabled = true;
+    try {
+      const r = await api("/api/generate", { kind: "card", scenario: sid, idea: $("#aic-idea").value.trim() });
+      fields = r.fields;
+      view.replaceChildren(...cardPreview(fields));
+      view.hidden = false;
+      ok.disabled = false;
+      note.textContent = r.notes?.length ? `已略過不合格式的部分：${r.notes.join("；")}` : "新增後可以在人物表單裡修改。";
+    } catch (e) {
+      note.textContent = e.message;
+    }
+  };
+  ok.onclick = async () => {
+    if (!fields) return;
+    try {
+      const r = await api("/api/workshop/create", { world: S.world, kind: "character", name: fields.name, scenario: null });
+      const r2 = await api("/api/workshop/file", { world: S.world, path: r.path, data: fields });
+      dlg.close();
+      await loadWorlds();
+      showValidation(r2.validation || r.validation);
+      await openDoc({ path: r.path, kind: "character", title: fields.name, tab: S.tab });
+    } catch (e) {
+      note.textContent = e.message;
+    }
+  };
+  dlg.showModal();
+  $("#aic-idea").focus();
+}
+
+// 人物卡草稿的唯讀預覽（AI 生成人物、AI 生成世界共用）
+function cardPreview(f) {
+  const line = (k, v) => { const p = el("div", "small"); p.append(el("b", null, `${k}：`), String(v)); return p; };
+  const out = [el("div", "aiw-title", [f.name, f.gender, f.age && `${f.age} 歲`].filter(Boolean).join("・"))];
+  if (f.brief) out.push(line("簡介", f.brief));
+  for (const [k, v] of Object.entries(f.desc || {})) out.push(line(k, v));
+  const ag = f.agenda || {};
+  for (const [k, label] of [["want", "想要"], ["hide", "隱瞞"], ["next", "接下來"]]) if (ag[k]) out.push(line(label, ag[k]));
+  if (f.factions?.length) out.push(line("陣營", f.factions.join("、")));
+  const stats = { ...(f.attrs || {}), ...(f.skills || {}) };
+  if (Object.keys(stats).length) out.push(line("數值", Object.entries(stats).map(([k, v]) => `${k} ${v}`).join("、")));
+  return out;
+}
+
+// 匯出人物卡（0.14.0）：工坊的人物 → data\cards（遊戲的自創主角、其他世界的「從人物卡匯入」都讀得到）
+async function exportCharacterCard(e) {
+  await saver.flush();
+  try {
+    const r = await api("/api/workshop/export_card", { world: S.world, path: e.path });
+    flash(`已匯出人物卡：${r.path}`);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+// 「AI 生成世界」（0.14.0）：一句話 → /api/ai_world（草稿）→ 修改、勾選 → /api/workshop/ai_world 建立
+function aiWorld() {
+  const dlg = $("#dlg-ai-world"), note = $("#aiw-note"), box = $("#aiw-draft"), ok = $("#aiw-ok");
+  let draft = null, read = null;
+  note.textContent = "規則與人物卡欄位沿用最接近的範本；要等模型就緒，約需一兩分鐘。";
+  box.hidden = true;
+  ok.disabled = true;
+  $("#aiw-close").onclick = () => dlg.close();
+  $("#aiw-go").onclick = async () => {
+    const idea = $("#aiw-idea").value.trim();
+    if (!idea) return ($("#aiw-idea").focus(), (note.textContent = "請先寫一句話描述想要的世界"));
+    note.textContent = "AI 正在設計世界（兩個步驟：世界觀與地點 → 人物）…";
+    ok.disabled = true;
+    $("#aiw-go").disabled = true;
+    try {
+      draft = await api("/api/ai_world", { idea });
+      read = fillWorldDraft(box, draft);
+      box.hidden = false;
+      ok.disabled = false;
+      note.textContent = draft.notes?.length ? `已略過不合格式的部分：${draft.notes.join("；")}` : "可以修改文字、取消勾選不要的地點或人物，再按「建立世界」。";
+    } catch (e) {
+      note.textContent = e.message;
+    } finally {
+      $("#aiw-go").disabled = false;
+    }
+  };
+  ok.onclick = async () => {
+    const d = read?.();
+    if (!d) return;
+    if (!d.locations.length || !d.characters.length) return (note.textContent = "至少要留一個地點和一位人物");
+    try {
+      const r = await api("/api/workshop/ai_world", { draft: d });
+      dlg.close();
+      await editWorld(r.world);
+    } catch (e) {
+      note.textContent = e.message;
+    }
+  };
+  dlg.showModal();
+  $("#aiw-idea").focus();
+}
+
+// 世界草稿的編輯畫面；回傳讀取目前內容的函式
+function fillWorldDraft(box, d) {
+  const field = (label, value, area = 0) => {
+    const w = el("label", "aiw-field");
+    const input = el(area ? "textarea" : "input");
+    if (area) input.rows = area;
+    input.value = value || "";
+    w.append(el("span", "small", label), input);
+    return [w, input];
+  };
+  const [fn, name] = field("世界名稱", d.name);
+  const [fd, desc] = field("一句話介紹", d.description);
+  const [fs, setting] = field("世界觀", d.setting, 6);
+  const [fy, style] = field("文風", d.style);
+  const [fo, opening] = field("序章開場白", d.opening, 4);
+  const pick = (title, list, render) => {
+    const sec = el("div", "aiw-sec");
+    sec.append(el("div", "aiw-title", title));
+    const rows = list.map((x, i) => {
+      const row = el("label", "aiw-row");
+      const check = el("input");
+      check.type = "checkbox";
+      check.checked = true;
+      row.append(check, ...render(x, i));
+      sec.append(row);
+      return { x, check };
+    });
+    return [sec, rows];
+  };
+  const [ls, locs] = pick("地點（第一個是開場的地方）", d.locations || [], (l) => {
+    const v = el("div");
+    v.append(el("b", null, l.name + (l.indoor ? "（室內）" : "")), el("span", "small", `　${l.desc}　→ ${(l.exits || []).join("、") || "（無出口）"}`));
+    return [v];
+  });
+  const [cs, chars] = pick("人物（第一位勾選的是主角）", d.characters || [], (c) => { const v = el("div", "aiw-card"); v.append(...cardPreview(c)); return [v]; });
+  box.replaceChildren(el("p", "small", `範本：${d.template_name}（規則、曆法、人物卡欄位）`), fn, fd, fs, fy, fo, ls, cs);
+  return () => ({ ...d, name: name.value.trim(), description: desc.value.trim(), setting: setting.value.trim(),
+    style: style.value.trim(), opening: opening.value.trim(),
+    locations: locs.filter((r) => r.check.checked).map((r) => r.x), characters: chars.filter((r) => r.check.checked).map((r) => r.x) });
 }
 
 // === 劇本分頁：左邊是劇本清單，編輯區上方是子分頁 ===
@@ -3511,6 +3663,7 @@ function worldRow(w) {
     homeButton("重新命名", null, () => renameWorld(w)),
     homeButton("複製", null, () => newWorld(w.id)),
     homeButton("匯出", null, () => exportWorld(w), "打包成 zip 放到 data\\exports，可以分享給別人匯入"),
+    homeButton("匯出世界卡", null, () => exportWorld(w, "card"), "存成單一檔案 <名稱>.lorebox.json 放到 data\\exports，可以分享給別人匯入"),
     homeButton("備份", null, () => api("/api/workshop/open_backups", { world: w.id }).catch((e) => alert(e.message)),
       "開啟這個世界的自動備份資料夾（data\\backups）"),
     homeButton("刪除", "del", () => deleteWorld(w)));
@@ -3535,8 +3688,8 @@ function renameWorld(w) {
   if (name && name !== w.name) homeAct("rename_world", { world: w.id, name }, `已改名為「${name}」。`);
 }
 
-async function exportWorld(w) {
-  const r = await homeAct("export_world", { world: w.id }, "");
+async function exportWorld(w, format = "zip") {
+  const r = await homeAct("export_world", { world: w.id, format }, "");
   if (r) {
     homeMsg(`已匯出「${w.name}」：${r.path}　`,
       homeButton("開啟資料夾", "link", () => api("/api/open_exports", {}).catch((e) => alert(e.message))));
@@ -3550,11 +3703,11 @@ function deleteWorld(w) {
 
 async function importWorld() {
   let path = "";
-  homeMsg("請在跳出的視窗選擇世界的 zip 檔（視窗可能在瀏覽器後面）…");
+  homeMsg("請在跳出的視窗選擇世界的 zip 檔或世界卡 .lorebox.json（視窗可能在瀏覽器後面）…");
   try {
     path = (await api("/api/workshop/pick_zip", {})).path;
   } catch (e) {   // 無法開啟選擇檔案的視窗：改成手動輸入路徑
-    path = (prompt(`${e.message}\n\n請輸入 zip 檔的完整路徑：`) || "").trim();
+    path = (prompt(`${e.message}\n\n請輸入 zip 檔或世界卡的完整路徑：`) || "").trim();
   }
   homeMsg("");
   if (!path) return;
@@ -3932,6 +4085,7 @@ function bind() {
   $("#btn-rename").onclick = renameId;
   $("#btn-validate").onclick = validate;
   $("#btn-new-world").onclick = () => newWorld();
+  $("#btn-ai-world").onclick = aiWorld;
   $("#btn-from-template").onclick = () => {
     const t = (S.templates || []).find((x) => x.id !== "空白世界");
     newWorld(t ? "tpl:" + t.id : "");

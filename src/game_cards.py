@@ -123,11 +123,19 @@ def _file_name(name: str) -> str:
 
 def export_card(scen: Scenario, state: dict, folder: Path, name: str = "") -> Path:
     """把目前主角存成 data/cards/<名稱>.json；同名檔案已存在時加上 -2、-3…（不覆蓋）。"""
-    card = current_card(scen, state)
+    return write_card(scen, current_card(scen, state), folder, name)
+
+
+def card_of_character(data: dict) -> dict:
+    """世界的人物檔 → 人物卡內容（工坊的「匯出人物卡」，0.14.0）：只取人物卡的欄位。"""
+    return {k: copy.deepcopy(data[k]) for k in CARD_KEYS if k in data}
+
+
+def write_card(scen: Scenario, card: dict, folder: Path, name: str = "") -> Path:
     data = {"version": CARD_VERSION, "world": scen.world_id, "sheet": sheet_signature(scen), "card": card,
             "time": time.strftime("%Y-%m-%d %H:%M")}
     folder.mkdir(parents=True, exist_ok=True)
-    base = _file_name(name or card["name"])
+    base = _file_name(name or card.get("name") or "card")
     path, n = folder / f"{base}.json", 2
     while path.exists():
         path, n = folder / f"{base}-{n}.json", n + 1

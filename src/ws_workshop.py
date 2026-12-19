@@ -900,12 +900,55 @@ def export_world(data_dir: Path, world: str, out_dir: Path) -> Path:
     return out
 
 
+WORLD_CARD = "lorebox-world"   # 世界卡（0.14.0）：一個 .lorebox.json 檔，{format, version, name, files: {檔名: 內容}}
+
+
+def export_world_card(data_dir: Path, world: str, out_dir: Path) -> Path:
+    """匯出成 out_dir\\<世界名稱>.lorebox.json（同名時加上（2）……）：單一檔案，方便分享。"""
+    wd = world_dir(data_dir, world)
+    name = _name_of(wd / "world.json", world)
+    base = _safe_file_name(name)
+    out, i = out_dir / f"{base}.lorebox.json", 1
+    while out.exists():
+        i += 1
+        out = out_dir / f"{base}（{i}）.lorebox.json"
+    files = {p.name: _read(p) for p in _world_files(wd)}
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"format": WORLD_CARD, "version": 1, "name": name, "files": files},
+                              ensure_ascii=False, indent=1), encoding="utf-8")
+    return out
+
+
+def _read_world_card(p: Path) -> tuple[dict, list[str]]:
+    """世界卡 → ({檔名: bytes}, 略過的檔名)。"""
+    if p.stat().st_size > IMPORT_MAX_TOTAL:
+        raise WorkshopError("檔案太大，不像是 LoreBox 的世界卡")
+    try:
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        raise WorkshopError("世界卡格式錯誤（不是 JSON）") from None
+    if not (isinstance(data, dict) and data.get("format") == WORLD_CARD and isinstance(data.get("files"), dict)):
+        raise WorkshopError("這不是 LoreBox 的世界卡")
+    files, skipped = {}, []
+    for name, content in data["files"].items():
+        if not isinstance(name, str) or "/" in name or "\\" in name or not known_file(name):
+            skipped.append(str(name))
+            continue
+        files[name] = json.dumps(content, ensure_ascii=False, indent=1).encode("utf-8")
+    if "world.json" not in files:
+        raise WorkshopError("世界卡裡沒有 world.json")
+    return files, skipped
+
+
 def import_world(data_dir: Path, path) -> dict:
-    """匯入 zip（export_world 匯出的，或直接把世界的檔案壓成 zip）：找到 world.json 所在的資料夾，
+    """匯入 zip（export_world 匯出的，或直接把世界的檔案壓成 zip）或世界卡（.lorebox.json）：
     只取遊戲認得的檔名；ID 或名稱和現有的世界重複時自動改。回傳 {world, name, skipped: [略過的檔名]}。"""
     p = Path(str(path or "").strip().strip('"'))
     if not p.is_file():
         raise WorkshopError(f"找不到檔案：{p}")
+    if p.suffix.lower() == ".json":
+        files, skipped = _read_world_card(p)
+        return _install_world(data_dir, files, "", skipped)
     try:
         z = zipfile.ZipFile(p)
     except (zipfile.BadZipFile, OSError):
@@ -938,14 +981,18 @@ def import_world(data_dir: Path, path) -> dict:
             if i.file_size > IMPORT_MAX_FILE or total > IMPORT_MAX_TOTAL:
                 raise WorkshopError("壓縮檔裡的檔案太大，不像是 LoreBox 的世界")
             files[name] = z.read(i)
+    return _install_world(data_dir, files, prefix.rstrip("/").rsplit("/", 1)[-1], skipped)
+
+
+def _install_world(data_dir: Path, files: dict, folder: str, skipped: list[str]) -> dict:
+    """匯入的檔案（{檔名: bytes}）寫成新世界；folder 是原本的資料夾名稱（當 ID 的候選）。"""
     try:
         world = json.loads(files["world.json"].decode("utf-8-sig"))
         if not isinstance(world, dict):
             raise ValueError
     except ValueError:
-        raise WorkshopError("壓縮檔裡的 world.json 格式錯誤") from None
+        raise WorkshopError("world.json 格式錯誤") from None
     name = str(world.get("name") or "").strip() or "匯入的世界"
-    folder = prefix.rstrip("/").rsplit("/", 1)[-1]
     wid = _free_id(data_dir, folder if is_id(folder) else (make_id(name) or "world"))
     new_name = _free_name(data_dir, name)
     if new_name != name:

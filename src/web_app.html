@@ -363,6 +363,7 @@
       <span class="spacer"></span>
       <button type="button" id="btn-new-world" class="primary">＋ 新增世界</button>
       <button type="button" id="btn-from-template" title="用內建的範本世界開始（同名時自動改名，不會覆蓋現有世界）">從範本新增…</button>
+      <button type="button" id="btn-ai-world" title="寫一句話，請 AI 設計世界觀、地點與人物（先預覽、可以修改，確定後才建立）">AI 生成世界…</button>
       <button type="button" id="btn-import-world">匯入世界…</button>
     </header>
     <div id="home-msg" class="notice" hidden></div>
@@ -424,6 +425,24 @@
       <div id="new-error" class="error" hidden></div>
       <div class="btns"><button type="button" id="new-cancel">取消</button><button id="new-ok" value="ok" class="primary">建立</button></div>
     </form>
+  </dialog>
+
+  <!-- AI 生成世界（0.14.0）：一句話 → 草稿（範本、世界觀、地點、人物）→ 修改、勾選 → 建立新世界 -->
+  <dialog id="dlg-ai-world" class="long">
+    <h3 data-info="規則、曆法與人物卡欄位沿用 AI 挑的範本；地點、人物、開場白是新寫的。建立後是一個新世界，有一個劇本「序章」，從第一個地點開始，第一位人物是主角。">AI 生成世界</h3>
+    <div class="row"><input id="aiw-idea" maxlength="200" placeholder="一句話，例如：蒸汽與魔法並存的港口城市，主角是剛被開除的鐘錶匠"><button type="button" id="aiw-go" class="primary">產生</button></div>
+    <p id="aiw-note" class="small"></p>
+    <div id="aiw-draft" hidden></div>
+    <div class="btns"><button type="button" id="aiw-close">關閉</button><button type="button" id="aiw-ok" class="primary" disabled>建立世界</button></div>
+  </dialog>
+
+  <!-- AI 生成人物（0.14.0）：一句話 → 完整人物卡（數值照同世界人物的範圍）→ 預覽後新增 -->
+  <dialog id="dlg-ai-card" class="long">
+    <h3 data-info="能力值與技能夾在這個世界已有人物的範圍內；陣營只能選世界已有的。">AI 生成人物</h3>
+    <div class="row"><input id="aic-idea" maxlength="200" placeholder="一句想法（選填），例如：替黑市跑腿的少年，其實是貴族的私生子"><button type="button" id="aic-go" class="primary">產生</button></div>
+    <p id="aic-note" class="small"></p>
+    <div id="aic-preview" class="aiw-draft" hidden></div>
+    <div class="btns"><button type="button" id="aic-close">關閉</button><button type="button" id="aic-ok" class="primary" disabled>新增人物</button></div>
   </dialog>
 
   <dialog id="dlg-names" class="names">

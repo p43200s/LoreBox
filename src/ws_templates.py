@@ -85,6 +85,21 @@ def create_world(data_dir: Path, tid: str, name: str = "", wid: str = "", folder
     return wid
 
 
+def create_from_files(data_dir: Path, files: dict, name: str) -> str:
+    """用一組檔案（AI 生成世界的結果，game_worldgen.world_files）建立新世界；同名自動改名。回傳世界 ID。"""
+    for fname in files:
+        if not isinstance(fname, str) or "/" in fname or "\\" in fname or not ws.known_file(fname):
+            raise TemplateError(f"不認得的檔名：{fname!r}")
+    name = ws._free_name(data_dir, str(name or "").strip() or "新世界")
+    wid = ws._free_id(data_dir, ws._id_for(name, "", "世界"))
+    dst = ws.worlds_dir(data_dir) / wid
+    dst.mkdir(parents=True)
+    for fname, content in files.items():
+        ws.write_json(dst / fname, content)
+    ws._rename(dst / "world.json", name)
+    return wid
+
+
 def make_template(world_dir: Path, name: str = "", description: str = "") -> str:
     """把世界資料夾轉成範本檔的文字（純資料常值）。"""
     files = {}

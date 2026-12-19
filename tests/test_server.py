@@ -423,6 +423,20 @@ class ServerTests(unittest.TestCase):
             self.api("/api/workshop/file", {"world": wid, "path": "world.json", "data": world})
         self.api("/api/workshop/purge_trash", {"entry": entry})
         self.assertEqual(self.api("/api/workshop/home")["trash"], [])
+        # 0.14.0：AI 生成世界的草稿建立成新世界（不需要模型）；世界卡、人物卡匯出
+        draft = {"template": _paths.WORLD, "name": "伺服器測試世界", "setting": "海邊", "opening": "開場",
+                 "locations": [{"name": "碼頭", "desc": "d", "exits": ["倉庫"]}, {"name": "倉庫", "desc": "d", "exits": []}],
+                 "characters": [{"name": "阿洛", "brief": "主角"}, {"name": "貝拉"}]}
+        r = self.api("/api/workshop/ai_world", {"draft": draft})
+        self.addCleanup(shutil.rmtree, _paths.DATA / "worlds" / r["world"], True)
+        self.assertTrue(r["validation"]["ok"], r["validation"])
+        with self.assertRaises(ApiError):
+            self.api("/api/ai_world", {"idea": "x"})   # 離線模式沒有模型
+        out = self.api("/api/workshop/export_world", {"world": r["world"], "format": "card"})
+        self.assertTrue(out["file"].endswith(".lorebox.json"))
+        (appinfo.EXPORTS / out["file"]).unlink()
+        card = self.api("/api/workshop/export_card", {"world": r["world"], "path": "chr_貝拉.json"})
+        self.assertTrue((_paths.DATA / "cards" / card["file"]).is_file())
         # 運算式的可用名稱與即時檢查
         names = {n["name"]: n for n in self.api(f"/api/workshop/names?world={urllib.parse.quote(_paths.WORLD)}")}
         self.assertIn("player.魅力", names)
