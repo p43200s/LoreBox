@@ -95,6 +95,9 @@ function actionsFor(ref) {
   return out;
 }
 
+// 行動名稱後面的耗時（0.13.1）：「（耗時：1刻）」；不花時間的不寫
+const costText = (a) => (a.cost ? `（耗時：${a.cost}）` : "");
+
 function closeMenu() {
   $("#menu-pop").hidden = true;
 }
@@ -111,97 +114,67 @@ function openMenu(ref, anchor) {
     pop.append(head);
     if (t.desc) pop.append(el("div", "pop-desc", t.desc));
     const ready = ["ready", "offline"].includes(view.engine.state) && !busy && !view.ending;
+    // 0.13.1：分隔線上面是會占一回合的行動（標出耗時），下面是不花時間的系統功能
+    const turnItems = [], sysItems = [];
+    const item = (group, label, cls, title, disabled, onclick) => {
+      const b = el("button", "pop-item" + (cls ? " " + cls : ""), label);
+      b.type = "button";
+      b.title = title || "";
+      b.disabled = disabled;
+      b.onclick = onclick;
+      group.push(b);
+      return b;
+    };
     const list = actionsFor(ref);
     for (const { a, t: target, label } of list) {
-      const b = el("button", "pop-item", label + (a.items.length ? "…" : ""));
-      b.type = "button";
-      b.title = a.hint || "";
-      b.disabled = !ready;
+      const b = item(turnItems, label + (a.items.length ? "…" : "") + costText(a), "", a.hint, !ready,
+        // 組合互動（行動有搭配物品）：從對象的選單點，接著選要用的物品
+        () => (a.items.length ? comboMenu(a, { target, anchor }) : act(a, target, label)));
       addChance(b, target);
-      // 組合互動（行動有搭配物品）：從對象的選單點，接著選要用的物品
-      b.onclick = () => (a.items.length ? comboMenu(a, { target, anchor }) : act(a, target, label));
-      pop.append(b);
     }
     if (t.kind === "item") {   // 組合互動：先選物品，再選對象
       const iid = ref.slice(5);
       for (const a of view.actions.filter((x) => x.items.some((i) => i.id === iid))) {
-        const b = el("button", "pop-item", `${a.name}…`);
-        b.type = "button";
-        b.title = (a.hint ? a.hint + "\n" : "") + "接著選擇對象";
-        b.disabled = !ready;
-        b.onclick = () => comboMenu(a, { item: a.items.find((i) => i.id === iid), anchor });
-        pop.append(b);
+        item(turnItems, `${a.name}…${costText(a)}`, "", (a.hint ? a.hint + "\n" : "") + "接著選擇對象", !ready,
+          () => comboMenu(a, { item: a.items.find((i) => i.id === iid), anchor }));
       }
+    }
+    const cid = cardId(ref);
+    if (ref.startsWith("npc:") && tradeOptions(cid).length) {   // 交易：買賣、贈送、索取、偷竊（選一項就是這回合的行動）
+      item(turnItems, "交易…", "", "看看對方賣什麼、身上有什麼，或把東西賣給、送給對方（選一項就當作這一回合的行動）", !ready,
+        () => { closeMenu(); openTrade(cid); });
     }
     const other = view.actions.find((a) => a.builtin === "other" && a.targets.some((x) => x.ref === ref));
     if (other) {
-      const b = el("button", "pop-item other", "其他……");
-      b.type = "button";
-      b.title = "自己寫想做的事";
-      b.disabled = !ready || view.engine.state !== "ready";
-      b.onclick = () => { closeMenu(); setPending({ action: other.id, ref, name: t.name }); };
-      pop.append(b);
+      item(turnItems, "其他……", "", "自己寫想做的事（占一回合）", !ready || view.engine.state !== "ready",
+        () => { closeMenu(); setPending({ action: other.id, ref, name: t.name }); });
     }
     const offers = (view.offers || []).filter((o) => o.where.includes(ref));
     if (offers.length) {   // 布告欄（地點、環境物）與委託人：查看可以接的委託，不占回合
-      const b = el("button", "pop-item extra", `${ref.startsWith("npc:") ? "委託" : "查看委託"}（${offers.length}）…`);
-      b.type = "button";
-      b.title = "看看這裡可以接的委託；接下不占回合，下一回合開始時生效";
-      b.onclick = () => { closeMenu(); openBoard(ref, t.name); };
-      pop.append(b);
+      item(sysItems, `${ref.startsWith("npc:") ? "委託" : "查看委託"}（${offers.length}）…`, "extra",
+        "看看這裡可以接的委託；接下不占回合，下一回合開始時生效", false, () => { closeMenu(); openBoard(ref, t.name); });
     }
-    if (!list.length && !other && !offers.length) pop.append(el("div", "pop-desc", "現在沒有能做的事"));
-    if (ref === "self" && view.locked.length) pop.append(el("div", "pop-desc", "尚未解鎖：" + view.locked.join("、")));
-    const cid = cardId(ref);
     const mate = cid && combatUnit(cid);
     if (mate?.moves?.length) {   // 戰鬥中的同行者：指揮下一回合的招式與對象，不占回合
-      const b = el("button", "pop-item extra", "指揮（下一回合）…");
-      b.type = "button";
-      b.title = "指定這個同伴下一回合用的招式與對象；沒指揮時由同伴自己判斷";
-      b.disabled = busy || !!view.ending;
-      b.onclick = () => orderMenu(mate, anchor);
-      pop.append(b);
-      if (mate.order) {
-        const c = el("button", "pop-item extra", "取消指揮");
-        c.type = "button";
-        c.disabled = busy || !!view.ending;
-        c.onclick = () => { closeMenu(); orderCancel(mate.id); };
-        pop.append(c);
-      }
-    }
-    if (ref.startsWith("npc:") && tradeOptions(cid).length) {   // 交易：買賣、贈送、索取、偷竊
-      const b = el("button", "pop-item", "交易…");
-      b.type = "button";
-      b.title = "看看對方賣什麼、身上有什麼，或把東西賣給、送給對方";
-      b.disabled = !ready;
-      b.onclick = () => { closeMenu(); openTrade(cid); };
-      pop.append(b);
+      item(sysItems, "指揮（下一回合）…", "extra", "指定這個同伴下一回合用的招式與對象；沒指揮時由同伴自己判斷",
+        busy || !!view.ending, () => orderMenu(mate, anchor));
+      if (mate.order) item(sysItems, "取消指揮", "extra", "", busy || !!view.ending, () => { closeMenu(); orderCancel(mate.id); });
     }
     const npc = ref.startsWith("npc:") && view.npcs.find((n) => n.id === cid);
     if (npc && (npc.temporary || npc.leaving)) {   // 臨時出場的人：下一回合開始時離開，不占回合
-      const b = el("button", "pop-item extra", npc.leaving ? "取消目送離去" : "目送離去");
-      b.type = "button";
-      b.title = "讓這個臨時出場的人在下一回合離開（說書人會寫出告別），不占回合";
-      b.disabled = busy || !!view.ending;
-      b.onclick = () => { closeMenu(); npc.leaving ? cancelSendOff(cid) : sendOff(cid); };
-      pop.append(b);
+      item(sysItems, npc.leaving ? "取消目送離去" : "目送離去", "extra", "讓這個臨時出場的人在下一回合離開（說書人會寫出告別），不占回合",
+        busy || !!view.ending, () => { closeMenu(); npc.leaving ? cancelSendOff(cid) : sendOff(cid); });
     }
     if (ref.startsWith("absent:")) {
       const queued = view.summons.some((q) => q.id === cid);
-      const b = el("button", "pop-item extra", queued ? "取消安排出場" : "安排出場…");
-      b.type = "button";
-      b.title = "讓這個人物在下一回合來到你身邊（巧遇、救援、偷襲……），不占回合";
-      b.disabled = busy || !!view.ending;
-      b.onclick = () => { closeMenu(); queued ? cancelSummon(cid) : openSummon(cid); };
-      pop.append(b);
+      item(sysItems, queued ? "取消安排出場" : "安排出場…", "extra", "讓這個人物在下一回合來到你身邊（巧遇、救援、偷襲……），不占回合",
+        busy || !!view.ending, () => { closeMenu(); queued ? cancelSummon(cid) : openSummon(cid); });
     }
-    if (cid) {
-      const b = el("button", "pop-item extra", "詳細資訊…");
-      b.type = "button";
-      b.title = "檢視描述、陣營、數值與關係，也可以修改";
-      b.onclick = () => { closeMenu(); openCard(cid); };
-      pop.append(b);
-    }
+    if (cid) item(sysItems, "詳細資訊…", "extra", "看描述、陣營、數值與關係，也可以修改（不花時間）", false, () => { closeMenu(); openCard(cid); });
+    if (!turnItems.length && !offers.length) pop.append(el("div", "pop-desc", "現在沒有能做的事"));
+    pop.append(...turnItems);
+    if (turnItems.length && sysItems.length) pop.append(el("div", "pop-sep"));
+    pop.append(...sysItems);
   }
   pop.hidden = false;
   LB.place(pop, anchor);   // 貼著被點的東西出現，整個留在視窗內
@@ -217,35 +190,57 @@ function renderQuests(v) {
   root.querySelector('[data-panel="quests"]').hidden = !list.length;
   const active = list.filter((q) => q.status === "active").length;
   $("#quest-info").textContent = list.length ? `進行中 ${active}` : "";
-  const off = busy || !!v.ending;
+  // 0.13.1：只列名稱與狀態，點了開詳情（委託人、說明、階段、期限、放棄）
   $("#quests").replaceChildren(...list.map((q) => {
-    const box = el("div", "quest " + q.status);
-    const head = el("div", "qhead");
-    head.append(el("b", null, q.name), el("span", "badge " + ({ done: "good", failed: "bad" }[q.status] || ""), q.status_label));
-    if (q.deadline) head.append(el("small", "qdeadline", "剩 " + q.deadline));
-    box.append(head);
-    if (q.giver) box.append(el("div", "small", "委託人：" + q.giver));
-    if (q.desc && q.status !== "done") box.append(el("div", "small", q.desc));
-    if (q.status === "active" || q.status === "done") {
-      const ul = el("ul", "qstages");
-      for (const st of q.stages) ul.append(el("li", st.done || q.status === "done" ? "done" : "now", st.text));
-      if (q.stages.length) box.append(ul);
-    }
-    const btn = (label, title, fn) => {
-      const b = el("button", "mini", label);
-      b.type = "button";
-      b.title = title;
-      b.disabled = off;
-      b.onclick = fn;
-      box.append(b);
-    };
-    if (q.accepting) {
-      box.append(el("div", "small", "下一回合開始時接下"));
-      btn("取消接下", "不接這個委託了", () => simple("/api/quest_accept_cancel", { quest: q.id }));
-    } else if (q.status === "active") btn(q.abandoning ? "取消放棄" : "放棄", "下一回合開始時放棄這個任務",
-      () => simple(q.abandoning ? "/api/quest_abandon_cancel" : "/api/quest_abandon", { quest: q.id }));
-    return box;
+    const row = el("button", "quest-row " + q.status);
+    row.type = "button";
+    row.dataset.quest = q.id;
+    row.title = "看任務的詳細內容";
+    const note = q.accepting ? "下一回合接下" : q.abandoning ? "下一回合放棄" : q.deadline ? "剩 " + q.deadline : "";
+    row.append(el("span", "qname", q.name), el("small", "qnote", note),
+      el("span", "badge " + ({ done: "good", failed: "bad" }[q.status] || ""), q.status_label));
+    row.onclick = () => openQuest(q.id);
+    return row;
   }));
+  if ($("#dlg-quest").open) openQuest($("#dlg-quest").dataset.quest, true);
+}
+
+function openQuest(id, refresh) {
+  const q = (view.quests || []).find((x) => x.id === id);
+  const dlg = $("#dlg-quest");
+  if (!q) { if (dlg.open) dlg.close(); return; }
+  dlg.dataset.quest = id;
+  $("#quest-title").textContent = q.name;
+  const badge = $("#quest-badge");
+  badge.className = "badge " + ({ done: "good", failed: "bad" }[q.status] || "");
+  badge.textContent = q.status_label;
+  const body = [];
+  if (q.giver) body.push(el("p", "small", "委託人：" + q.giver));
+  if (q.deadline) body.push(el("p", "small qdeadline", "期限：剩 " + q.deadline));
+  if (q.desc) body.push(el("p", null, q.desc));
+  if ((q.status === "active" || q.status === "done") && q.stages.length) {
+    const ul = el("ul", "qstages");
+    for (const st of q.stages) ul.append(el("li", st.done || q.status === "done" ? "done" : "now", st.text));
+    body.push(el("h4", null, "階段"), ul);
+  }
+  if (q.accepting) body.push(el("p", "small", "下一回合開始時接下（送出回合前都可以取消）。"));
+  if (q.abandoning) body.push(el("p", "small", "下一回合開始時放棄（送出回合前都可以取消）。"));
+  $("#quest-body").replaceChildren(...body);
+  const off = busy || !!view.ending;
+  const ops = [];
+  const btn = (label, title, url, cls = "") => {
+    const b = el("button", cls, label);
+    b.type = "button";
+    b.title = title;
+    b.disabled = off;
+    b.onclick = () => simple(url, { quest: q.id }).catch((e) => notice(e.message));
+    ops.push(b);
+  };
+  if (q.accepting) btn("取消接下", "不接這個委託了", "/api/quest_accept_cancel");
+  else if (q.status === "active") btn(q.abandoning ? "取消放棄" : "放棄任務", "下一回合開始時放棄這個任務",
+    q.abandoning ? "/api/quest_abandon_cancel" : "/api/quest_abandon", q.abandoning ? "" : "del");
+  $("#quest-ops").replaceChildren(...ops);
+  if (!refresh && !dlg.open) openDialog("dlg-quest");
 }
 
 function renderCreated(v) {
@@ -344,6 +339,13 @@ function openTrade(cid) {
 
 const ACTION_TEXT = { keep: "留下", drop: "刪除", merge: "併入" };
 
+// 記憶面板空白時的同一句話（0.13.1）；why 放在滑鼠提示
+function memEmpty(tag, why = "") {
+  const n = el(tag, "mempty", "（尚無）");
+  if (why) n.title = why;
+  return n;
+}
+
 function renderSections(m) {
   const list = m.sections || [];
   $("#sections-info").textContent = list.length ? `${list.length} 節` : "";
@@ -367,7 +369,7 @@ function renderSections(m) {
     b.onclick = () => jumpToTurn(s.from);
     d.append(b);
     return d;
-  }) : [el("div", "small", "（尚無，回合數還沒超過原文視窗）")]));
+  }) : [memEmpty("div", "回合數還沒超過原文視窗")]));
 }
 
 // 線索簿（0.13.0）：故事裡出現過的伏筆；還沒解開的在上面，收尾的劃線
@@ -381,7 +383,7 @@ function renderHooks(v) {
     if (!h.done && HOOK_STAGE[h.stage]) li.append(el("small", null, `　${HOOK_STAGE[h.stage]}`));
     li.title = `第 ${h.turn} 回合出現`;
     return li;
-  }) : [el("li", "small", "（尚無）")]));
+  }) : [memEmpty("li")]));
 }
 
 // 捲到某一回合；還沒載入時先往前載入
@@ -537,27 +539,6 @@ function drawMap() {
   $("#map-box").replaceChildren(svg);
   $("#map-acts").replaceChildren();
   $("#map-info").textContent = "點一下地點選擇前往。";
-}
-
-// 說書人設定（0.13.0）：只影響這一局
-function openNarration() {
-  const n = view.narration;
-  const sel = $("#nar-preset");
-  const base = n.presets.find((p) => p.id === n.base.preset);
-  sel.replaceChildren(new Option(`世界原本的設定${base ? `（${base.label}）` : ""}`, n.base.preset),
-    ...n.presets.filter((p) => p.id !== n.base.preset).map((p) => new Option(p.label, p.id)));
-  sel.value = n.current.preset;
-  $("#nar-view").value = n.current.view;
-  $("#nar-backstage").checked = !!n.current.backstage;
-  $("#nar-backstage").disabled = !n.novel;
-  $("#nar-note").textContent = n.novel ? "" : "幕後場景要有 AI 說書人（目前是無 AI 模式或手動轉貼）。";
-  openDialog("dlg-narration");
-}
-
-async function saveNarration() {
-  const values = { preset: $("#nar-preset").value, view: $("#nar-view").value, backstage: $("#nar-backstage").checked };
-  await simple("/api/narration", { values });
-  $("#dlg-narration").close();
 }
 
 // 人際關係圖（0.12.0）
@@ -1192,15 +1173,16 @@ function renderClock(c) {
   }
 }
 
-// 情境健康度（0.12.0）：最新一回合送給說書人的資料各占多少容量、快取命中、裁掉了什麼、最近幾回合的秒數
+// AI 記憶容量（0.12.0 的情境健康度，0.13.1 改名）：最新一回合送給說書人的資料各占多少容量、快取命中、裁掉了什麼、最近幾回合的秒數
 const PART_COLORS = ["var(--sky-night)", "var(--accent)", "var(--sky-day)", "var(--good)", "var(--sky-dusk)", "var(--speech)", "var(--muted)"];   // 只用 CSS 變數（深色模式也對）
 function renderHealth(v) {
   const box = $("#health");
   const turns = v.turns.filter((t) => t.prompt_parts && t.budget);
   const t = turns[turns.length - 1];
-  if (!t) { box.replaceChildren(el("div", "small", "（還沒有資料：說書人寫過一回合後才有）")); return; }
+  if (!t) { box.replaceChildren(memEmpty("div", "說書人寫過一回合後才有")); $("#health-info").textContent = ""; return; }
   const parts = Object.entries(t.prompt_parts);
   const used = parts.reduce((a, [, n]) => a + n, 0);
+  $("#health-info").textContent = `${Math.round((used / t.budget) * 100)}%`;
   const bar = el("div", "hbar");
   parts.forEach(([name, n], i) => {
     if (!n) return;
@@ -1305,11 +1287,13 @@ function renderSide() {
   if (m.error && m.error !== lastMemoryError)   // 同一個原因只提示一次
     notice(`長期記憶整理失敗（下回合自動重試）：${m.error}`);
   lastMemoryError = m.error;
-  $("#memory-summary").textContent = m.summary || "（尚無，回合數還沒超過原文視窗）";
+  $("#memory-summary").replaceChildren(m.summary || memEmpty("div", "回合數還沒超過原文視窗"));
+  $("#summary-info").textContent = m.summary ? `${m.summary.length} 字` : "";
   renderSections(m);
   renderHooks(v);
-  $("#chronicle").replaceChildren(...(m.chronicle.length ? m.chronicle : [{ when: "", text: "（尚無）" }])
-    .map((c) => el("li", null, `${c.when ? c.when + "　" : ""}${c.text}`)));
+  $("#chronicle-info").textContent = m.chronicle.length ? `${m.chronicle.length} 則` : "";
+  $("#chronicle").replaceChildren(...(m.chronicle.length
+    ? m.chronicle.map((c) => el("li", null, `${c.when ? c.when + "　" : ""}${c.text}`)) : [memEmpty("li")]));
 
   // 右欄：敵方（戰鬥中）、在場人物（同行者在左欄，敵方的具名人物在敵方面板）、未登場角色、墓地
   renderCombat(v);
@@ -2108,8 +2092,7 @@ function bind() {
   $("#btn-undo").onclick = () => simple("/api/undo");
   $("#btn-relgraph").onclick = () => openRelGraph().catch((e) => alert(e.message));
   $("#btn-map").onclick = () => openMap().catch((e) => notice(e.message));
-  $("#btn-narration").onclick = () => { if (view) openNarration(); };
-  $("#nar-ok").onclick = () => saveNarration().catch((e) => notice(e.message));
+  LB.on("view", (v) => { view = v; buildNames(); renderStory(); renderSide(); });   // 環境設定改了這一局的說書人
   $("#relgraph-here").onchange = () => { if (relGraph) drawRelGraph(); };
   $("#btn-redo").onclick = () => simple("/api/redo");
   $("#btn-suggest").onclick = suggestNow;

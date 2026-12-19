@@ -301,6 +301,10 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 /* 可以點的東西：主角名、人物名、敘事裡的名稱、側欄的物品與環境 */
 #scr-game .ref { cursor: pointer; }
 #scr-game .ref:hover { color: var(--accent); }
+/* 左右欄可以點的名稱（0.13.1）：虛線底線＋▾，看得出點了會跳出選單 */
+#scr-game :is(#col-left, #col-right) .ref:not(.chip-btn):not(button) { text-decoration: underline dotted var(--accent); text-underline-offset: 3px; }
+#scr-game :is(#col-left, #col-right) .ref:not(.chip-btn):not(button):not(.is-new)::after { content: "▾"; font-size: .7em; margin-left: 2px; color: var(--accent); text-decoration: none; display: inline-block; }
+#scr-game .chip-btn.ref:hover { border-color: var(--accent); }
 #scr-game .ref.inline { text-decoration: underline dotted; text-decoration-color: var(--accent); text-underline-offset: 3px; }
 #scr-game .refs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; }
 #scr-game .refs > .small { width: 100%; margin-top: 4px; }
@@ -312,7 +316,7 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-game .pop-desc { font-size: 12px; color: var(--muted); padding: 2px 6px 4px; }
 #scr-game .pop-item { text-align: left; border-color: transparent; background: none; padding: 3px 8px; }
 #scr-game .pop-item:hover:not(:disabled), #scr-game .pop-item:focus { background: var(--bg); border-color: var(--line); outline: none; }
-#scr-game .pop-item.other { color: var(--muted); border-top: 1px dashed var(--line); border-radius: 0 0 4px 4px; }
+#scr-game .pop-sep { border-top: 1px solid var(--line); margin: 4px 2px; }   /* 上：占一回合的行動；下：不花時間的系統功能（0.13.1） */
 #scr-game .pop-item.extra { color: var(--muted); font-size: 13px; }
 
 /* 故事 */
@@ -366,7 +370,15 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-game .pool-row.queued > span { color: var(--accent); font-weight: bold; }
 #scr-game #pool { margin-top: 4px; }
 #scr-game .pre { white-space: pre-wrap; font-size: 13px; }
-#scr-game #chronicle { padding-left: 18px; font-size: 12px; margin: 0; }
+/* 記憶面板的五段（0.13.1）：同一種小標題、字級與條列 */
+#scr-game .msec { margin-top: 6px; }
+#scr-game .panel .msec > h4 { display: flex; align-items: baseline; gap: 6px; margin: 0 0 3px; padding-top: 4px; border-top: 1px solid var(--soft); }
+#scr-game .panel .msec > h4 small { margin-left: auto; color: var(--muted); font-weight: normal; font-size: 12px; }
+#scr-game .msec .mbody, #scr-game .msec .mlist { font-size: 13px; line-height: 1.55; margin: 0; }
+#scr-game .msec ul.mlist { padding-left: 1.2em; }
+#scr-game .msec ul.mlist li { margin: 1px 0; }
+#scr-game .msec .mempty { color: var(--muted); list-style: none; }
+#scr-game .msec ul.mlist:has(> .mempty) { padding-left: 0; }
 #scr-game .chance { font-size: 11px; opacity: .85; }
 #scr-game .chance.hi { color: var(--hi); }
 #scr-game .chance.mid { color: var(--mid); }
@@ -419,8 +431,8 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop #ws-top { display: flex; align-items: center; gap: 12px; padding: 8px 14px 0; background: var(--panel); border-bottom: 1px solid var(--line); }
 #scr-workshop #ws-top h1 { margin: 0 6px 6px 0; font-size: 17px; color: var(--accent); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 #scr-workshop #tabs { display: flex; flex-wrap: wrap; gap: 2px 14px; min-width: 0; align-items: flex-end; }
-#scr-workshop #tabs .tab-group { display: inline-flex; align-items: flex-end; gap: 2px; padding-left: 10px; border-left: 1px solid var(--line); }
-#scr-workshop #tabs .tab-group:first-child { border-left: none; padding-left: 0; }
+#scr-workshop #tabs .tab-group { display: inline-flex; align-items: flex-end; gap: 2px; padding-left: 8px; margin-left: 6px; border-left: 2px solid var(--line); }
+#scr-workshop #tabs .tab-group:first-child { border-left: none; padding-left: 0; margin-left: 0; }
 /* AI 輔助（0.13.0） */
 #scr-workshop .ai-tool { font-size: 12px; }
 #scr-workshop.no-ai .dice-btn { display: none; }
@@ -430,7 +442,6 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop .assist-before { color: var(--muted); text-decoration: line-through; white-space: pre-wrap; margin: 3px 0 3px 22px; }
 #scr-workshop .assist-after { width: calc(100% - 22px); margin-left: 22px; }
 #scr-workshop .dice-list { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 3px; }
-#scr-workshop #tabs .tab-glabel { color: var(--muted); font-size: 11px; align-self: center; margin-right: 4px; }
 #scr-workshop #tabs .tab { border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; background: none; padding: 5px 12px 6px;
   color: var(--muted); margin-bottom: -1px; }
 #scr-workshop #tabs .tab:hover { color: var(--text); }
@@ -658,6 +669,7 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 .fold { border: none; background: none; padding: 0 4px; margin-left: 6px; color: var(--muted); font-size: 12px; cursor: pointer; vertical-align: 1px; }
 .fold:hover { color: var(--accent); }
 .folded > :not(h3):not(legend):not(h4) { display: none !important; }
+#scr-game .panel.folded > :not(h3.phead) { display: none !important; }   /* 整個面板收合時只留標題（0.13.1） */
 fieldset.folded { padding-bottom: 2px !important; }
 button[data-ico]::before { content: attr(data-ico); margin-right: .3em; opacity: .85; font-weight: normal; }
 .map-legend { letter-spacing: .02em; }
@@ -772,14 +784,20 @@ button[data-ico]::before { content: attr(data-ico); margin-right: .3em; opacity:
 #scr-workshop .stances select.s-ally { color: var(--good); }
 #scr-workshop .stances select.s-enemy { color: var(--bad); }
 /* 0.11.0：任務、本局新增、交易、新登場 */
-#scr-game .quest { border-bottom: 1px solid var(--soft); padding: 4px 0; font-size: 13px; }
-#scr-game .quest .qhead { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-#scr-game .quest.done, #scr-game .quest.failed { opacity: .65; }
-#scr-game .quest .qdeadline { color: var(--accent); }
-#scr-game .quest .qstages { margin: 2px 0 2px 1.2em; padding: 0; font-size: 12px; }
-#scr-game .quest .qstages li.done { color: var(--muted); text-decoration: line-through; }
-#scr-game .quest .qstages li.now { font-weight: bold; }
-#scr-game .quest button { margin-top: 2px; }
+/* 任務（0.13.1）：左欄一列一個名稱，詳情在 #dlg-quest */
+#scr-game .quest-row { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; background: none; border: none;
+  border-bottom: 1px solid var(--soft); border-radius: 0; padding: 4px 2px; font-size: 13px; cursor: pointer; color: var(--text); }
+#scr-game .quest-row:hover { background: var(--soft); }
+#scr-game .quest-row .qname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#scr-game .quest-row .qnote { color: var(--accent); white-space: nowrap; }
+#scr-game .quest-row.done, #scr-game .quest-row.failed { opacity: .65; }
+#scr-game #dlg-quest { width: min(460px, 92vw); }
+#scr-game #dlg-quest .qdeadline { color: var(--accent); }
+#scr-game #dlg-quest .qstages { margin: 2px 0 6px 1.2em; padding: 0; }
+#scr-game #dlg-quest .qstages li.done { color: var(--muted); text-decoration: line-through; }
+#scr-game #dlg-quest .qstages li.now { font-weight: bold; }
+#scr-game #dlg-quest .dlg-btns { align-items: center; }
+#scr-game #dlg-quest #quest-ops { margin-right: auto; }
 #scr-game .created-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; font-size: 13px; }
 #scr-game .created-row > :first-child { flex: 1; }
 #scr-game .is-new::after { content: "新"; font-size: 10px; font-weight: normal; color: var(--on-accent); background: var(--accent); border-radius: 6px; padding: 0 4px; margin-left: 3px; vertical-align: 1px; text-decoration: none; display: inline-block; }
@@ -858,7 +876,15 @@ html[data-theme="dark"] { --tone-love: #e07aa3; --tone-plot: #7ba6e6; --tone-lif
 #scr-game .hwarn { color: var(--bad); }
 
 /* 人際關係圖（0.12.0） */
-#scr-game #relgraph-box svg.relgraph { width: 100%; max-height: 60vh; }
+/* 路線圖、關係圖（0.13.1）：上方一列標題、功能與關閉；圖填滿剩下的空間、縮放到放得下 */
+#scr-game dialog.graph { overflow: hidden; padding: 14px 20px; }
+#scr-game dialog.graph .dlg-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 6px; }
+#scr-game dialog.graph .dlg-head h3 { margin: 0; }
+#scr-game dialog.graph .dlg-head > .small { flex: 1; min-width: 8em; }
+#scr-game dialog.graph .dlg-head > button[value="close"] { margin-left: auto; }
+#scr-game dialog.graph .dlg-head label.inline { display: flex; gap: 4px; align-items: center; }
+#scr-game dialog.graph .graph-box { flex: 1; min-height: 0; display: flex; }
+#scr-game dialog.graph .graph-box svg { width: 100%; height: 100%; max-height: none; display: block; }
 #scr-game .rg-edge { stroke-width: 2; cursor: pointer; }
 #scr-game .rg-good { stroke: var(--good); fill: var(--good); }
 #scr-game .rg-bad { stroke: var(--bad); fill: var(--bad); }
@@ -869,11 +895,11 @@ html[data-theme="dark"] { --tone-love: #e07aa3; --tone-plot: #7ba6e6; --tone-lif
 #scr-game .rg-node.away circle { stroke-dasharray: 4 3; opacity: .7; }
 #scr-game .rg-node text { fill: var(--text); font-size: 13px; }
 /* 路線圖（0.13.0） */
-#scr-game #map-box svg.routemap { width: 100%; height: 52vh; display: block; }
+
 #scr-game .rm-edge { stroke: var(--muted); stroke-width: 2; }
 #scr-game .rm-edge.closed { stroke-dasharray: 5 4; opacity: .5; }
 #scr-game .rm-head { fill: var(--muted); }
-#scr-game .rm-cost { fill: var(--muted); font-size: 11px; }
+#scr-game .rm-cost { fill: var(--muted); font-size: 12px; }
 #scr-game .rm-node { cursor: pointer; outline: none; }
 #scr-game .rm-node circle { fill: var(--panel); stroke: var(--accent); stroke-width: 2; }
 #scr-game .rm-node.here circle { fill: var(--accent); }
@@ -882,8 +908,10 @@ html[data-theme="dark"] { --tone-love: #e07aa3; --tone-plot: #7ba6e6; --tone-lif
 #scr-game .rm-node.sel circle, #scr-game .rm-node:focus-visible circle { stroke-width: 4; }
 #scr-game .rm-node text { fill: var(--text); font-size: 13px; }
 #scr-game .rm-node text, #scr-game .rm-cost { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
-#scr-game #map-acts { gap: 8px; margin-top: 6px; min-height: 2em; }
+#scr-game #map-acts { gap: 8px; margin: 0; }
+#scr-game #map-acts:empty { display: none; }
 #scr-game #hooks li.done { text-decoration: line-through; color: var(--muted); }
 #scr-game #hooks li small { color: var(--accent); }
-#scr-game #dlg-narration label { display: block; margin: 6px 0; }
-#scr-game #dlg-narration label.inline { display: flex; gap: 6px; align-items: flex-start; }
+#dlg-env #env-narration label { display: grid; grid-template-columns: 170px 1fr; align-items: center; gap: 2px 12px; margin: 6px 0; font-size: 13px; }
+#dlg-env #env-narration select { min-width: 0; padding: 3px 4px; margin: 0; }
+#dlg-env #env-narration label.inline { display: flex; gap: 6px; align-items: flex-start; }

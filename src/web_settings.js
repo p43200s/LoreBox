@@ -31,6 +31,7 @@ async function open(tab) {
   const [, , game] = await Promise.all([loadEnv(), loadSetup(), api("/api/settings", {})]);
   $("#set-debug").checked = game.debug;
   renderAll();
+  await renderGameNarration();
   showTab(TABS.includes(tab) ? tab : envTab);
   $("#env-error").hidden = true;
   if (!root.open) root.showModal();
@@ -59,6 +60,38 @@ function showTab(name) {
   for (const b of root.querySelectorAll(".tabs [data-tab]")) b.classList.toggle("active", b.dataset.tab === name);
   for (const p of root.querySelectorAll("[data-tabpane]")) p.hidden = p.dataset.tabpane !== name;
   renderJob();
+}
+
+// === 這一局的說書人（0.13.1，原本在遊戲畫面頂列）：只在遊戲中出現，改了立即套用到這一局 ===
+
+async function renderGameNarration() {
+  const box = $("#env-narration");
+  let n = null;
+  if (LB.current() === "game") n = (await api("/api/state").catch(() => null))?.narration;
+  box.hidden = !n;
+  if (!n) return;
+  const sel = $("#nar-preset");
+  const base = n.presets.find((p) => p.id === n.base.preset);
+  sel.replaceChildren(new Option(`世界原本的設定${base ? `（${base.label}）` : ""}`, n.base.preset),
+    ...n.presets.filter((p) => p.id !== n.base.preset).map((p) => new Option(p.label, p.id)));
+  sel.value = n.current.preset;
+  $("#nar-view").value = n.current.view;
+  $("#nar-person").value = n.current.person || "third";
+  $("#nar-backstage").checked = !!n.current.backstage;
+  $("#nar-backstage").disabled = !n.novel;
+  $("#nar-note").textContent = n.novel ? "" : "幕後場景要有 AI 說書人（目前是無 AI 模式或手動轉貼）。";
+}
+
+async function saveGameNarration() {
+  const values = { preset: $("#nar-preset").value, view: $("#nar-view").value,
+    person: $("#nar-person").value, backstage: $("#nar-backstage").checked };
+  try {
+    LB.emit("view", await api("/api/narration", { values }));
+    flashSaved("已套用到這一局");
+  } catch (e) {
+    $("#env-error").textContent = e.message;
+    $("#env-error").hidden = false;
+  }
 }
 
 // === 欄位表單（依後端的欄位定義產生），每次修改立即寫入 ===
@@ -716,6 +749,7 @@ function bind() {
     await api("/api/settings", { debug: e.target.checked }).catch((err) => alert(err.message));
     LB.emit("config", env);
   };
+  for (const id of ["#nar-preset", "#nar-view", "#nar-person", "#nar-backstage"]) $(id).onchange = () => saveGameNarration();
   $("#btn-layout-reset").onclick = () => { LB.emit("layout-reset"); flashSaved("已還原遊戲版面"); };
   watchSetup();
 }

@@ -43,9 +43,17 @@ const Nav = (() => {
     dock(screen === "menu" || (screen === "workshop" && Workshop.atHome()));
   }
 
+  // 遊戲中要離開遊戲畫面（工坊、開始新局、讀取紀錄）時先確認（0.13.1）。說書人還在寫時改由遊戲畫面的
+  // canLeave 詢問（會取消這一回合），這裡不重複問；「離開遊戲」本身另有確認。
+  function leaveOk() {
+    if (LB.current() !== "game" || !Game.canLeave(true)) return true;
+    return confirm("會離開目前的遊戲，進度已自動存檔。確定嗎？");
+  }
+
   // 前往主選單畫面的某一頁（開始新局、讀取紀錄）
   function panel(name) {
     close();
+    if (!leaveOk()) return;
     if (LB.current() === "menu") Menu.showPanel(name);
     else LB.show("menu", { panel: name });
   }
@@ -68,7 +76,7 @@ const Nav = (() => {
     for (const b of nav.querySelectorAll("[data-panel]")) b.onclick = () => panel(b.dataset.panel);
     q("#btn-savegame").onclick = () => { close(); if (LB.current() === "game") Game.openSaves(); };
     q("#btn-saveworld").onclick = () => { close(); if (LB.current() === "game") Game.openSaveWorld(); };
-    q("#btn-workshop").onclick = () => { close(); LB.show("workshop", { home: true }); };
+    q("#btn-workshop").onclick = () => { close(); if (leaveOk()) LB.show("workshop", { home: true }); };
     q("#btn-env").onclick = () => { close(); Settings.open(LB.current() === "game" ? "game" : undefined); };
     q("#btn-quit").onclick = () => { close(); Menu.quit(); };
     LB.on("screen", sync);

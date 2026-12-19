@@ -165,6 +165,12 @@ const Forms = (() => {
       options(input, [["", "（未設定）"], ["true", f.yes || "是"], ["false", f.no || "否"]],
         value === undefined ? "" : String(value));
       get = () => (input.value === "" ? undefined : input.value === "true");
+    } else if (t === "select" && f.dflt !== undefined) {
+      // 有預設值的選單（0.13.1）：選項完整列出、沒寫時選中預設值；選回預設值時不寫進檔案
+      input = el("select");
+      const opts = typeof f.options === "function" ? f.options() : f.options;
+      options(input, opts, value ?? f.dflt);
+      get = () => (input.value === String(f.dflt) ? undefined : f.num ? Number(input.value) : input.value);
     } else if (t === "select") {
       input = el("select");
       const opts = typeof f.options === "function" ? f.options() : f.options;
@@ -322,7 +328,7 @@ const Forms = (() => {
       input = el("div", "summon");
       const sel = el("select");
       const cond = value && typeof value === "object";
-      options(sel, [["", "可以（預設）"], ["false", "不能"], ["cond", "有條件"]], cond ? "cond" : value === false ? "false" : "");
+      options(sel, [["", "可以"], ["false", "不能"], ["cond", "有條件"]], cond ? "cond" : value === false ? "false" : "");
       const when = el("input");
       Object.assign(when, { type: "text", value: cond ? value.when ?? "" : "", placeholder: "條件，例如 npc.信任 >= 25（npc 是這個人物）" });
       when.classList.add("mono");
@@ -486,7 +492,11 @@ const Forms = (() => {
       checks.length = 0;
       const tbl = el("table");
       const head = el("tr");
-      const allCols = keyed ? [{ ...keyed, key: "$key" }, ...cols] : cols;
+      const baseCols = keyed ? [{ ...keyed, key: "$key" }, ...cols] : cols;
+      // renameKind（0.13.1）：ID 欄右邊加「改 ID」，一起改用到它的地方（ws_refs 的種類）
+      const at = f.renameKind ? baseCols.findIndex((c) => c.key === "id") : -1;
+      const allCols = at < 0 ? baseCols : [...baseCols.slice(0, at + 1), { key: "$rename", type: "button", label: "", text: "改 ID", width: "58px",
+        title: "改 ID，並一起改用到它的地方（敘述文字不會改）", onClick: (row) => renameEntry(f.renameKind, row) }, ...baseCols.slice(at + 1)];
       const ops0 = !f.fixed || f.reorder;   // reorder：固定列（不能刪、不能新增）但可以調整順序
       if (ops0) head.append(el("th", "ops"));   // 刪除、上移、下移放在每一列的最左邊
       for (const c of allCols) {
@@ -788,12 +798,15 @@ const Editors = (() => {
   const modeOpts = (ctx) => (ctx.world.modes || []).filter((m) => m && idOf(m)).map((m) => [idOf(m), m.name || idOf(m)]);
   const factionOpts = (ctx) => (ctx.world.factions || []).filter((x) => x && idOf(x)).map((x) => [idOf(x), x.name || idOf(x)]);
   const idCol = { key: "id", label: "ID（選填）", width: "14%", title: "空白時從名稱產生；運算式、效果用 ID" };
+  // 標籤型狀態的選項與初始值（人物沒寫時用世界的初始值，沒寫初始值時是第一個選項）
+  const tagOpts = (sd) => (sd.options || []).map((o) => [o.name, o.name]);
+  const tagInit = (sd) => sd.init ?? (sd.options || [])[0]?.name ?? "";
   // 戰鬥：會的招式（多選，可以直接新增招式）與戰敗時的下場
   const ON_DEFEAT = [["die", "死亡"], ["flee", "逃走"], ["captured", "被俘"]];
   const movesField = (ctx) => ({ key: "moves", label: "招式", type: "multi", options: ctx.moves || [],
     onAdd: newMove, addText: "＋新增招式", note: (ctx.moves || []).length ? "新增的招式存進「招式」分頁，傷害等細節到那裡設定" : "「招式」分頁還沒有招式；可以直接新增" });
   const combatFields = (ctx) => [movesField(ctx),
-    { key: "on_defeat", label: "戰敗時", type: "select", options: ON_DEFEAT, empty: "死亡（預設）",
+    { key: "on_defeat", label: "戰敗時", type: "select", options: ON_DEFEAT, dflt: "die",
       note: "劇情關鍵人物可以設成逃走或被俘，不會死" }];
   const combatText = (ctx, r) => { const names = Object.fromEntries(ctx.moves || []);
     const m = (r.moves || []).map((x) => names[x] || x).join("、");
@@ -846,7 +859,7 @@ const Editors = (() => {
 
   // 能力值、技能、關係值：一列一項；分級（和技能的成長）在「分級…」小視窗
   const statTable = (key, label) => ({
-    key, label, type: "table",
+    key, label, type: "table", renameKind: { "sheet.attrs": "attr", "sheet.skills": "skill", "sheet.relation": "relation" }[key],
     columns: [
       { key: "name", label: "名稱", width: "14%" },
       idCol,
@@ -884,7 +897,7 @@ const Editors = (() => {
 
   // 狀態：數值狀態有上下限效果，標籤型狀態有選項；都在「更多…」小視窗
   const statusTable = () => ({
-    key: "sheet.status", label: "狀態", type: "table",
+    key: "sheet.status", label: "狀態", type: "table", renameKind: "status",
     note: "數值狀態例如生命、體力；標籤型狀態例如「異常狀態：正常／中毒／灼傷」，在「分級與效果」裡列選項。",
     columns: [
       { key: "name", label: "名稱", width: "12%" },
@@ -929,12 +942,12 @@ const Editors = (() => {
       { key: "narration.preset", label: "預設風格", type: "select", options: () => S.styles || [], empty: "（不用預設風格）",
         note: "內建的文風與寫作規則；下面的「說書人口氣」會接在後面" },
       { key: "narration.style", label: "說書人口氣", type: "textarea", rows: 3, placeholder: "例如：冷靜克制，多寫環境聲音" },
-      { key: "narration.view", label: "視角", type: "select", options: [["omniscient", "全知：可以寫人物內心與遠處發生的事"]],
-        empty: "限知（預設）：只寫主角看得到、聽得到的" },
+      { key: "narration.view", label: "視角", type: "select", dflt: "limited",
+        options: [["limited", "限知：只寫主角看得到、聽得到的"], ["omniscient", "全知：可以寫人物內心與遠處發生的事"]] },
       { key: "narration.backstage", label: "幕後場景", type: "bool", default: true,
         note: "全知時每 3 回合多寫一段主角不在場的場景，顯示在正文下方" },
-      { key: "narration.person", label: "敘事人稱", type: "select", options: [["second", "第二人稱（用「你」稱呼主角）"]],
-        empty: "第三人稱（預設）" },
+      { key: "narration.person", label: "敘事人稱", type: "select", dflt: "third",
+        options: [["third", "第三人稱：用名字稱呼主角"], ["second", "第二人稱：用「你」稱呼主角"], ["first", "第一人稱：主角用「我」自述"]] },
       { key: "narration.length.min", label: "每回合最少字數", type: "int", placeholder: 150 },
       { key: "narration.length.max", label: "每回合最多字數", type: "int", placeholder: 350 },
       { key: "narration.rules", label: "額外的寫作規則（每行一條）", type: "lines", rows: 3,
@@ -943,8 +956,8 @@ const Editors = (() => {
       { type: "section", label: "敘事導演", tab: "world",
         note: "有 AI 說書人時，導演追蹤伏筆、在劇情平淡時安排事件或給說書人一張「劇情牌」（只是寫作指示，不改數值）。寫了權重的事件只由導演挑選。" },
       { key: "director.enabled", label: "啟用", type: "bool", default: true },
-      { key: "director.pacing", label: "節奏", type: "select", options: [["緩", "緩：比較少安排事件"], ["快", "快：常常安排事件"]],
-        empty: "中（預設）" },
+      { key: "director.pacing", label: "節奏", type: "select", dflt: "中",
+        options: [["緩", "緩：比較少安排事件"], ["中", "中：偶爾安排事件"], ["快", "快：常常安排事件"]] },
 
       { type: "section", label: "曆法", tab: "calendar", note: "有月份時一年天數＝各月天數相加。" },
       { key: "calendar.era", label: "紀元名稱", placeholder: "例如：永寧" },
@@ -989,12 +1002,9 @@ const Editors = (() => {
       { type: "section", label: "物品的自訂欄位", tab: "rules", note: "物品除了名稱、描述以外的文字欄位，例如「價格說明」「來歷」。" },
       fieldTable("fields.item", "物品欄位"),
 
-      { type: "section", label: "陣營", tab: "factions", note: "人物可以加入多個陣營，第一個是主要陣營（顯示用）。立場只要寫一邊，沒寫的是中立，同陣營一律是盟友。兩人的陣營之間有敵對沒盟友是敵對、有盟友沒敵對是盟友；兩者都有時類別排前面的勝出，並告訴說書人「立場矛盾」。運算式可用 npc.stance 判斷人物對主角的立場。" },
-      { key: "faction_categories", label: "陣營類別", type: "csv", placeholder: "例如：組織, 種族",
-        note: "選填。每個人物每個類別最多一個陣營（加入同類別的新陣營時自動退出舊的）；排前面的類別在立場矛盾時優先" },
-      { key: "factions", label: "陣營", type: "table",
+      { type: "section", label: "陣營", tab: "factions", note: "人物可以加入多個陣營，第一個是主要陣營（顯示用）。立場只要寫一邊，沒寫的是中立，同陣營一律是盟友。兩人的陣營之間有敵對沒盟友是敵對、有盟友沒敵對是盟友；兩者都有時照陣營清單的順序（主要陣營優先），並告訴說書人「立場矛盾」。運算式可用 npc.stance 判斷人物對主角的立場。" },
+      { key: "factions", label: "陣營", type: "table", renameKind: "faction",
         columns: [{ key: "name", label: "名稱", width: "16%" }, idCol,
-          { key: "category", label: "類別", type: "select", width: "14%", options: () => (S.worldData?.faction_categories || []).map((c) => [c, c]) },
           { key: "desc", label: "說明（給說書人）" }] },
       { key: "factions", label: "陣營之間的立場", type: "stances" },
 
@@ -1017,7 +1027,7 @@ const Editors = (() => {
         note: "由大到小四個數：碾壓、優勢、均衡、劣勢的下限（再低是絕望）" },
 
       { type: "section", label: "模式", tab: "rules", note: "例如戰鬥：行動的 mode 效果進入模式，模式中只出現寫了這個模式的行動（觀察、其他到處都能用）。退出行動一定成功；exit_when 成立或對手全都離場時自動退出。" },
-      { key: "modes", label: "模式", type: "table",
+      { key: "modes", label: "模式", type: "table", renameKind: "mode",
         columns: [
           { key: "name", label: "名稱", width: "14%" },
           idCol,
@@ -1050,7 +1060,7 @@ const Editors = (() => {
   // AI 新增事物（world.json 的 generate）：只有開關；數量上限與新事物的數值由程式決定
   function generateFields(ctx) {
     return [
-      { type: "section", label: "進階：AI 新增事物", tab: "world", folded: true,
+      { type: "section", label: "進階：AI 新增事物", tab: "world",
         note: "說書人寫到新登場的事物時，程式依這裡的開關建檔（只存在那一局的存檔，可以「另存為新世界」）。數量上限與數值由程式決定：人物用屬性的初始值、物品只用內建原型（雜物、線索、鑰匙）、地點的前往耗時沿用附近的路。" },
       { key: "generate.character", label: "允許 AI 新增人物", type: "bool", default: true },
       { key: "generate.item", label: "允許 AI 新增物品", type: "bool", default: true },
@@ -1092,7 +1102,7 @@ const Editors = (() => {
     const locs = [...ctx.locations, ["away", "不在場（away）"]];
     const out = [
       { type: "section", label: "基本" },
-      { key: "id", label: "ID", readonly: true, note: "等於檔名，不能修改" },
+      { key: "id", label: "ID", readonly: true, note: "等於檔名；要改請按上方的「改 ID」（用到它的地方一起改）" },
       { key: "name", label: "名稱", optional: false },
       { key: "gender", label: "性別" },
       { key: "age", label: "開場年齡", type: "int", note: "會隨遊戲中的年份增長" },
@@ -1113,7 +1123,7 @@ const Editors = (() => {
       out.push({ type: "section", label, note: "空白表示使用世界的預設值（顯示為淡色）。" });
       for (const [id, sd] of sheetDefs(ctx, group)) {
         out.push(sd.type === "tag"
-          ? { key: `${group}.${id}`, label: sd.name || id, type: "select", options: (sd.options || []).map((o) => [o.name, o.name]), empty: "預設" }
+          ? { key: `${group}.${id}`, label: sd.name || id, type: "select", options: tagOpts(sd), dflt: tagInit(sd) }
           : { key: `${group}.${id}`, label: sd.name || id, type: "int", placeholder: sd.init ?? "" });
       }
     }
@@ -1140,7 +1150,7 @@ const Editors = (() => {
     const factName = Object.fromEntries(facts);
     const stat = (group, title) => sheetDefs(ctx, group).map(([id, sd]) => (sd.type === "tag"
       ? { key: `${group}.${id}`, label: sd.name || id, title, group, type: "select", width: "96px",
-        options: (sd.options || []).map((o) => [o.name, o.name]), empty: `（${sd.init ?? "預設"}）` }
+        options: tagOpts(sd), dflt: tagInit(sd) }
       : { key: `${group}.${id}`, label: sd.name || id, title, group, type: "int", width: "64px", placeholder: sd.init ?? "" }));
     const desc = customFields(ctx, "character", "描述").filter((f) => f.type !== "section");
     // 詳細資料：和單一人物表單相同的欄位，依區塊分頁（基本、描述、能力值、技能、狀態、戰鬥、行程）
@@ -1152,7 +1162,7 @@ const Editors = (() => {
       { key: "$detail", label: "", type: "sub", tabs: true, summary: () => "詳細", schema: detail, title: "所有欄位，依區塊分頁",
         onClose: ctx.rerender },   // 關閉後重畫表格（詳細資料裡改的欄位也在表格上）
       { key: "name", label: "名稱", width: "110px", optional: false },
-      { key: "id", label: "ID", width: "90px", readonly: true, title: "等於檔名，不能修改" },
+      { key: "id", label: "ID", width: "90px", readonly: true, title: "等於檔名；要改請按右邊的「改 ID」（用到它的地方一起改）" },
       { key: "minor", label: "配角", type: "bool", width: "40px", title: "不能當主角；不在場時不告訴說書人，在場時只給簡介與描述", show: "basic" },
       { key: "gender", label: "性別", width: "52px", show: "basic" },
       { key: "age", label: "年齡", type: "int", width: "60px", title: "開場年齡，會隨遊戲中的年份增長", show: "basic" },
@@ -1178,14 +1188,14 @@ const Editors = (() => {
           keyed: { label: "時段", type: "select", options: [["default", "平時"], ...slots(ctx).map((s) => [s, s])], scalar: true, width: "40%" },
           columns: [{ key: "$value", label: "地點", type: "select", options: locs }] }] },
     ];
-    return [{ key: "chars", label: "角色", type: "table", fixed: true, reorder: true, sheet: true,
+    return [{ key: "chars", label: "角色", type: "table", fixed: true, reorder: true, sheet: true, renameKind: "character",
       columns: cols.filter((c) => !c.show || show(c.show)).map(({ show: _, ...c }) => c) }];
   }
 
   function location(ctx) {
     return [
       { type: "section", label: "基本" },
-      { key: "id", label: "ID", readonly: true, note: "等於檔名，不能修改" },
+      { key: "id", label: "ID", readonly: true, note: "等於檔名；要改請按上方的「改 ID」（用到它的地方一起改）" },
       { key: "name", label: "名稱", optional: false },
       { key: "aliases", label: "別名", type: "csv", placeholder: "例如：酒館, 旅店",
         note: "玩家用這些說法也算是提到這個地點（判斷「要不要移動」時用）" },
@@ -1355,7 +1365,6 @@ const Editors = (() => {
         columns: [
           { key: "name", label: "名稱", width: "16%", optional: false },
           { key: "id", label: "ID（選填）", width: "13%", placeholder: "從名稱產生", title: "空白時從名稱產生；改已經在用的 ID 請按「改 ID」，才會一起改用到它的地方" },
-          ...(ctx.renameItem ? [{ key: "$rename", type: "button", label: "", text: "改 ID", title: "改這個物品的 ID，並一起改用到它的地方（背包、商店、條件……）", onClick: ctx.renameItem }] : []),
           { key: "desc", label: "描述", type: "textarea" },
           { key: "hidden", label: "不告訴說書人", type: "bool", width: "64px" },
           { key: "value", label: "價值", type: "int", width: "64px", title: "商店沒寫售價時用它，收購價也從它算" },
@@ -1398,12 +1407,12 @@ const Editors = (() => {
       columns: [
         { key: "name", label: "名稱", width: "12%", optional: false },
         { key: "id", label: "ID（選填）", width: "10%", placeholder: "從名稱產生" },
-        { key: "target", label: "對象", type: "select", width: "76px", options: MOVE_TARGETS.slice(1), empty: "敵方" },
+        { key: "target", label: "對象", type: "select", width: "76px", options: MOVE_TARGETS, dflt: "foe" },
         { key: "hit", label: "命中", type: "sub", width: "10%", summary: hitText, schema: () => hitFields(ctx),
           note: "寫法同行動的檢定；整區留空表示一定命中" },
-        { key: "damage", label: "傷害", type: "value", width: "14%" },
-        { key: "heal", label: "治療", type: "value", width: "12%" },
-        { key: "when", label: "自動出招條件", width: "16%", title: "同行者與敵人自動出招時，這個條件成立才用" },
+        { key: "damage", label: "傷害", type: "value", width: "12%" },
+        { key: "heal", label: "治療", type: "value", width: "9%" },
+        { key: "when", label: "自動出招條件", width: "13%", title: "同行者與敵人自動出招時，這個條件成立才用" },
         { key: "priority", label: "優先度", type: "int", width: "60px", title: "條件成立的招式裡優先度高的先用（同分隨機）" },
         { key: "desc", label: "說明", type: "textarea" },
       ] }),
@@ -1414,7 +1423,7 @@ const Editors = (() => {
       { key: "name", label: "名稱", optional: false },
       { key: "id", label: "ID（選填）", placeholder: "空白時從名稱產生" },
       { key: "desc", label: "說明", type: "textarea", rows: 2 },
-      { key: "target", label: "對象", type: "select", options: MOVE_TARGETS.slice(1), empty: "敵方" },
+      { key: "target", label: "對象", type: "select", options: MOVE_TARGETS, dflt: "foe" },
       { key: "damage", label: "傷害", type: "value" },
       { key: "heal", label: "治療", type: "value" },
       { key: "when", label: "自動出招條件" },
@@ -1433,7 +1442,7 @@ const Editors = (() => {
       const moveName = Object.fromEntries(ctx.moves || []);
       const stat = (group, title) => sheetDefs(ctx, group).map(([id, sd]) => (sd.type === "tag"
         ? { key: `${group}.${id}`, label: sd.name || id, title, type: "select", width: "96px",
-          options: (sd.options || []).map((o) => [o.name, o.name]), empty: `（${sd.init ?? "預設"}）` }
+          options: tagOpts(sd), dflt: tagInit(sd) }
         : { key: `${group}.${id}`, label: sd.name || id, title, type: "int", width: "64px", placeholder: sd.init ?? "" }));
       return { addText: "＋ 新增敵人", blank: (rows) => ({ ...uniqueName("新敵人")(rows), moves: [] }),
         note: "行動或事件的效果寫 spawn（例如「山賊」3 個）就會生成，同時出現好幾個時自動加上甲乙丙。同 ID 的劇本敵人會取代世界的。",
@@ -1548,7 +1557,7 @@ const Editors = (() => {
       { key: "name", label: "名稱", optional: false },
       { key: "id", label: "ID（選填）", placeholder: "空白時從名稱產生" },
       { key: "kind", label: "類型", type: "select", options: [["forced", "必定觸發（forced）"], ["random", "隨機（random，需要機率）"]], empty: "依有沒有機率判斷" },
-      { key: "check_on", label: "檢查時機", type: "select", options: [["day", "跨日時"], ["enter", "進入地點時"], ["slot", "經過時段交界時"]], empty: "每回合（turn）",
+      { key: "check_on", label: "檢查時機", type: "select", options: [["turn", "每回合"], ["day", "跨日時"], ["enter", "進入地點時"], ["slot", "經過時段交界時"]], dflt: "turn",
         note: "「經過時段交界時」可以搭配條件 '午時（正午）' in time.crossed，連續跳過好幾個時段也不會漏掉" },
       { key: "at", label: "只在這些地點", type: "multi", options: ctx.locations },
       { key: "when", label: "條件", mono: true, optional: false, placeholder: "例如 npcs.莉莉絲.信任 >= 45" },
@@ -1593,7 +1602,7 @@ const Editors = (() => {
       { key: "type", label: "類型", type: "select", options: [["secret", "秘密"]], empty: "一般關鍵字" },
       { key: "keys", label: "關鍵字", type: "csv", note: "以逗號分隔；出現任一個就觸發" },
       { key: "exclude", label: "排除詞", type: "csv", note: "比對前先拿掉，例如寫景的「殘煙裊裊」" },
-      { key: "scan", label: "掃描範圍", type: "select", options: [["input", "只掃玩家輸入"]], empty: "玩家輸入與最近的敘事" },
+      { key: "scan", label: "掃描範圍", type: "select", options: [["all", "玩家輸入與最近的敘事"], ["input", "只掃玩家輸入"]], dflt: "all" },
       { key: "when", label: "條件", mono: true },
       { key: "always", label: "不看關鍵字，只看條件", type: "bool" },
       { key: "content", label: "內容", type: "textarea", rows: 5, optional: false },
@@ -2451,7 +2460,7 @@ const docKey = (d) => `${d.path}#${d.part || d.list || d.kind}`;
 const histKey = (d) => `${d.world}/${d.path}`;
 
 // 上方分頁。single：整頁就是一個檔案（世界設定的四頁是 world.json 的不同段落）；其他分頁左邊有清單
-// 分頁分成四組（0.13.0）：世界、內容、玩法、劇本
+// 分頁分成四組（0.13.0）：世界、內容、玩法、劇本；組與組之間只用分隔線（0.13.1 拿掉組名）
 const TAB_GROUPS = [["world", "世界"], ["content", "內容"], ["play", "玩法"], ["scenario", "劇本"]];
 const TABS = [
   { id: "world", group: "world", label: "世界設定", single: { path: "world.json", kind: "world", part: "world" } },
@@ -2466,7 +2475,7 @@ const TABS = [
   { id: "actions", group: "play", label: "行動", single: { path: "actions.json", kind: "list", list: "actions" } },
   { id: "events", group: "play", label: "事件", single: { path: "events.json", kind: "list", list: "events" } },
   { id: "keywords", group: "play", label: "關鍵字", single: { path: "keywords.json", kind: "list", list: "keywords" } },
-  { id: "quests", group: "play", label: "任務（世界）", title: "所有劇本共用的任務；只屬於某個劇本的任務在「劇本」分頁的「劇本任務」",
+  { id: "quests", group: "play", label: "任務", title: "所有劇本共用的任務；只屬於某個劇本的任務在「劇本」分頁的「劇本任務」",
     single: { path: "quests.json", kind: "list", list: "quests" } },
   { id: "scenarios", group: "scenario", label: "劇本" },
 ];
@@ -2494,10 +2503,9 @@ function treeItem(label, path, kind, extra = {}) {
 
 function renderTabs() {
   const bad = invalidTabs();
-  $("#tabs").replaceChildren(...TAB_GROUPS.map(([gid, glabel]) => {
+  $("#tabs").replaceChildren(...TAB_GROUPS.map(([gid]) => {
     const box = el("span", "tab-group");
     box.dataset.group = gid;
-    box.append(el("small", "tab-glabel", glabel));
     for (const t of TABS.filter((x) => x.group === gid)) {
       const b = el("button", "tab" + (t.id === S.tab ? " active" : "") + (bad.has(t.id) ? " invalid" : ""), t.label);
       b.type = "button";
@@ -3322,9 +3330,9 @@ function renderMap(d, body) {
 // 用表格編輯的清單（物品、關鍵字）：檔案是陣列，包成 {list: […]} 給表格
 function renderListSheet(d, body, def) {
   const ctx = context(d);
-  if (d.list === "items") Object.assign(ctx, { renameItem, deleteItem });
+  if (d.list === "items") Object.assign(ctx, { deleteItem });
   Editors.setNames(ctx);
-  const cfg = def.sheet(ctx);
+  const cfg = { ...def.sheet(ctx), renameKind: LIST_KIND[d.list] };
   const holder = { list: d.work };
   S.form = Forms.build([{ key: "list", label: def.title, type: "table", ...cfg }], holder, () => {
     d.work = holder.list || [];
@@ -3774,14 +3782,18 @@ async function importCard() {
   $("#dlg-card").showModal();
 }
 
-// 物品表格的「改 ID」：先存檔，改好後重新讀取這份清單
-async function renameItem(row) {
+// 表格清單的檔案 → 改 ID 的種類（ws_refs.KINDS）
+const LIST_KIND = { items: "item", moves: "move", enemies: "enemy", actions: "action", events: "event", keywords: "keyword",
+  quests: "quest", endings: "ending" };
+
+// 表格每一列的「改 ID」（0.13.1 起所有清單；物品從 0.12.0）：先存檔，改好後重新讀取這份檔案
+async function renameEntry(kind, row) {
   const d = S.doc;
   const id = row.id || makeId(row.name);
   if (!id) return alert("這一列還沒有名稱或 ID");
   const seq = openSeq;
   await saver.flush();
-  const r = await Refs.rename(null, row.name || id, { kind: "item", id });
+  const r = await Refs.rename(null, row.name || id, { kind, id });
   if (!r) return;
   S.hist.delete(histKey(d));
   await reopen(d, seq);
@@ -3836,7 +3848,9 @@ async function renameId() {
 const Refs = (() => {
   const HOW = { key: "鍵", value: "值", expr: "運算式" };
   const kindOf = (path) => (/(?:^|__)chr_/.test(path) ? "character" : "location");
-  const label = (kind) => ({ character: "人物", location: "地點", item: "物品" })[kind] || kind;
+  const label = (kind) => ({ character: "人物", location: "地點", item: "物品", quest: "任務", move: "招式", enemy: "敵人",
+    action: "行動", event: "事件", keyword: "關鍵字", faction: "陣營", mode: "模式", attr: "能力值", skill: "技能",
+    status: "狀態", relation: "關係值", ending: "結局" })[kind] || kind;
   let done = null;
   let seq = 0;   // 預覽的序號：較早送出、較晚回來的結果不顯示
 

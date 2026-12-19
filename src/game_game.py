@@ -409,7 +409,7 @@ class Game:
                 break
         record["lore"] = [e.get("id", e["content"][:12]) for e in lore]
         record["prompt_estimate"] = mem.estimate_tokens(msgs)
-        # 情境健康度（0.12.0）：各部分的估計 token（乘上校正係數），和預算一起給畫面看占比
+        # AI 記憶容量（0.12.0 的情境健康度）：各部分的估計 token（乘上校正係數），和預算一起給畫面看占比
         est = lambda text: round(mem.estimate_tokens([{"content": text}]) * self.tok_ratio) if text else 0   # noqa: E731
         whole = round(record["prompt_estimate"] * self.tok_ratio)
         parts = {"系統設定": est(msgs[0]["content"]), "前情摘要": est(self.summary),

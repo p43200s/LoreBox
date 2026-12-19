@@ -109,8 +109,6 @@
     <span id="clock" class="clock"></span>
     <button type="button" id="mode-badge" class="mode-badge" data-ref="self" hidden></button>
     <span class="spacer"></span>
-    <button type="button" id="btn-narration" class="link" title="這一局的說書風格、視角與幕後場景（下一回合生效）">✎ 說書人</button>
-    <span id="engine" class="engine"></span>
   </header>
 
   <main id="game-main">
@@ -134,7 +132,7 @@
           <div id="here-drops" class="small" hidden></div>
         </section>
         <section class="panel" data-panel="quests" hidden>
-          <h3 class="phead" data-info="接下的任務（目前階段與期限）、已經完成或失敗的任務。委託要在布告欄或委託人那裡接（點地點、環境物或人物的「查看委託」）；接下與放棄都在下一回合開始時生效，送出前可以取消。">任務 <small id="quest-info"></small></h3>
+          <h3 class="phead" data-info="接下的任務、已經完成或失敗的任務。點任務名稱看目前階段與期限，也可以放棄。委託要在布告欄或委託人那裡接（點地點、環境物或人物的「查看委託」）；接下與放棄都在下一回合開始時生效，送出前可以取消。">任務 <small id="quest-info"></small></h3>
           <div id="quests"></div>
         </section>
         <section class="panel" data-panel="created" hidden>
@@ -143,17 +141,26 @@
         </section>
         <section class="panel" data-panel="memory">
           <h3 class="phead">記憶 <small id="memory-info"></small></h3>
-          <h4>前情摘要</h4>
-          <div id="memory-summary" class="pre"></div>
-          <h4>大事記</h4>
-          <ul id="chronicle"></ul>
-          <h4 data-info="每次整理長期記憶，就把那一段回合寫成一節。點節的標題看那一節的摘要；「跳到正文」捲到那一節的第一回合。節檢查會決定說書人新增、卻沒有互動過的事物要不要留下。">節 <small id="sections-info"></small></h4>
-          <div id="sections"></div>
-          <h4 data-info="故事裡出現過的謎團與懸念：還沒解開的在上面，已經收尾的劃線。由敘事導演追蹤，只列已經寫進故事的。">線索簿 <small id="hooks-info"></small></h4>
-          <ul id="hooks"></ul>
-          <div class="health-box">
-            <h4 data-fold="game.health" data-folded data-info="說書人每回合收到的資料各占多少容量、離上限還有多少、這回合沿用了多少快取（命中率低時，小顯示卡每回合會慢好幾秒），以及容量不夠時裁掉了什麼。調整參數時參考用。">情境健康度</h4>
-            <div id="health"></div>
+          <!-- 0.13.1：五段同一種格式（小標題＋右側計數、可各自收合，內容同一種字級與條列） -->
+          <div class="msec">
+            <h4 data-fold="game.mem.summary" data-info="說書人長期記得的故事大綱：最近的回合用原文，更早的整理成摘要。">前情摘要 <small id="summary-info"></small></h4>
+            <div id="memory-summary" class="mbody pre"></div>
+          </div>
+          <div class="msec">
+            <h4 data-fold="game.mem.chronicle" data-info="重要的事（關係分級變化、加入同行、任務完成……），說書人一直記得。">大事記 <small id="chronicle-info"></small></h4>
+            <ul id="chronicle" class="mlist"></ul>
+          </div>
+          <div class="msec">
+            <h4 data-fold="game.mem.sections" data-info="每次整理長期記憶，就把那一段回合寫成一節。點節的標題看那一節的摘要；「跳到正文」捲到那一節的第一回合。節檢查會決定說書人新增、卻沒有互動過的事物要不要留下。">節 <small id="sections-info"></small></h4>
+            <div id="sections" class="mlist"></div>
+          </div>
+          <div class="msec">
+            <h4 data-fold="game.mem.hooks" data-info="故事裡出現過的謎團與懸念：還沒解開的在上面，已經收尾的劃線。由敘事導演追蹤，只列已經寫進故事的。">線索簿 <small id="hooks-info"></small></h4>
+            <ul id="hooks" class="mlist"></ul>
+          </div>
+          <div class="msec health-box">
+            <h4 data-fold="game.health" data-folded data-info="AI 這一回合讀進去的資料（世界、人物、前情、這回合的狀況……）各占多少容量、離上限還有多少、這回合沿用了多少快取（命中率低時，小顯示卡每回合會慢好幾秒），以及容量不夠時裁掉了什麼。調整參數時參考用。">AI 記憶容量 <small id="health-info"></small></h4>
+            <div id="health" class="mbody"></div>
           </div>
         </section>
       </div>
@@ -182,6 +189,7 @@
           <button type="button" id="btn-undo" title="撤回上一回合（Ctrl+Z）">撤回</button>
           <button type="button" id="btn-redo" title="重做剛才撤回的回合（Ctrl+Y）">重做</button>
           <button type="button" id="btn-suggest" title="產生下一步建議">給我建議</button>
+          <span id="engine" class="engine"></span>
           <span id="status-msg"></span>
           <span class="spacer"></span>
           <span class="small tip">點畫面上的人名、地點、物品可以選擇行動</span>
@@ -275,12 +283,22 @@
   </dialog>
 
   <!-- 路線圖（0.13.0）：去過的地點與相鄰的地點；點地點選擇前往（不相鄰的會沿最快的路線走過去） -->
-  <dialog id="dlg-map" class="big">
-    <h3 data-info="只畫出去過的地點，和與它們相連、還沒去過的地點（虛線框）。箭頭是單向的路；灰色虛線是現在走不通的路。點一下地點選擇前往：相鄰的地點直接過去，比較遠的地點一回合沿最快的路線走過去（最多 6 站，路上有事會停下）。">路線圖</h3>
-    <div id="map-box"></div>
-    <div id="map-info" class="small"></div>
-    <div id="map-acts" class="row"></div>
-    <div class="dlg-btns"><button type="button" value="close">關閉</button></div>
+  <dialog id="dlg-map" class="big graph">
+    <!-- 0.13.1：功能與關閉都在上方，圖縮放到放得下（不出現捲軸） -->
+    <div class="dlg-head">
+      <h3 data-info="只畫出去過的地點，和與它們相連、還沒去過的地點（虛線框）。箭頭是單向的路；灰色虛線是現在走不通的路。點一下地點選擇前往：相鄰的地點直接過去，比較遠的地點一回合沿最快的路線走過去（最多 6 站，路上有事會停下）。">路線圖</h3>
+      <div id="map-info" class="small"></div>
+      <div id="map-acts" class="row"></div>
+      <button type="button" value="close">關閉</button>
+    </div>
+    <div id="map-box" class="graph-box"></div>
+  </dialog>
+
+  <!-- 任務詳情（0.13.1）：左欄只列名稱，點了看委託人、說明、階段與期限；放棄、取消接下也在這裡 -->
+  <dialog id="dlg-quest">
+    <h3><span id="quest-title"></span> <span id="quest-badge" class="badge"></span></h3>
+    <div id="quest-body"></div>
+    <div class="dlg-btns"><span id="quest-ops"></span><button type="button" value="close">關閉</button></div>
   </dialog>
 
   <!-- 委託（0.13.0）：布告欄、委託人那裡可以接的委託 -->
@@ -291,23 +309,16 @@
   </dialog>
 
   <!-- 說書人設定（0.13.0）：只影響這一局，下一回合生效 -->
-  <dialog id="dlg-narration">
-    <h3 data-info="只影響這一局，下一回合開始生效；世界與劇本的設定不會改動。選「世界原本的設定」就回到創作者寫的值。">說書人</h3>
-    <label>風格<select id="nar-preset"></select></label>
-    <label>視角<select id="nar-view"><option value="limited">限知：只寫主角看得到、聽得到的</option><option value="omniscient">全知：可以寫人物的內心與遠處發生的事</option></select></label>
-    <label class="inline"><input type="checkbox" id="nar-backstage"> 幕後場景（全知時，每幾回合寫一段主角不在場的場景，顯示在正文下方）</label>
-    <p id="nar-note" class="small"></p>
-    <div class="dlg-btns"><button type="button" value="close">取消</button><button type="button" id="nar-ok" class="primary">套用</button></div>
-  </dialog>
-
   <!-- 另存為新世界：原世界不動，這一局保留下來的生成物寫進新世界 -->
   <!-- 人際關係圖（0.12.0）：主角在中間，人物圍成一圈；線的顏色是立場，滑鼠移上去或點一下看關係 -->
-  <dialog id="dlg-relgraph" class="big">
-    <h3 data-info="線代表有記錄的關係（兩人互相都有關係時是一條沒有箭頭的線，只有單方面時箭頭指向對方）。綠色是盟友、紅色是敵對、灰色是中立；虛線框是不在場的人物。點一下人物或線看關係分級。">人際關係圖</h3>
-    <label class="inline"><input type="checkbox" id="relgraph-here"> 只看在場的人物</label>
-    <div id="relgraph-box"></div>
-    <div id="relgraph-info" class="small"></div>
-    <div class="dlg-btns"><button type="button" value="close">關閉</button></div>
+  <dialog id="dlg-relgraph" class="big graph">
+    <div class="dlg-head">
+      <h3 data-info="只畫碰過面、或和你之間有關係的人物。線代表有記錄的關係（兩人互相都有關係時是一條沒有箭頭的線，只有單方面時箭頭指向對方）。綠色是盟友、紅色是敵對、灰色是中立；虛線框是不在場的人物。點一下人物或線看關係分級。">人際關係圖</h3>
+      <label class="inline"><input type="checkbox" id="relgraph-here"> 只看在場的人物</label>
+      <div id="relgraph-info" class="small"></div>
+      <button type="button" value="close">關閉</button>
+    </div>
+    <div id="relgraph-box" class="graph-box"></div>
   </dialog>
 
   <dialog id="dlg-saveworld">
@@ -597,6 +608,14 @@
 
     <div data-tabpane="game" hidden>
       <form id="game-form" autocomplete="off"></form>
+      <section class="card" id="env-narration" hidden>
+        <h3 data-fold="env.game.narration" data-info="只影響目前這一局，下一回合開始生效；世界與劇本的設定不會改動。選「世界原本的設定」就回到創作者寫的值。">這一局的說書人</h3>
+        <label>風格<select id="nar-preset"></select></label>
+        <label>視角<select id="nar-view"><option value="limited">限知：只寫主角看得到、聽得到的</option><option value="omniscient">全知：可以寫人物的內心與遠處發生的事</option></select></label>
+        <label>人稱<select id="nar-person"><option value="third">第三人稱：用名字稱呼主角</option><option value="second">第二人稱：用「你」稱呼主角</option><option value="first">第一人稱：主角用「我」自述</option></select></label>
+        <label class="inline"><input type="checkbox" id="nar-backstage"> 幕後場景（全知時，每幾回合寫一段主角不在場的場景，顯示在正文下方）</label>
+        <p id="nar-note" class="small"></p>
+      </section>
       <section class="card">
         <h3 data-fold="env.game.session" data-info="只限這次執行，不寫入設定檔。">這次執行</h3>
         <label class="inline"><input type="checkbox" id="set-debug"> 除錯資訊（意圖解析、世界書、Token 統計）</label>
