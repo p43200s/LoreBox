@@ -1,6 +1,20 @@
 # LoreBox 專案交接筆記（給下一個 AI 對話）
 
-> **最後更新**：2026-12-19（**0.13.1 試玩回饋修正版完成，只提交在本機、還沒推上 GitHub**（推送要先問使用者；0.13.0 也還沒推）：git `0.13.1-1`～`0.13.1-3`，內容見 CHANGELOG [0.13.1]。**下一步：等使用者試玩 0.13.1**；`intent_cases.json` 的新案例還沒用真實模型跑 `tool_intent_eval`）  
+> **最後更新**：2026-12-19（**0.14.0「向 Myriad 靠近」完成，只提交在本機、還沒推上 GitHub**（推送要先問使用者；0.13.0、0.13.1 也還沒推）：git `0.14.0-1`～`0.14.0-7`，改格式、存檔第 5 版。內容見 CHANGELOG [0.14.0]。**下一步：等使用者試玩 0.14.0**。
+> **0.14.0 的實作重點**（2026-12-19）：
+> - **焦點**：意圖 prompt 加【正在交談的對象】；`game_prompts.guard_focus`（接在 `guard_custom` 後，`tool_intent_eval check` 也套用）。劇情建議的候選由 `game_generate` 與 `game_suggest` 共用，排除觀察、等待、邀請同行等操作型行動。
+> - **物品轉移**：`game_transfer`（不碰 LLM）。回合後整理 `transfers`，`Game._apply_changes` 檢查後套用、記在回合紀錄 `transfers`，不通過的寫進更正。世界 `ai: {items, verdict}`（`game_scenario.AI_KEYS`／`AI_DEFAULTS`，`Scenario.ai`）。`game_trade` 只剩 `inv`、贈送、搜刮；`ware:` ref 種類已無行動使用（`REF_KINDS` 還留著）。
+> - **敘事數值**：`game_adjust`（`step_of`、`open_stats`、`apply(scen, state, rows, rng)`→`(done, rejected, deltas)`、`parse_relay`）。`sheet` 每項 `ai: true | {"step": N}`（`STAT_KEYS` 加 `ai`，`_check_sheet` 驗證）。`build_aftermath_request(adjust=…)`；`record["adjust"]`，hidden 的帶 `"hidden": True` 不顯示。
+> - **AI 裁定**：`game_prompts.VERDICTS`、`verdict_of(scen, state, raw, target)`；意圖 schema 在 `scen.ai["verdict"]` 且 `other` 可選時加 `outcome`／`why`。`turn_view["verdict"]`，前端 `renderVerdict`。
+> - **工坊共用元件**（批 4 盤點後的結果；新寫的編輯器請沿用）：
+>   - **ListPanel**：`listShell(cls)` → `{side, ul, count, mk(text, title, fn, op, extra), search(value, onInput, placeholder)}`；`litem(label, brief, active)`、`setLitem`。清單檔用 `renderList`（物品、招式、敵人、行動、事件、關鍵字、任務、結局），一筆一檔用 `entityPanel(w, kind)`（人物、地點）與 `scenarioPanel(w)`。工具鈕用 `data-op`（add／copy／up／down／del／rename／card／ai…），UI 測試靠它找按鈕。
+>   - **FieldRow**：`Forms.build` 產生 `.flabel`（標籤）＋`.field-tools`（{…}、條件、AI、🎲）＋控制項＋說明，`LABEL_MAX = 150`。
+>   - **SheetTable**：`table()` 的 `.table-tools`（＋新增一列、改 ID…），`tr.picked` 是選取列。
+>   - **Dialog**：`web_app.js` 的 `dialogHead(dlg)`（`decorate` 時把第一個 h2／h3 包進 `.dlg-head` 並加 ✕）；底部按鈕放 `.btns` 或 `.dlg-btns`（靠右）。按鈕只用 `mini`、一般、`primary`、`link`。
+> - **Myriad 功能**：`game_worldgen`（`generate_card`、`generate_world`→草稿、`world_files(tpl, draft)`→檔案）；`ws_templates.create_from_files`；世界卡 `ws_workshop.export_world_card`／`import_world`（`.json` 走 `_read_world_card`，共用 `_install_world`）；`game_cards.write_card`／`card_of_character`。API：`/api/ai_world`、`/api/generate {kind: "card"}`、`/api/workshop/ai_world`、`/api/workshop/export_card`、`export_world {format: "card"}`。前端 `aiWorld`／`fillWorldDraft`、`aiCharacter`／`cardPreview`、`exportCharacterCard`。
+> - **模型清單**：`default_models_catalog.py` 24 款（12 組一般／無審核），`sys_config.PRESETS[].models` 前兩個是該檔次的首選。檔名都用 HF API `/api/models/<repo>/tree/main` 確認過；分割檔（`-00001-of-0000N`）下載器不支援，不要放進清單。
+> - **測試**：400 項單元與伺服器 API＋離線腳本＋20 項瀏覽器測試全過。0.14.0 沒跑實機 `tool_playtest --judge`（本機模型未載入時無法跑），試玩前可補跑。
+> **之前的最後更新**：2026-12-19（**0.13.1 試玩回饋修正版完成，只提交在本機、還沒推上 GitHub**（推送要先問使用者；0.13.0 也還沒推）：git `0.13.1-1`～`0.13.1-3`，內容見 CHANGELOG [0.13.1]。**下一步：等使用者試玩 0.13.1**；`intent_cases.json` 的新案例還沒用真實模型跑 `tool_intent_eval`）  
 > **0.13.1 的實作重點**（2026-12-19）：
 > - **格式**：`faction_categories`／陣營 `category` 刪除（`game_relations.stance_detail` 照清單順序 `(i, j, s)` 取第一組）；`game_scenario.PERSONS = ("third", "second", "first")`；新狀態 `met`（`game_state.mark_met`，開局與每回合 `resolve` 後加入在場人物；reconcile、debug_state 都認得）。
 > - **後端**：`App.relations_graph` 節點只含 `met` ∪ 在場 ∪ 與主角有記錄關係者；`app._expr_max` 讓 `stat_list(who=(state, cid))` 算出運算式上限；`game_rules.cost_label` 給 `/api/view` 的 `actions[].cost`；內建「檢視」改名「觀察」，分刻度世界預設 `ticks: 1`；`game_prompts.guard_custom`（在 `guard_look` 之後）。

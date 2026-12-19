@@ -87,7 +87,7 @@ INPUT_MODES = ("act", "say", "narrate")   # 輸入模式：行動、對話（對
 
 def narrow_for_say(scen: Scenario, state: dict, avail: list) -> list:
     """對話模式的候選：只留以在場人物為對象的輕行動（有交談焦點時只留焦點），加上「其他」。
-    重行動（邀請、贈送、偷竊、買賣……，game_heavy）完全排除（0.13.0）：只是說話不會被判成改變狀態的行動。"""
+    重行動（邀請、贈送、使用……，game_heavy）完全排除（0.13.0）：只是說話不會被判成改變狀態的行動。"""
     import game_heavy as heavy
     focus = {f"npc:{c}" for c in state.get("focus", [])}
     out = []

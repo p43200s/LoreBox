@@ -17,7 +17,7 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
                      suggestions → created → state；mode：act 行動、say 對話、narrate 敘事
                      item：組合互動（行動有 with_item）時選的物品 id，只有一件可用時可省略
                      target 是對象 ref：self、here、npc:<id>、absent:<id>、item:<id>、object:<id>、exit:<id>、skill:<id>、
-                     ware:<人物>.<物品>（購買、索取、偷竊）、offer:<人物>.<物品>（出售、贈送）
+                     offer:<人物>.<物品>（贈送）
   POST /api/reroll                    NDJSON 串流
   POST /api/stop | /api/undo | /api/redo | /api/suggest | /api/settings | /api/save | /api/load
   POST /api/new      {scenario, protagonist, player_name, legacy, custom}   custom：自創主角的人物卡（給了就以 $custom 當主角）；player_name：這一局主角的名字（留空＝人物卡的名字）；

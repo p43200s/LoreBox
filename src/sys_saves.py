@@ -16,13 +16,16 @@ from typing import Callable
 import sys_appinfo as appinfo
 from game_scenario import Scenario
 
-SAVE_VERSION = 4
-MIN_SAVE_VERSION = 4   # 1.0 前改格式時不寫升級函式，直接停止支援舊版存檔（使用者同意）；1.0 起改回逐版升級
+SAVE_VERSION = 5
+MIN_SAVE_VERSION = 5   # 1.0 前改格式時不寫升級函式，直接停止支援舊版存檔（使用者同意）；1.0 起改回逐版升級
 # 1 V0.4.0 的格式（時間含刻度 time.tick、焦點 focus、模式 mode、已撿走的環境物 taken、上一章傳承 legacy；0.4.0 前的存檔不再支援）
 # 2 V0.7.0：每回合的狀態快照改存「和上一份快照的差異」（turns[i].state_diff，見 pack／unpack），
 #   檔案最上層加 summary（存檔清單用）與 game_id。快照內容不變，所以 1→2 不必轉換快照。
 # 3 V0.9.0：summaries 改成節的列表 sections 與合併摘要 digest（見 game_memory）；快照新增 quests、kills、abandons、
 #   accepts、drops、NPC 的 inv、created、aliases、custom_card。不支援 2 以前的存檔。
+# 4 V0.12.0～0.13.1。
+# 5 V0.14.0：移除交易（NPC 的商店庫存 stock）；回合紀錄新增物品轉移 transfers、敘事數值 adjust、AI 裁定 verdict。
+#   不支援 4 以前的存檔。
 
 # 版本 N 升到 N+1 的函式（轉換一份狀態快照）；MIN_SAVE_VERSION 以前的版本不升級
 UPGRADES: dict[int, Callable[[Scenario, dict], None]] = {}
