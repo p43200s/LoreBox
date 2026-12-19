@@ -452,7 +452,7 @@
         "input": "「聽說有人在召集屠龍的隊伍？」我問身旁的人",
         "last": "",
         "parsed": {
-            "action": "檢視",
+            "action": "觀察",
             "target": "npc:莉莉絲"
         },
         "expected": {
@@ -1344,7 +1344,7 @@
         "input": "「村長，關於伊格尼斯，你知道些什麼弱點嗎？」",
         "last": "",
         "parsed": {
-            "action": "檢視",
+            "action": "觀察",
             "target": "npc:艾德蒙"
         },
         "expected": {
@@ -2236,7 +2236,7 @@
         "input": "問鐵匠需要什麼材料",
         "last": "",
         "parsed": {
-            "action": "檢視",
+            "action": "觀察",
             "target": "item:金幣"
         },
         "expected": {

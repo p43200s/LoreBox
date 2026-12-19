@@ -10,7 +10,7 @@
         "expr": {"type": ["string", "number", "boolean"], "description": "運算式"},
         "duration": {"type": ["string", "number"], "description": "非負數字或運算式"},
         "text": {"type": "string", "description": "文字，可用 {運算式} 插入數值"},
-        "narration": {"type": "object", "additionalProperties": false, "description": "說書設定：world.json 與劇本都可以寫，劇本寫了的欄位蓋過世界的", "properties": {"preset": {"enum": ["literary", "pulp", "noir", "storyteller", "wuxia", "webnovel", "lightnovel", "horror", "detective", "hardsf"], "description": "預設風格"}, "style": {"type": "string", "description": "自訂的口氣與文風（有 preset 時接在後面）"}, "person": {"enum": ["third", "second"], "description": "敘事人稱：third 第三人稱（預設）、second 第二人稱（用「你」稱呼主角）"}, "view": {"enum": ["limited", "omniscient"], "description": "limited 限知（預設）、omniscient 全知"}, "backstage": {"type": "boolean", "description": "全知時每 3 回合多寫一段主角不在場的幕後場景，預設 true"}, "length": {"type": "object", "additionalProperties": false, "properties": {"min": {"type": "integer", "minimum": 10, "maximum": 5000}, "max": {"type": "integer", "minimum": 10, "maximum": 5000}}, "description": "每回合字數，預設 150～350"}, "rules": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "接在內建寫作規則後面的額外規則"}}},
+        "narration": {"type": "object", "additionalProperties": false, "description": "說書設定：world.json 與劇本都可以寫，劇本寫了的欄位蓋過世界的", "properties": {"preset": {"enum": ["literary", "pulp", "noir", "storyteller", "wuxia", "webnovel", "lightnovel", "horror", "detective", "hardsf"], "description": "預設風格"}, "style": {"type": "string", "description": "自訂的口氣與文風（有 preset 時接在後面）"}, "person": {"enum": ["third", "second", "first"], "description": "敘事人稱：third 第三人稱（預設）、second 第二人稱（用「你」稱呼主角）、first 第一人稱（主角自稱「我」）"}, "view": {"enum": ["limited", "omniscient"], "description": "limited 限知（預設）、omniscient 全知"}, "backstage": {"type": "boolean", "description": "全知時每 3 回合多寫一段主角不在場的幕後場景，預設 true"}, "length": {"type": "object", "additionalProperties": false, "properties": {"min": {"type": "integer", "minimum": 10, "maximum": 5000}, "max": {"type": "integer", "minimum": 10, "maximum": 5000}}, "description": "每回合字數，預設 150～350"}, "rules": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "接在內建寫作規則後面的額外規則"}}},
         "summon": {"description": "安排出場（玩家把不在場的人物叫來）：沒寫或 true＝可以、false＝不能、物件＝有條件", "oneOf": [{"type": "boolean"}, {"type": "object", "additionalProperties": false, "required": ["when"], "properties": {"when": {"$ref": "#/$defs/expr", "description": "條件（npc 是這個人物），例如 npc.信任 >= 25"}, "deny_text": {"$ref": "#/$defs/text", "description": "條件不成立時給玩家看的說明"}}}]},
         "weather_weights": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "number", "minimum": 0},
                             "description": "天氣權重 {天氣名稱: 相對比例}；天氣名稱就是這裡出現過的名字（權重 0＝不會骰到，但可用於地點固定天氣與天氣覆寫）"},
@@ -162,7 +162,6 @@
                 "id": {"$ref": "#/$defs/id"},
                 "name": {"$ref": "#/$defs/name"},
                 "desc": {"type": "string", "description": "陣營說明（給說書人與玩家看）"},
-                "category": {"type": "string", "description": "類別（faction_categories 的其中一個）；每個人物每個類別最多一個陣營"},
                 "stances": {"type": "object", "additionalProperties": {"enum": ["盟友", "敵對", "中立"]},
                             "description": "對其他陣營（id）的立場；沒寫的看對方對自己寫的，都沒寫是中立；同陣營一律是盟友"}
             }
@@ -203,7 +202,6 @@
                 "factions": {"type": "array", "items": {"$ref": "#/$defs/faction"}},
                 "combat": {"$ref": "#/$defs/combat"},
                 "order": {"type": "object", "additionalProperties": false, "description": "工坊與開新局的排序（沒列到的照檔名排在後面）", "properties": {"characters": {"$ref": "#/$defs/ids"}, "scenarios": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}}},
-                "faction_categories": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "陣營類別（例如組織、種族），排前面的在立場矛盾時優先"},
                 "trade": {"$ref": "#/$defs/trade"},
                 "generate": {"$ref": "#/$defs/generate"},
                 "director": {"$ref": "#/$defs/director"}

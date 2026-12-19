@@ -258,6 +258,7 @@ def reconcile(scen: Scenario, state: dict) -> list[str]:
     visited = [x for x in state.get("visited", []) if x in locs]
     state["visited"] = visited + ([state["location"]] if state["location"] not in visited else [])
     state["agendas"] = {k: v for k, v in state.get("agendas", {}).items() if k in npcs}
+    state["met"] = [c for c in state.get("met", []) if c in state["npcs"]]
     for k, v in (("hooks", []), ("director", {"quiet": 0, "last_event": 0, "recent": []}), ("skeleton", None), ("act", 1),
                  ("narration", {})):
         state.setdefault(k, v)

@@ -198,7 +198,7 @@ class DirectorTests(unittest.TestCase):
 class HeavyTests(unittest.TestCase):
     def test_classify_and_keywords(self):
         self.assertTrue(heavy.is_heavy({"builtin": "invite", "name": "邀請同行"}))
-        self.assertFalse(heavy.is_heavy({"builtin": "look", "name": "檢視"}))
+        self.assertFalse(heavy.is_heavy({"builtin": "look", "name": "觀察"}))
         self.assertFalse(heavy.is_heavy({"builtin": "ask", "name": "詢問"}))
         self.assertTrue(heavy.is_heavy({"builtin": "move", "move": "火球", "name": "火球術"}))
         self.assertTrue(heavy.is_heavy({"name": "喝酒請客", "heavy": True}))
@@ -434,7 +434,9 @@ class NarrationQualityTests(unittest.TestCase):
         base = narration_settings(g.scen)
         g.set_narration({"view": base["view"]})
         self.assertNotIn("view", g.state["narration"])                     # 改回世界的值就不存
-        for bad in ({"person": "second"}, {"view": "x"}, {"preset": "沒有"}, {"backstage": "yes"}, []):
+        g.set_narration({"person": "first"})                                 # 0.13.1：人稱也能改
+        self.assertIn("第一人稱", build_narrator_system(g.scen, g.state))
+        for bad in ({"person": "fourth"}, {"style": "x"}, {"view": "x"}, {"preset": "沒有"}, {"backstage": "yes"}, []):
             with self.assertRaises(InvalidAction):
                 g.set_narration(bad)
 

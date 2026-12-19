@@ -233,7 +233,7 @@ class OverrideSummonTests(unittest.TestCase):
         """0.11.2（隨機測試找到）：已安排出場、還沒到的人物，選單上的「檢視 absent:」在回合開始到場後照樣成立；
         已安排送走的人物下一回合一開始就離開，不再列為行動對象（以前選了會被拒絕）。"""
         self.game.summon("巴林", "趕來救援")
-        rec = self.game.play("x", lambda t: None, forced={"action": "檢視", "target": "absent:巴林"})
+        rec = self.game.play("x", lambda t: None, forced={"action": "觀察", "target": "absent:巴林"})
         self.assertEqual(rec["intent"]["target"], "npc:巴林")
         self.game.send_off("巴林")
         for action, refs in available_actions(self.scen, self.game.state):

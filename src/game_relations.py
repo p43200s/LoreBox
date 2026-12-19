@@ -101,18 +101,11 @@ def factions_of(state: dict, cid: str) -> list[str]:
     return list(h.get("factions") or [])
 
 
-def category_rank(scen: Scenario, fid: str) -> int:
-    """陣營的類別在 faction_categories 的順序（越小越優先）；沒有類別的排最後。"""
-    cats = scen.world.get("faction_categories") or []
-    cat = scen.factions.get(fid, {}).get("category")
-    return cats.index(cat) if cat in cats else len(cats)
-
-
 def stance_detail(scen: Scenario, state: dict, a: str, b: str) -> tuple[str, bool]:
     """人物 a 對人物 b 的立場與是否矛盾：比對兩人所有陣營的組合，有敵對沒盟友是敵對、有盟友沒敵對是盟友、
-    其餘（全部中立，或任一方沒有陣營）是中立；同時有盟友與敵對時，a 的陣營類別排前面的那組勝出
-    （一樣時再看 b 的，再一樣時照兩人陣營清單的順序，主要陣營優先），並回傳矛盾＝True（交給說書人，不影響分邊）。"""
-    found = [(category_rank(scen, x), category_rank(scen, y), i, j, s)
+    其餘（全部中立，或任一方沒有陣營）是中立；同時有盟友與敵對時，照兩人陣營清單的順序（主要陣營優先）
+    取第一組，並回傳矛盾＝True（交給說書人，不影響分邊）。"""
+    found = [(i, j, s)
              for i, x in enumerate(factions_of(state, a)) for j, y in enumerate(factions_of(state, b))
              if (s := faction_stance(scen, x, y)) != "中立"]
     kinds = {f[-1] for f in found}
@@ -127,19 +120,8 @@ def stance(scen: Scenario, state: dict, a: str, b: str) -> str:
 
 
 def join_faction(scen: Scenario, current: list[str], fid: str) -> list[str]:
-    """加入陣營（排在最後）；同類別的舊陣營一併退出（每個類別最多一個陣營），舊陣營是主要陣營時新陣營接替它的位置。"""
-    if fid in current:
-        return list(current)
-    cat = scen.factions.get(fid, {}).get("category")
-    out, placed = [], False
-    for f in current:
-        if cat and scen.factions.get(f, {}).get("category") == cat:
-            if not placed:
-                out.append(fid)
-                placed = True
-            continue
-        out.append(f)
-    return out if placed else out + [fid]
+    """加入陣營（排在最後；已經在裡面時不變）。"""
+    return list(current) if fid in current else [*current, fid]
 
 
 def faction_names(scen: Scenario, ids: list[str]) -> str:

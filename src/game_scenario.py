@@ -36,7 +36,7 @@ from pathlib import Path
 from game_chrono import Calendar
 from game_expr import ExprError, compile_expr, parse_dice, sum_distribution, _TEMPLATE_RE
 
-# 行動的對象類別（決定出現在哪個選單）。target 也可以寫成清單，例如內建的「檢視」適用多種對象
+# 行動的對象類別（決定出現在哪個選單）。target 也可以寫成清單，例如內建的「觀察」適用多種對象
 # enemy、ally 只在戰鬥中有對象：參戰的敵方（雜兵與對手）、主角身邊參戰的同伴
 TARGET_KINDS = ("self", "skill", "here", "npc", "absent", "item", "object", "exit", "enemy", "ally", "any")
 # 內建行動的種類：引擎依 builtin 決定特殊處理，而不是依 id
@@ -50,7 +50,7 @@ TRADE_CHANCE = {"ask": 0.6, "steal": 0.45}
 # 內建行動的預設欄位（實際效果寫在 game_rules 的 _builtin_before）。每個世界都有；
 # 世界或劇本寫同 id（＝name）的行動時只覆蓋有寫的欄位，寫 "disabled": true 可以拿掉（「其他」不能拿掉）
 BUILTIN_ACTIONS = (
-    {"name": "檢視", "builtin": "look", "hint": "仔細看看、觀察、端詳對象，或打量自己、環顧四周",
+    {"name": "觀察", "builtin": "look", "hint": "仔細看看、觀察、端詳對象，或打量自己、環顧四周",
      "target": ["self", "here", "npc", "absent", "item", "object"], "time": 0},
     {"name": "前往", "builtin": "go", "hint": "離開目前所在地，前往另一個地點", "target": "exit", "time": 1},
     {"name": "撿起", "builtin": "take", "hint": "把環境裡的東西拿起來帶在身上", "target": "object", "time": 0},
@@ -73,7 +73,7 @@ BUILTIN_ACTIONS = (
      "target": "npc", "time": 0},
     {"name": "使用", "builtin": "use", "hint": "使用身上能用的物品（喝下藥水、點燃火把……）", "target": "item", "time": 0},
     {"name": "搜刮", "builtin": "loot", "hint": "把倒下的敵人或遺體身上留下的東西全部搜刮帶走", "target": "here", "time": 0},
-    {"name": "其他", "builtin": "other", "hint": "不屬於上述任何一種的行動、對話或觀察",
+    {"name": "其他", "builtin": "other", "hint": "交談、詢問、閒聊、打聽消息，或不屬於上述任何一種的行動",
      "target": ["self", "here", "npc", "absent", "item", "object", "exit"], "time": 0},
 )
 OUTCOMES = ("crit", "success", "failure", "fumble")
@@ -86,6 +86,7 @@ GROW_FACTOR = {None: 1, "crit": 2, "success": 1, "failure": 1, "fumble": 0}
 # 說書的設定（narration）：world.json 與劇本都可以寫，劇本寫了的欄位蓋過世界的（見 narration_settings）
 # preset：預設風格（default_styles.py 的鍵）；style：自訂的口氣與文風（有 preset 時接在後面）；
 # view：limited（限知，預設）或 omniscient（全知）；backstage：全知時每 3 回合多寫一段主角不在場的幕後場景（預設開）
+PERSONS = ("third", "second", "first")   # 敘事人稱（0.13.1 加上第一人稱）
 NARRATION_KEYS = ("preset", "style", "person", "view", "backstage", "length", "rules")
 NARRATION_DEFAULTS = {"preset": "", "style": "", "person": "third", "view": "limited", "backstage": True,
                       "length": {"min": 150, "max": 350}, "rules": []}
@@ -111,7 +112,7 @@ def styles() -> dict:
 
 
 WORLD_KEYS = ("name", "description", "setting", "narration", "calendar", "dice", "default_action_time",
-              "default_action_ticks", "sheet", "fields", "modes", "factions", "faction_categories", "order", "combat",
+              "default_action_ticks", "sheet", "fields", "modes", "factions", "order", "combat",
               "trade", "generate", "director")
 # 交易設定（world.json 的 trade）：貨幣（一個物品）、收購價是售價的幾成、偷竊失手時對方對主角的關係值變化
 TRADE_KEYS = ("currency", "sell_ratio", "steal_penalty")
@@ -167,7 +168,7 @@ WEATHER_EFFECT_KEYS = ("set", "until")     # 天氣覆寫效果
 TEXT_FIELD_KEYS = ("id", "name", "multiline", "ai")
 INHERIT_KEYS = ("attrs", "skills", "status", "items", "rel", "party", "flags")
 RELATION_KEYS = ("from", "to", "stats", "tags")
-FACTION_KEYS = ("id", "name", "desc", "category", "stances")
+FACTION_KEYS = ("id", "name", "desc", "stances")
 # 戰鬥（world.json 的 combat、moves.json、enemies.json）
 COMBAT_KEYS = ("mode", "hp", "initiative", "power", "tiers", "enemy_actions", "dying")
 DYING_KEYS = ("status", "option")
@@ -180,7 +181,7 @@ TIER_NAMES = ("碾壓", "優勢", "均衡", "劣勢", "絕望")   # 位階差：
 DEFAULT_TIERS = (3, 1.5, 0.67, 0.33)
 DEFAULT_ENEMY_ACTIONS = 4
 # 陣營之間的立場（world.json factions 的 stances）；沒寫的是中立。人物之間的立場由 game_relations.stance 計算：
-# 有敵對沒盟友是敵對、有盟友沒敵對是盟友；兩者都有時類別（faction_categories）排前面的勝出，另標「立場矛盾」
+# 有敵對沒盟友是敵對、有盟友沒敵對是盟友；兩者都有時照陣營清單順序（主要陣營優先），另標「立場矛盾」
 STANCES = ("盟友", "敵對", "中立")
 
 # === ID 與檔名 ===
@@ -712,6 +713,12 @@ def _load_scenario(data_dir: Path, scenario_id: str, all_characters: bool, stric
     events, items, keywords, quests = (_named(lst(k)) for k in ("events", "items", "keywords", "quests"))
     moves, enemies = ({x["id"]: x for x in _named(lst(k))} for k in ("moves", "enemies"))
     builtins = _named(assign_ids(copy.deepcopy(list(BUILTIN_ACTIONS)), "內建行動", errors))
+    cal = world.get("calendar") if isinstance(world.get("calendar"), dict) else {}
+    if isinstance(cal.get("ticks"), int) and cal["ticks"] > 0:   # 分刻度的世界：觀察花 1 刻（0.13.1，玩家看得出它會花時間）
+        for b in builtins:
+            if b.get("builtin") == "look":
+                b.pop("time", None)
+                b["ticks"] = 1
     actions = _with_builtins(builtins, _named(lst("actions")))
     if isinstance(sc.get("endings"), list):
         sc["endings"] = _named(assign_ids(sc["endings"], "劇本的 endings", errors))
@@ -1125,7 +1132,7 @@ def _check_outcome(scen: Scenario, block: dict, where: str, errors: list[str]) -
 
 
 # 玩家在遊戲裡可以改的說書設定（0.13.0；存在 state["narration"]，只影響這一局）
-PLAYER_NARRATION = ("preset", "view", "backstage")
+PLAYER_NARRATION = ("preset", "view", "backstage", "person")
 
 
 def narration_settings(scen: "Scenario", state: dict | None = None) -> dict:
@@ -1163,8 +1170,8 @@ def _check_narration(obj: dict, where: str, e: list[str]) -> None:
         e.append(f"{where} 的 view 必須是 limited（限知）或 omniscient（全知）")
     if "backstage" in n and not isinstance(n["backstage"], bool):
         e.append(f"{where} 的 backstage（全知時的幕後場景）必須是 true 或 false")
-    if "person" in n and n["person"] not in ("third", "second"):
-        e.append(f"{where} 的 person 必須是 third（第三人稱）或 second（第二人稱，用「你」稱呼主角）")
+    if "person" in n and n["person"] not in PERSONS:
+        e.append(f"{where} 的 person 必須是 third（第三人稱）、second（第二人稱，用「你」稱呼主角）或 first（第一人稱，主角自稱「我」）")
     nl = n.get("length")
     if nl is not None:
         if not isinstance(nl, dict) or set(nl) - {"min", "max"}:
@@ -1321,28 +1328,10 @@ def _check_trade(scen: Scenario, e: list[str]) -> None:
                     e.append(f"world.json trade.steal_penalty 的 {k}：變化量必須是數字")
 
 
-def faction_category_clash(scen: Scenario, ids) -> str | None:
-    """陣營清單裡同一個類別有兩個陣營時，回傳那個類別；沒有時回傳 None。"""
-    seen = set()
-    for f in ids:
-        cat = scen.factions.get(f, {}).get("category")
-        if cat in seen:
-            return cat
-        if cat:
-            seen.add(cat)
-    return None
-
-
 def _check_factions(scen: Scenario, e: list[str]) -> None:
-    cats = scen.world.get("faction_categories", [])
-    if not (isinstance(cats, list) and all(isinstance(c, str) and c.strip() for c in cats) and len(set(cats)) == len(cats)):
-        e.append("world.json faction_categories（陣營類別）必須是不重複的文字清單，例如 [\"組織\", \"種族\"]（排前面的優先）")
-        cats = []
     for fid, f in scen.factions.items():
         where = f"world.json 陣營「{f['name']}」"
         check_keys(f, FACTION_KEYS, where, e)
-        if "category" in f and f["category"] not in cats:
-            e.append(f"{where}：類別「{f['category']}」不在 faction_categories 中")
         st = f.get("stances", {})
         if not isinstance(st, dict):
             e.append(f"{where}：stances 必須是物件 {{\"其他陣營\": \"盟友\"、\"敵對\" 或 \"中立\"}}")
@@ -1477,8 +1466,6 @@ def _check_card(scen: Scenario, cid: str, card: dict, e: list[str]) -> None:
         e.append(f"{who}：minor（配角）必須是 true 或 false")
     if "factions" in card:
         _check_id_list(card["factions"], scen.factions, "陣營", f"{who} 的 factions（第一個是主要陣營）", e)
-        if isinstance(card["factions"], list) and (dup := faction_category_clash(scen, card["factions"])):
-            e.append(f"{who} 的 factions：同一個類別「{dup}」只能有一個陣營")
     scen.calendar.validate_birthday(card.get("birthday"), who, e)
     sm = card.get("summon")
     if sm is not None and not isinstance(sm, bool):

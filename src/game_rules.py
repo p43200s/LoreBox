@@ -20,10 +20,10 @@ import game_relations as relations
 import game_trade as trade
 from game_chrono import cn_number
 from game_expr import ExprError, adv_sign, evaluate, parse_dice, render, roll_detail, sum_distribution
-from game_scenario import (GROW_FACTOR, TRADE_BUILTINS, Scenario, effect_target, faction_category_clash, is_tag,
+from game_scenario import (GROW_FACTOR, TRADE_BUILTINS, Scenario, effect_target, is_tag,
                            tag_option, targets_of)
 from game_state import (absent_npcs, advance_time, build_ctx, current_weather, holder, join_party, lasts_ticks,
-                        leave_party, now_ticks, present_npcs, refresh_npc_locations, release_on_leave, set_timer,
+                        leave_party, mark_met, now_ticks, present_npcs, refresh_npc_locations, release_on_leave, set_timer,
                         set_weather, slots_between, time_text, update_ages, weather_area)
 
 
@@ -109,7 +109,7 @@ def visible(state: dict, action: dict) -> bool:
 
 
 def in_mode(state: dict, action: dict) -> bool:
-    """模式過濾：寫了 modes 的行動只在那些模式出現；沒寫的只在探索時出現；檢視、其他到處都能用。"""
+    """模式過濾：寫了 modes 的行動只在那些模式出現；沒寫的只在探索時出現；觀察、其他到處都能用。"""
     mode = state.get("mode")
     if action.get("builtin") in ("look", "other", "exit"):
         return True
@@ -473,8 +473,6 @@ def apply_effects(scen: Scenario, state: dict, ctx: dict, effects: dict, rng: ra
                 raise RuleError(f"{where}：「{path}」的值必須是 \"+名稱\"、\"-名稱\" 或字串陣列")
             if owner == "factions" and (bad := [f for f in new if f not in scen.factions]):
                 raise RuleError(f"{where}：沒有陣營「{'、'.join(bad)}」")
-            if owner == "factions" and (dup := faction_category_clash(scen, new)):
-                raise RuleError(f"{where}：同一個類別「{dup}」只能有一個陣營")
             container[key] = new
             if new != before:
                 deltas.append({"path": full, "owner": owner, "stat": key, "who": who, "whom": whom,
@@ -854,6 +852,28 @@ def duration(scen: Scenario, state: dict, action: dict, ctx: dict, rng, exit_inf
         raise RuleError(f"{where}是負數")
     mult = status_time_mult(scen, state["player"])
     return scen.calendar.duration(slots or 0, ticks or 0, mult)
+
+
+def ticks_label(scen: Scenario, ticks: int) -> str:
+    """刻度數 → 「1刻」「2時段」「1時段3刻」（不分刻度的世界 1 刻＝1 時段）。"""
+    cal = scen.calendar
+    if ticks <= 0:
+        return ""
+    if not cal.ticks:
+        return f"{ticks}時段"
+    slots, rem = divmod(ticks, cal.ticks)
+    return (f"{slots}時段" if slots else "") + (f"{rem}{cal.tick_unit}" if rem else "")
+
+
+def cost_label(scen: Scenario, state: dict, action: dict) -> str:
+    """畫面上行動名稱後面的耗時（0.13.1）：照 duration 的算法（不含出口），算不出或不耗時是空字串。
+    前往的耗時看走哪條路，由路線圖顯示，這裡不算。"""
+    if action.get("builtin") == "go":
+        return ""
+    try:
+        return ticks_label(scen, duration(scen, state, action, build_ctx(scen, state), random.Random(0)))
+    except (ExprError, RuleError, ValueError, KeyError):
+        return ""
 
 
 # === 焦點與模式 ===
@@ -1242,6 +1262,7 @@ def resolve(scen: Scenario, state: dict, action_id: str, target: str | None,
     try:
         out = _resolve(scen, state, action_id, target, rng, player_input, arrivals, item, goal, director_event)
         mark_visited(state)   # 事件、效果把主角帶走時也算去過
+        mark_met(state)
         return out
     finally:
         state.pop(HOOKED, None)

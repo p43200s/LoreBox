@@ -29,6 +29,7 @@ state = {
     "overrides": {"cards": {"<id>": {"brief", "desc"}}},  # 玩家改過的人物卡文字（Game 另存一份，撤回、讀檔後蓋回來）
     # 小說系統（0.13.0）：
     "visited": ["<地點id>"],                    # 去過的地點（路線圖只畫這些和它們的鄰居）
+    "met": ["<人物id>"],                        # 碰過面的人物（關係圖只畫這些和與主角有關係的，0.13.1）
     "hooks": [{"id": "H1", "text", "truth"?, "stage", "created", "progress", "act"?, "archived", "seen"}],   # 伏筆池（game_hooks）
     "director": {"quiet", "last_event", "recent", "seed"?},   # 敘事導演（game_director）：連續停滯回合、上次事件的回合、最近的事件、亂數種子
     "skeleton": {conflict, goal, acts, twists} 或 None, "act": 1,   # 劇情骨架與目前幕次（game_skeleton；None＝還沒規劃）
@@ -126,7 +127,7 @@ def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", lega
         "created": [], "aliases": {},   # AI 新增的事物（game_create），只存在存檔裡
         "drops": {},   # 地點 -> {物品: 數量}：死者與倒下的敵人留下的東西（game_trade）
         "custom_card": custom_card,   # 自創主角的人物卡（沒有＝扮演劇本的主角）
-        "visited": [entry.get("location") or start["location"]],
+        "visited": [entry.get("location") or start["location"]], "met": [],
         "hooks": [], "director": {"quiet": 0, "last_event": 0, "recent": []},
         "skeleton": copy.deepcopy(scen.meta["skeleton"]) if isinstance(scen.meta.get("skeleton"), dict) else None,
         "act": 1, "agendas": {},
@@ -137,6 +138,7 @@ def new_state(scen: Scenario, player_name: str = "", protagonist: str = "", lega
     import game_skeleton
     game_skeleton.plant_twists(state)   # 劇本骨架的預定轉折各建立一條伏筆（AI 規劃的骨架由 Game.plan_skeleton 埋）
     refresh_npc_locations(scen, state)
+    mark_met(state)
     update_ages(scen, state)
     roll_weather(scen, state, rng)
     ctx = build_ctx(scen, state)
@@ -419,6 +421,12 @@ def release_on_leave(scen: Scenario, state: dict, left: str) -> list[str]:
 def present_npcs(state: dict) -> list[str]:
     """在場人物：人在主角所在地（同行者由 refresh_npc_locations 保證和主角同地）。死者不算。"""
     return [cid for cid, n in state["npcs"].items() if n["location"] == state["location"] and n.get("alive", True)]
+
+
+def mark_met(state: dict) -> None:
+    """把在場人物記成碰過面（關係圖只畫碰過面或和主角有關係的人物，0.13.1）。"""
+    met = state.setdefault("met", [])
+    met.extend(c for c in present_npcs(state) if c not in met)
 
 
 # === 同行 ===

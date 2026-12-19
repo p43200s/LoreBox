@@ -31,7 +31,7 @@ import sys_appinfo as appinfo
 import sys_saves as saves
 from game_expr import ExprError, evaluate
 from game_prompts import (agenda_of, build_intent_request, build_narrator_messages, build_turn_message, foreshadow_text,
-                          guard_go, guard_look, layered, locations_layered, nearby_text, normalize_intent, normalize_item,
+                          guard_custom, guard_go, guard_look, layered, locations_layered, nearby_text, normalize_intent, normalize_item,
                           novel_text, other_action_id, plain_narration, present_cards_text, route_step, trim_to_sentence,
                           clean_narration, last_said_text)
 from game_rules import InvalidAction, resolve
@@ -172,6 +172,8 @@ class Game:
                 action, target, note = guard_go(self.scen, self.state, action, target, text, options, other)
             if not note:
                 action, target, note = guard_look(self.scen, action, target, text, options, other)
+            if not note:
+                action, target, note = guard_custom(self.scen, action, target, text, options, other)
             goal = None
             if action == other and (step := route_step(self.scen, self.state, text, options)):   # 目的地不相鄰：先走一站
                 action, target, goal = step
@@ -559,9 +561,9 @@ class Game:
         return self.state["accepts"]
 
     def set_narration(self, values: dict) -> dict:
-        """玩家在遊戲裡改說書設定（0.13.0）：preset（"" 是世界原本的風格）、view、backstage，只影響這一局，
+        """玩家在遊戲裡改說書設定（0.13.0）：preset（"" 是世界原本的風格）、view、backstage、person（0.13.1），只影響這一局，
         下一回合生效。值和世界／劇本的設定一樣時不存（之後世界改了也跟著改）。回傳合併後的設定。"""
-        from game_scenario import PLAYER_NARRATION, VIEWS, styles
+        from game_scenario import PERSONS, PLAYER_NARRATION, VIEWS, styles
         if not isinstance(values, dict):
             raise InvalidAction("說書設定必須是物件")
         cur = dict(self.state.get("narration") or {})
@@ -569,6 +571,7 @@ class Game:
             if k not in PLAYER_NARRATION:
                 raise InvalidAction(f"遊戲裡不能改說書設定的「{k}」")
             if (k == "preset" and v != "" and v not in styles()) or (k == "view" and v not in VIEWS) \
+                    or (k == "person" and v not in PERSONS) \
                     or (k == "backstage" and not isinstance(v, bool)):
                 raise InvalidAction(f"說書設定的「{k}」不能是 {v!r}")
             cur[k] = v
@@ -990,7 +993,7 @@ class Game:
                "hooks": [{k: h[k] for k in ("id", "text", "stage", "created", "progress", "archived", "act", "seen") if k in h}
                          for h in st.get("hooks", [])],
                "director": {k: v for k, v in (st.get("director") or {}).items() if k != "seed"},
-               "agendas": dict(st.get("agendas", {}))}
+               "agendas": dict(st.get("agendas", {})), "met": list(st.get("met", []))}
         if rec:
             r = rec["result"]
             out.update(input=rec["input"], intent=rec["intent"], action=r["action_name"], target=r["target_name"],

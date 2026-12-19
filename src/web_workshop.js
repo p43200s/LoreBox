@@ -1016,7 +1016,7 @@ const Editors = (() => {
       { key: "combat.tiers", label: "位階差門檻", type: "value", placeholder: "[3, 1.5, 0.67, 0.33]",
         note: "由大到小四個數：碾壓、優勢、均衡、劣勢的下限（再低是絕望）" },
 
-      { type: "section", label: "模式", tab: "rules", note: "例如戰鬥：行動的 mode 效果進入模式，模式中只出現寫了這個模式的行動（檢視、其他到處都能用）。退出行動一定成功；exit_when 成立或對手全都離場時自動退出。" },
+      { type: "section", label: "模式", tab: "rules", note: "例如戰鬥：行動的 mode 效果進入模式，模式中只出現寫了這個模式的行動（觀察、其他到處都能用）。退出行動一定成功；exit_when 成立或對手全都離場時自動退出。" },
       { key: "modes", label: "模式", type: "table",
         columns: [
           { key: "name", label: "名稱", width: "14%" },
@@ -1482,7 +1482,7 @@ const Editors = (() => {
     label: (a) => `${a.name || "（未命名）"}`,
     blank: () => ({ name: "新行動", target: "npc", ticks: 1 }),
     item: (ctx) => [
-      { type: "section", label: "行動", note: "同 ID 的劇本行動會取代世界行動。內建行動（檢視、前往、撿起、丟棄、等待、其他）不必寫；寫同名的行動可以只改其中幾個欄位，勾「停用」可以拿掉（「其他」不能停用）。" },
+      { type: "section", label: "行動", note: "同 ID 的劇本行動會取代世界行動。內建行動（觀察、前往、撿起、丟棄、等待、其他）不必寫；寫同名的行動可以只改其中幾個欄位，勾「停用」可以拿掉（「其他」不能停用）。" },
       { key: "name", label: "名稱", optional: false },
       { key: "id", label: "ID（選填）", placeholder: "空白時從名稱產生" },
       { key: "disabled", label: "停用", type: "bool", note: "只用來拿掉同名的內建行動" },

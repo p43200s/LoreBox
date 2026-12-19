@@ -100,10 +100,10 @@ def check_turn(rec: dict, scen_info: dict, history: list[dict]) -> dict:
     tail = last_sentence(text)
     if tail and ASK.search(tail):
         out["問玩家"] = tail[-30:]
-    if scen_info["person"] == "third":
+    if scen_info["person"] in ("third", "first"):
         bare = outside_quotes(text)
         if re.search(r"(?<![其迷])你(?!們)", bare):
-            out["人稱"] = "第三人稱敘事出現「你」"
+            out["人稱"] = ("第三" if scen_info["person"] == "third" else "第一") + "人稱敘事出現「你」"
     t = text.rstrip()
     if t and t[-1] not in SENT_END:
         out["截斷"] = t[-15:]

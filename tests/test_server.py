@@ -235,7 +235,7 @@ class ServerTests(unittest.TestCase):
         v = self.api("/api/narration", {"values": {"view": "omniscient", "preset": "wuxia"}})
         self.assertEqual(v["narration"]["current"]["view"], "omniscient")
         with self.assertRaises(ApiError):
-            self.api("/api/narration", {"values": {"person": "second"}})
+            self.api("/api/narration", {"values": {"style": "x"}})
         v = self.api("/api/narration", {"values": dict(st["narration"]["base"])})
         self.assertEqual(v["narration"]["current"], v["narration"]["base"])
 
@@ -359,7 +359,7 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(next(n for n in view["npcs"] if n["id"] == "巴林")["leaving"])
         self.assertEqual(self.api("/api/send_off_cancel", {"npc": "巴林"})["send_offs"], [])
         self.api("/api/send_off", {"npc": "巴林", "reason": "回鍛造坊趕工"})
-        events = self.api("/api/turn", {"action": "檢視", "target": "here"})   # 不耗時（黃昏巴林照行程本來就會來酒館）
+        events = self.api("/api/turn", {"action": "觀察", "target": "here"})   # 不耗時（黃昏巴林照行程本來就會來酒館）
         view = next(e for e in events if e["type"] == "state")["view"]
         self.assertFalse(next(n for n in view["npcs"] if n["id"] == "巴林")["present"])
         self.assertEqual(view["send_offs"], [])

@@ -13,8 +13,19 @@ from game_expr import _TEMPLATE_RE
 from game_scenario import classify_file, file_name
 import ws_workshop as ws
 
-KINDS = ("character", "location", "item")
-KIND_LABEL = {"character": "人物", "location": "地點", "item": "物品"}
+# 改 ID 支援的種類（0.13.1 起所有用 ID 引用的清單）；刪除時處理引用只支援 REMOVE_KINDS
+KINDS = ("character", "location", "item", "quest", "move", "enemy", "action", "event", "keyword",
+         "faction", "mode", "attr", "skill", "status", "relation", "ending")
+REMOVE_KINDS = ("character", "location", "item")
+KIND_LABEL = {"character": "人物", "location": "地點", "item": "物品", "quest": "任務", "move": "招式", "enemy": "敵人",
+              "action": "行動", "event": "事件", "keyword": "關鍵字", "faction": "陣營", "mode": "模式",
+              "attr": "能力值", "skill": "技能", "status": "狀態", "relation": "關係值", "ending": "結局"}
+# 清單裡的項目本身（沒有自己的檔案）：放在哪個清單檔，或 world.json／劇本檔的哪一段
+LIST_FILES = {"item": "items", "quest": "quests", "move": "moves", "enemy": "enemies", "action": "actions",
+              "event": "events", "keyword": "keywords"}
+WORLD_PATHS = {"faction": ("factions",), "mode": ("modes",), "attr": ("sheet", "attrs"), "skill": ("sheet", "skills"),
+               "status": ("sheet", "status"), "relation": ("sheet", "relation")}
+SCENARIO_PATHS = {"ending": ("endings",)}
 
 
 # === 引用指向哪一種對象（0.12.0） ===
@@ -22,19 +33,27 @@ KIND_LABEL = {"character": "人物", "location": "地點", "item": "物品"}
 # 改 ID、刪除時只動同種類的引用；推不出種類的照舊處理，但標成「需要確認」（unsure）讓創作者自己看。
 
 LOC_KEYS = ("where", "default", "location", "home", "at", "board")   # board：任務的布告欄（地點，或環境物）
-CHR_KEYS = ("from", "npc", "giver", "cast", "party", "about", "protagonist", "character", "enemy", "with", "for")
+CHR_KEYS = ("from", "npc", "giver", "cast", "party", "about", "protagonist", "character", "with", "for")
 ITEM_KEYS = ("item", "items", "currency", "inventory", "shop", "with_item", "drops", "inv")
+# 0.13.1：其他種類的欄位（值整個等於 ID）
+OTHER_KEYS = {"enemy": "enemy", "enter": "mode", "modes": "mode", "mode": "mode", "factions": "faction",
+              "moves": "move", "move": "move", "hp": "status"}
 KEY_PARENTS = {**{k: "item" for k in ("with_item", "inventory", "items", "inv", "shop", "drops")},
-               **{k: "character" for k in ("rel", "relations", "npcs")}}
-# 運算式：npcs.X／rel.X → 人物、inv.X → 物品；比較的另一邊是 location／here.id → 地點、npc.id → 人物、with_item → 物品
-ATTR_BASES = {"npcs": "character", "rel": "character", "relations": "character", "inv": "item"}
-CMP_NAMES = {"location": "location", "with_item": "item", "party": "character", "inv": "item"}
+               **{k: "character" for k in ("rel", "relations", "npcs")},
+               "stances": "faction", "spawn": "enemy", "attrs": "attr", "skills": "skill", "status": "status",
+               "stats": "relation", "steal_penalty": "relation"}
+# 運算式：npcs.X／rel.X → 人物、inv.X → 物品、quests.X → 任務、status.X → 狀態、skills.X → 技能、player.X／self.X → 能力值；
+# 比較的另一邊是 location／here.id → 地點、npc.id → 人物、with_item → 物品、mode → 模式、….factions → 陣營
+ATTR_BASES = {"npcs": "character", "rel": "character", "relations": "character", "inv": "item", "quests": "quest",
+              "status": "status", "skills": "skill", "player": "attr", "self": "attr", "npc": "attr", "foe": "attr"}
+CMP_NAMES = {"location": "location", "with_item": "item", "party": "character", "inv": "item", "mode": "mode"}
 CMP_ATTRS = {("here", "id"): "location", ("npc", "id"): "character", ("npc", "location"): "location"}
+CMP_ATTR_NAMES = {"factions": "faction", "moves": "move"}
 
 
 def _ok(kind, got) -> bool:
-    """kind 是要找的種類（None：不分種類）；got 是推斷出的種類（None：推不出來）。"""
-    return kind is None or got is None or got == kind
+    """kind 是要找的種類（None：不分種類）；got 是推斷出的種類（None：推不出來；tuple：其中之一）。"""
+    return kind is None or got is None or got == kind or (isinstance(got, tuple) and kind in got)
 
 
 def _str_keys(path) -> list:
@@ -50,17 +69,36 @@ def _value_kind(path: list, fkind) -> str | None:
     if key == "to":
         return "location" if "exits" in keys else "character"
     if key == "id":
-        if fkind == "items" and len(path) == 2:
-            return "item"
+        own = _own_kind(path, fkind)
+        if own:
+            return own
         if "playable" in keys or "party" in keys:
             return "character"
         return None
+    if key == "status" and len(keys) >= 2 and keys[-2] == "dying":
+        return "status"
+    if key in OTHER_KEYS:
+        return OTHER_KEYS[key]
     if key in LOC_KEYS:
         return "location"
     if key in CHR_KEYS:
         return "character"
     if key in ITEM_KEYS:
         return "item"
+    return None
+
+
+def _own_kind(path: list, fkind) -> str | None:
+    """path 是清單項目自己的 id 欄位時（items.json 的 [3] › id、world.json 的 factions › [1] › id），回傳那個種類。"""
+    if len(path) < 2 or not isinstance(path[-2], int):
+        return None
+    head = tuple(path[:-2])
+    if head == () and fkind:
+        return next((k for k, f in LIST_FILES.items() if f == fkind), None)
+    if fkind == "world":
+        return next((k for k, wp in WORLD_PATHS.items() if wp == head), None)
+    if fkind == "scenario":
+        return next((k for k, sp in SCENARIO_PATHS.items() if sp == head), None)
     return None
 
 
@@ -78,11 +116,53 @@ def _node_name(n):
     return None
 
 
+def _chain(node) -> list[str] | None:
+    """a.b.c 的名稱串（["a", "b", "c"]）；中間有呼叫、索引時回傳 None。"""
+    out = []
+    while isinstance(node, ast.Attribute):
+        out.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    return [node.id, *reversed(out)]
+
+
+PERSON_ROOTS = ("player", "self", "npc", "foe")
+SUB_FIELDS = {"status": "status", "skills": "skill", "inv": "item"}
+
+
+def _attr_kind(node) -> str | None:
+    """屬性名稱指向的種類，看整串名稱：rel.<人物>.<人物>.<關係值>、npcs.<人物>.status.<狀態>、player.<能力值>……
+    （0.13.1）；看不出來時退回只看上一層（ATTR_BASES）。"""
+    c = _chain(node)
+    if c:
+        n, root = len(c), c[0]
+        if root in ("rel", "relations"):
+            return "relation" if n == 4 else "character"
+        if root == "npcs" and n >= 2:
+            if n == 2:
+                return "character"
+            if n == 3:
+                return ("attr", "relation")   # npcs.<人物>.<關係值> 是那個人對主角的關係
+            if n == 4 and c[2] in SUB_FIELDS:
+                return SUB_FIELDS[c[2]]
+        if root in PERSON_ROOTS:
+            if n == 2:
+                return "attr" if root == "player" else ("attr", "relation")   # npc.信任：對方對主角的關係
+            if n == 3 and c[1] in SUB_FIELDS:
+                return SUB_FIELDS[c[1]]
+        if root in ("inv", "quests") and n == 2:
+            return ATTR_BASES[root]
+    return ATTR_BASES.get(_node_name(node.value))
+
+
 def _cmp_kind(n) -> str | None:
     if isinstance(n, ast.Name):
         return CMP_NAMES.get(n.id)
-    if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):
-        return CMP_ATTRS.get((n.value.id, n.attr))
+    if isinstance(n, ast.Attribute):
+        if isinstance(n.value, ast.Name) and (n.value.id, n.attr) in CMP_ATTRS:
+            return CMP_ATTRS[(n.value.id, n.attr)]
+        return CMP_ATTR_NAMES.get(n.attr)
     return None
 
 
@@ -112,7 +192,7 @@ def _spans(src: str, eid: str) -> list[tuple[int, int, str | None]]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == eid:
             end = char_at(node.end_lineno, node.end_col_offset)
-            out.append((end - len(eid), end, ATTR_BASES.get(_node_name(node.value))))
+            out.append((end - len(eid), end, _attr_kind(node)))
         elif isinstance(node, ast.Constant) and node.value == eid:
             a, b = char_at(node.lineno, node.col_offset), char_at(node.end_lineno, node.end_col_offset)
             body = src[a:b]
@@ -171,6 +251,12 @@ def _is_row(path: list) -> bool:
     return len(path) >= 3 and isinstance(path[-2], int) and path[-1] in ROW_KEYS
 
 
+def _prefixed(obj, eid: str, key) -> bool:
+    """陣營效果的值 "+王國"／"-王國"（鍵是 npc.factions 這類）。"""
+    return (isinstance(obj, str) and obj[:1] in "+-" and obj[1:].strip() == eid
+            and isinstance(key, str) and key.split(".")[-1] == "factions")
+
+
 def _key_hit(k: str, eid: str, path: list, kind):
     """鍵 k 是不是要找的引用：回傳推斷的種類清單（空清單：不是）。"""
     if k == eid:
@@ -199,6 +285,8 @@ def _walk(obj, eid: str, path: list, hits: list, kind=None, fkind=None):
                 if _ok(kind, got):
                     hits.append({"where": _path_text(path), "how": "value", "key": key, "row": _is_row(path),
                                  "unsure": _unsure(kind, [got])})
+        elif _prefixed(obj, eid, key) and _ok(kind, "faction"):
+            hits.append({"where": _path_text(path), "how": "value", "key": key, "row": False, "unsure": False})
         elif spans := _expr_spans(obj, eid, kind):
             hits.append({"where": _path_text(path), "how": "expr", "text": obj,
                          "unsure": _unsure(kind, [x[2] for x in spans])})
@@ -230,6 +318,8 @@ def _rewrite(obj, eid: str, new: str, kind=None, fkind=None, path=()):
     if isinstance(obj, str):
         if obj == eid:
             return new if _ok(kind, _value_kind(path, fkind)) else obj
+        if _prefixed(obj, eid, path[-1] if path else None) and _ok(kind, "faction"):
+            return obj[0] + new
         spans = _expr_spans(obj, eid, kind)
         return _replace_spans(obj, spans, new) if spans else obj
     return obj
@@ -288,7 +378,7 @@ def find(data_dir: Path, world: str, eid: str, skip: tuple = (), kind: str | Non
 
 
 def _own_files(wd: Path, kind: str, eid: str) -> list[Path]:
-    """這個對象自己的檔案（世界的與各劇本的）。物品沒有自己的檔案。"""
+    """這個對象自己的檔案（世界的與各劇本的）。只有人物、地點有自己的檔案。"""
     if kind == "character":
         return [p for p in [wd / file_name("character", None, eid)] if p.is_file()] + sorted(wd.glob(f"scn_*__chr_{eid}.json"))
     if kind == "location":
@@ -296,15 +386,46 @@ def _own_files(wd: Path, kind: str, eid: str) -> list[Path]:
     return []
 
 
+def _entry_id(x) -> str | None:
+    return str(x.get("id") or x.get("name")) if isinstance(x, dict) else None
+
+
+def _containers(wd: Path, kind: str) -> list[tuple[Path, tuple]]:
+    """清單項目所在的位置：[(檔案, 檔案裡清單的路徑)]。"""
+    if kind in LIST_FILES:
+        f = LIST_FILES[kind]
+        return [(p, ()) for p in [wd / f"{f}.json", *sorted(wd.glob(f"scn_*__{f}.json"))] if p.is_file()]
+    if kind in WORLD_PATHS:
+        return [(wd / "world.json", WORLD_PATHS[kind])]
+    if kind in SCENARIO_PATHS:
+        return [(p, SCENARIO_PATHS[kind]) for p in sorted(wd.glob("scn_*.json")) if _fkind(p.name) == "scenario"]
+    return []
+
+
+def _dig(data, path: tuple):
+    for k in path:
+        data = data.get(k) if isinstance(data, dict) else None
+    return data if isinstance(data, list) else None
+
+
+def _entries(wd: Path, kind: str, eid: str) -> list[tuple[Path, tuple, int]]:
+    """清單（世界與各劇本）裡 ID 是 eid 的那幾筆：[(檔案, 清單路徑, 第幾筆)]。"""
+    out = []
+    for p, path in _containers(wd, kind):
+        lst = _dig(ws._read_quiet(p), path)
+        if lst is not None:
+            out += [(p, path, i) for i, x in enumerate(lst) if _entry_id(x) == eid]
+    return out
+
+
+def _entry_where(path: tuple, i: int) -> str:
+    return _path_text([*path, i])
+
+
 def _exists(wd: Path, kind: str, eid: str) -> bool:
     if kind in ("character", "location"):
         return bool(_own_files(wd, kind, eid))
-    names = set()
-    for p in [wd / "items.json", *sorted(wd.glob("scn_*__items.json"))]:
-        data = ws._read_quiet(p)
-        if isinstance(data, list):
-            names |= {str(x.get("id") or x.get("name")) for x in data if isinstance(x, dict)}
-    return eid in names
+    return bool(_entries(wd, kind, eid))
 
 
 def _check(data_dir: Path, world: str, kind: str, eid: str) -> Path:
@@ -341,16 +462,15 @@ def rename(data_dir: Path, world: str, kind: str, old: str, new: str, apply: boo
             raise ws.WorkshopError(f"檔案已經存在：{dst}")
     res = {"changes": [h for h in hits if h["how"] != "text"], "moves": moves,
            "text": [h for h in hits if h["how"] == "text"]}
-    if kind == "item":   # 物品自己的那一筆（沒寫 id 時 ID 就是名稱）：寫上新的 id、名稱不變
-        res["changes"] += [{"file": p.name, "where": f"[{i + 1}] › id", "how": "value"} for p, i in _item_entries(wd, old)
-                           if not any(h["file"] == p.name and h["where"] == f"[{i + 1}] › id" for h in res["changes"])]
+    own = _entries(wd, kind, old)   # 清單項目自己的那一筆（沒寫 id 時 ID 就是名稱）：寫上新的 id、名稱不變
+    res["changes"] += [{"file": p.name, "where": f"{_entry_where(path, i)} › id", "how": "value"} for p, path, i in own
+                       if not any(h["file"] == p.name and h["where"] == f"{_entry_where(path, i)} › id" for h in res["changes"])]
     if apply:
-        if kind == "item":
-            for p, i in _item_entries(wd, old):
-                data = ws._read_quiet(p)
-                data[i]["id"] = new
-                ws.write_json(p, data)
         _apply(wd, old, new, {h["file"] for h in res["changes"]}, kind)
+        for p, path, i in own:   # 引用改完再寫自己的 id（同一個檔案時不會被上面的改寫蓋掉）
+            data = ws._read_quiet(p)
+            _dig(data, path)[i]["id"] = new
+            ws.write_json(p, data)
         for src, dst in moves:
             (wd / src).rename(wd / dst)
     return res
@@ -358,12 +478,7 @@ def rename(data_dir: Path, world: str, kind: str, old: str, new: str, apply: boo
 
 def _item_entries(wd: Path, eid: str) -> list[tuple[Path, int]]:
     """物品清單（世界與各劇本）裡 ID 是 eid 的那幾筆：[(檔案, 第幾筆)]。"""
-    out = []
-    for p in [wd / "items.json", *sorted(wd.glob("scn_*__items.json"))]:
-        data = ws._read_quiet(p)
-        if isinstance(data, list):
-            out += [(p, i) for i, x in enumerate(data) if isinstance(x, dict) and str(x.get("id") or x.get("name")) == eid]
-    return out
+    return [(p, i) for p, _, i in _entries(wd, "item", eid)]
 
 
 def _apply(wd: Path, old: str, new: str, files: set, kind: str | None = None) -> None:
@@ -399,6 +514,8 @@ def remove(data_dir: Path, world: str, kind: str, eid: str, mode: str, target: s
     """刪除前處理引用。mode：strip（一併移除引用）／retarget（改指向 target）。
     人物、地點不包含自己的檔案（之後由 ws.delete 刪除）；物品（0.12.0）apply 時連物品清單裡自己的那一筆一起拿掉。
     回傳 {changes, manual: [仍需手動處理的運算式], text}；推不出種類的引用標 unsure。"""
+    if kind not in REMOVE_KINDS:
+        raise ws.WorkshopError(f"{KIND_LABEL.get(kind, kind)}不能在這裡刪除")
     wd = _check(data_dir, world, kind, eid)
     own = {p.name for p in _own_files(wd, kind, eid)}
     own_items = _item_entries(wd, eid) if kind == "item" else []
@@ -493,12 +610,12 @@ def _strip_top(data, eid, kind=None, fkind=None):
 
 
 def kind_of(rel: str, body: dict | None = None) -> tuple[str, str]:
-    """檔名 → (種類, id)；只接受人物與地點的世界檔。物品沒有自己的檔案：body 帶 {kind: "item", id}（0.12.0）。"""
-    if body and body.get("kind") == "item":
+    """檔名 → (種類, id)；只接受人物與地點的世界檔。清單項目沒有自己的檔案：body 帶 {kind, id}（0.12.0 物品、0.13.1 其他清單）。"""
+    if body and body.get("kind") in KINDS and body.get("kind") not in ("character", "location"):
         eid = str(body.get("id") or "")
         if not eid:
-            raise ws.WorkshopError("沒有指定物品")
-        return "item", eid
+            raise ws.WorkshopError(f"沒有指定{KIND_LABEL[body['kind']]}")
+        return body["kind"], eid
     info = classify_file(rel) or {}
     if info.get("kind") not in ("character", "location"):
         raise ws.WorkshopError(f"這種檔案不能改 ID：{rel}")

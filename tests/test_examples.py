@@ -210,6 +210,33 @@ class ExampleWorldTests(unittest.TestCase):
                 Game(load_scenario(data, sid), None, config())
 
 
+    def test_rename_every_kind(self):
+        """0.13.1：每個範例世界、每一種清單（陣營、任務、招式、敵人、模式、能力值、狀態、關係值、結局……）各挑
+        被引用最多的一項改 ID，改完驗證要通過、舊 ID 不能再有確定種類的引用，而且開得了局。"""
+        import ws_refs
+        for world in _paths.EXAMPLES:
+            data = _paths.temp_dir(self)
+            (data / "worlds").mkdir()
+            wid = tpl.create_world(data, world)
+            sid = self.scenarios(data, wid)[0]
+            wd = data / "worlds" / wid
+            for kind in ws_refs.KINDS:
+                if kind in ("character", "location"):
+                    continue
+                ids = sorted({ws_refs._entry_id(x) for p, path in ws_refs._containers(wd, kind)
+                              for x in (ws_refs._dig(ws_refs.ws._read_quiet(p), path) or [])} - {None})
+                ids = [i for i in ids if i.isidentifier()]
+                if not ids:
+                    continue
+                eid = max(ids, key=lambda i: len(ws_refs.find(data, wid, i, kind=kind)))
+                with self.subTest(world=world, kind=kind, id=eid):
+                    ws_refs.rename(data, wid, kind, eid, f"{eid}改", apply=True)
+                    v = workshop.validate(data, wid)
+                    self.assertTrue(v["ok"], (kind, eid, v["errors"][:5]))
+                    left = [h for h in ws_refs.find(data, wid, eid, kind=kind) if h["how"] != "text" and not h.get("unsure")]
+                    self.assertEqual(left, [], (kind, eid))
+            Game(load_scenario(data, sid), None, config())
+
     def test_workshop_roundtrip(self):
         """0.11.2：每個範本新增的世界都走一次工坊流程：改人物 ID → 刪除地點並把引用改指向起點 → 驗證 → 開局
         → 匯出 zip → 匯入到另一個資料夾 → 驗證。三個世界的寫法不同，任一步壞掉都是工坊的 Bug。"""

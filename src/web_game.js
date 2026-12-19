@@ -1121,7 +1121,7 @@ function npcCard(n, side) {
   const f = n.factions[0];
   if (f || n.stance !== "中立") {
     const b = el("span", "badge " + (n.conflicted ? "accent" : STANCE_CLS[n.stance] || ""), (f ? f.name + "・" : "") + n.stance + (n.conflicted ? "？" : ""));
-    if (n.conflicted) b.title = "立場矛盾：兩人的陣營之間同時有盟友與敵對，依類別順序算是" + n.stance;
+    if (n.conflicted) b.title = "立場矛盾：兩人的陣營之間同時有盟友與敵對，依主要陣營算是" + n.stance;
     head.append(b);
   }
   if (n.focus) head.append(el("small", null, "交談中"));

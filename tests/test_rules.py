@@ -119,7 +119,7 @@ class TargetTests(unittest.TestCase):
         return target_options(self.scen, self.state, self.scen.action(aid))
 
     def test_look_covers_every_kind(self):
-        refs = self.opts("檢視")
+        refs = self.opts("觀察")
         for r in ("self", "here", "npc:莉莉絲", "absent:巴林", "item:治療藥水", "object:補給箱"):
             self.assertIn(r, refs)
 
@@ -209,7 +209,7 @@ class ModeTests(unittest.TestCase):
         self.assertIn(exit_name, enum)                 # 給模型看的是退出行動的名稱，不是內部 id
         self.assertNotIn(EXIT_ACTION_ID, enum)
         self.assertIn(f"- {exit_name}（", msgs[0]["content"])
-        self.assertIn("檢視", ids)
+        self.assertIn("觀察", ids)
         self.assertNotIn("喝酒請客", ids)   # 沒寫 modes 的行動只在探索時出現
         res = resolve(self.scen, self.state, "出招", "npc:莉莉絲", rng())
         self.assertEqual(res["ticks"], 1)   # 行動沒寫耗時：用模式的 ticks
@@ -228,7 +228,7 @@ class ModeTests(unittest.TestCase):
     def test_opponent_leaves(self):
         resolve(self.scen, self.state, "邀請切磋", "npc:莉莉絲", rng())
         self.state["npcs"]["莉莉絲"]["override"] = {"location": "精靈遺跡", "until": "leave"}
-        resolve(self.scen, self.state, "檢視", "self", rng())
+        resolve(self.scen, self.state, "觀察", "self", rng())
         self.assertIsNone(self.state["mode"])
 
 
@@ -361,12 +361,12 @@ class GameFlowTests(unittest.TestCase):
         self.state = new_state(self.scen)
 
     def test_normalize_intent(self):
-        options = {"喝酒請客": ["npc:莉莉絲"], "檢視": ["self", "here", "npc:莉莉絲"], "其他": ["self"]}
+        options = {"喝酒請客": ["npc:莉莉絲"], "觀察": ["self", "here", "npc:莉莉絲"], "其他": ["self"]}
         n = lambda raw: normalize_intent(raw, options, self.state, "其他")[:2]   # noqa: E731
         self.assertEqual(n({"action": "喝酒請客", "target": "npc:莉莉絲"}), ("喝酒請客", "npc:莉莉絲"))
         self.assertEqual(n({"action": "喝酒請客", "target": "莉莉絲"}), ("喝酒請客", "npc:莉莉絲"))   # 只寫 ID
         self.assertEqual(n({"action": "喝酒請客", "target": "none"}), ("喝酒請客", "npc:莉莉絲"))     # 唯一在場者
-        self.assertEqual(n({"action": "檢視", "target": "?"}), ("檢視", "self"))
+        self.assertEqual(n({"action": "觀察", "target": "?"}), ("觀察", "self"))
         self.assertEqual(n({"action": "飛", "target": "self"}), ("其他", "self"))
         # 0.11.1：不以人物為對象的行動選了人物（「去找村長」判成前往 npc:艾德蒙）：改為其他、保留那個人
         go = {"前往": ["exit:神殿"], "其他": ["self", "npc:艾德蒙"]}
@@ -376,15 +376,15 @@ class GameFlowTests(unittest.TestCase):
                          ("前往", "exit:神殿"))                                      # 不在其他的清單裡：照舊
 
     def test_guard_look_talk(self):
-        """0.11.1：判成「檢視」人物、輸入卻是在說話（引號、問句、問／打聽），改判其他並保留那個人；有看的動詞時照舊。"""
+        """0.11.1：判成「觀察」人物、輸入卻是在說話（引號、問句、問／打聽），改判其他並保留那個人；有看的動詞時照舊。"""
         from game_prompts import guard_look
-        options = {"檢視": ["self", "npc:艾德蒙", "item:金幣"], "其他": ["self", "npc:艾德蒙", "item:金幣"]}
-        g = lambda text, target="npc:艾德蒙": guard_look(self.scen, "檢視", target, text, options, "其他")[:2]   # noqa: E731
+        options = {"觀察": ["self", "npc:艾德蒙", "item:金幣"], "其他": ["self", "npc:艾德蒙", "item:金幣"]}
+        g = lambda text, target="npc:艾德蒙": guard_look(self.scen, "觀察", target, text, options, "其他")[:2]   # noqa: E731
         self.assertEqual(g("「村長，關於伊格尼斯，你知道些什麼弱點嗎？」"), ("其他", "npc:艾德蒙"))
         self.assertEqual(g("問村長需要什麼"), ("其他", "npc:艾德蒙"))
-        self.assertEqual(g("仔細看看村長"), ("檢視", "npc:艾德蒙"))
-        self.assertEqual(g("跟村長打招呼，看看他的表情"), ("檢視", "npc:艾德蒙"))   # 有看的動詞
-        self.assertEqual(g("問問這金幣哪來的", "item:金幣"), ("檢視", "item:金幣"))  # 對象不是人物
+        self.assertEqual(g("仔細看看村長"), ("觀察", "npc:艾德蒙"))
+        self.assertEqual(g("跟村長打招呼，看看他的表情"), ("觀察", "npc:艾德蒙"))   # 有看的動詞
+        self.assertEqual(g("問問這金幣哪來的", "item:金幣"), ("觀察", "item:金幣"))  # 對象不是人物
         self.assertEqual(guard_look(self.scen, "其他", "npc:艾德蒙", "問村長", options, "其他")[:2], ("其他", "npc:艾德蒙"))
 
     def test_intent_request_rules_and_identity(self):
@@ -613,13 +613,9 @@ class FactionTests(unittest.TestCase):
         self.assertEqual(self.stance("伊格尼斯", "亞瑟"), "敵對")
         self.assertEqual(self.stance("巴林", "莉莉絲"), "中立")         # 矮人與精靈都沒寫對方
         self.state["npcs"]["巴林"]["factions"] = ["矮人", "龍"]
-        self.assertEqual(relations.stance_detail(self.scen, self.state, "巴林", "亞瑟"), ("盟友", True))   # 都沒類別：主要陣營（矮人）優先
-        self.scen.world["faction_categories"] = ["組織", "種族"]
-        self.scen.factions["龍"]["category"] = "組織"
-        self.scen.factions["矮人"]["category"] = "種族"
-        self.assertEqual(relations.stance_detail(self.scen, self.state, "巴林", "亞瑟"), ("敵對", True))   # 組織排前面
-        self.scen.world["faction_categories"] = ["種族", "組織"]
-        self.assertEqual(relations.stance_detail(self.scen, self.state, "巴林", "亞瑟"), ("盟友", True))
+        self.assertEqual(relations.stance_detail(self.scen, self.state, "巴林", "亞瑟"), ("盟友", True))   # 主要陣營（矮人）優先
+        self.state["npcs"]["巴林"]["factions"] = ["龍", "矮人"]
+        self.assertEqual(relations.stance_detail(self.scen, self.state, "巴林", "亞瑟"), ("敵對", True))
         self.assertEqual(relations.stance_detail(self.scen, self.state, "伊格尼斯", "亞瑟"), ("敵對", False))
         self.state["npcs"]["巴林"]["factions"] = []
         self.assertEqual(self.stance("巴林", "亞瑟"), "中立")
@@ -627,21 +623,9 @@ class FactionTests(unittest.TestCase):
         self.assertTrue(evaluate("'王國' in player.factions and npc.stance == '盟友'", ctx))
         self.assertEqual(evaluate("npcs.伊格尼斯.stance", ctx), "敵對")
 
-    def test_categories(self):
-        from game_scenario import _check_card, _check_factions
-        self.scen.world["faction_categories"] = ["種族"]
-        for f in ("精靈", "矮人"):
-            self.scen.factions[f]["category"] = "種族"
-        e = []
-        _check_card(self.scen, "巴林", {"name": "巴林", "factions": ["矮人", "精靈"]}, e)
-        self.assertTrue(any("同一個類別「種族」" in m for m in e))
-        self.scen.factions["龍"]["category"] = "組織"
-        e = []
-        _check_factions(self.scen, e)
-        self.assertTrue(any("不在 faction_categories" in m for m in e))
-        del self.scen.factions["龍"]["category"]
-        self.assertEqual(relations.join_faction(self.scen, ["矮人", "王國"], "精靈"), ["精靈", "王國"])   # 取代同類別、接替主要陣營
-        self.assertEqual(relations.join_faction(self.scen, ["王國"], "精靈"), ["王國", "精靈"])
+    def test_join_faction(self):
+        self.assertEqual(relations.join_faction(self.scen, ["矮人", "王國"], "精靈"), ["矮人", "王國", "精靈"])
+        self.assertEqual(relations.join_faction(self.scen, ["王國"], "王國"), ["王國"])
         self.state["npcs"]["莉莉絲"]["factions"] = ["精靈"]
         edit_res = resolve(self.scen, self.state, "招降", "npc:莉莉絲", rng())
         self.assertEqual(self.state["npcs"]["莉莉絲"]["factions"], ["精靈", "王國"])
@@ -665,7 +649,7 @@ class FactionTests(unittest.TestCase):
         self.assertIn("王國與精靈：盟友", system)
         self.assertIn("王國與龍：敵對", system)
         self.assertNotIn("精靈與矮人", system)                          # 中立不列
-        res = resolve(self.scen, self.state, "檢視", "self", rng())
+        res = resolve(self.scen, self.state, "觀察", "self", rng())
         msg = build_turn_message(self.scen, self.state, "x", res)
         self.assertIn("【主角陣營】王國", msg)
         self.assertIn("陣營：精靈；對亞瑟：盟友", msg)
@@ -853,3 +837,66 @@ class AutoRouteTests(unittest.TestCase):
         self.assertFalse(any("還沒到" in f for f in rec["result"]["facts"]))
         g.undo()
         self.assertNotEqual(g.state["location"], "黑鐵鍛造坊")   # 回到這一回合之前
+
+
+class FeedbackTests(unittest.TestCase):
+    """0.13.1 試玩回饋：碰過面、行動耗時、運算式上限的數值條、關係圖只畫認識的人。"""
+
+    def setUp(self):
+        self.scen = load_scenario(_paths.DATA, SID)
+        self.state = new_state(self.scen)
+
+    def test_met(self):
+        here = present_npcs(self.state)
+        self.assertEqual(self.state["met"], here)                     # 開局在場的人算碰過面
+        loc = next(n["location"] for c, n in self.state["npcs"].items() if c not in here and n.get("alive", True))
+        self.state["location"] = loc
+        go = next(a for a in available_actions(self.scen, self.state) if a[0].get("builtin") == "look")
+        resolve(self.scen, self.state, go[0]["id"], "here", rng())
+        self.assertTrue(set(present_npcs(self.state)) <= set(self.state["met"]))
+        self.assertTrue(set(here) <= set(self.state["met"]))          # 離開了也還記得
+
+    def test_cost_label(self):
+        from game_rules import cost_label, ticks_label
+        look = next(a for a in self.scen.actions if a.get("builtin") == "look")
+        self.assertTrue(cost_label(self.scen, self.state, look))
+        go = next(a for a in self.scen.actions if a.get("builtin") == "go")
+        self.assertEqual(cost_label(self.scen, self.state, go), "")
+        per = self.scen.calendar.ticks
+        if per:
+            self.assertEqual(ticks_label(self.scen, 1), f"1{self.scen.calendar.tick_unit}")
+            self.assertEqual(ticks_label(self.scen, per), "1時段")
+        self.assertEqual(ticks_label(self.scen, 0), "")
+
+    def test_expr_max(self):
+        import app
+        sid = next(k for k, sd in self.scen.status_defs.items() if isinstance(sd.get("max"), int))
+        self.scen.status_defs[sid]["max"] = "50 + 50"
+        pid = self.state["player"]["id"]
+        row = next(r for r in app.stat_list(self.scen, "status", self.state["player"]["status"], who=(self.state, pid))
+                   if r["id"] == sid)
+        self.assertEqual(row["max"], 100)
+        row = next(r for r in app.stat_list(self.scen, "status", self.state["player"]["status"]) if r["id"] == sid)
+        self.assertIsNone(row["max"])                                  # 沒給人物時照舊不畫
+
+    def test_relgraph_known_only(self):
+        import app
+        g = Game(self.scen, None, {})
+        a = app.App.__new__(app.App)
+        a.game = g
+        ids = {n["id"] for n in a.relations_graph()["nodes"]}
+        pid = g.state["player"]["id"]
+        stored = g.state.get("rel", {})
+        known = set(g.state["met"]) | set(stored.get(pid, {})) | {c for c, r in stored.items() if pid in r}
+        self.assertEqual(ids - {pid}, {c for c in known if g.state["npcs"][c].get("alive", True)})
+
+    def test_guard_custom(self):
+        """0.13.1：只是問招式名稱，模型卻判成自訂的「請教劍術」→ 改判其他、保留那個人；明說請教時照舊。"""
+        from game_prompts import guard_custom
+        act = next(a for a in self.scen.actions if a["name"] == "請教劍術")
+        opts = {act["id"]: ["npc:莉莉絲"], "其他": ["self", "npc:莉莉絲"]}
+        g = lambda text: guard_custom(self.scen, act["id"], "npc:莉莉絲", text, opts, "其他")[:2]   # noqa: E731
+        self.assertEqual(g("問莉莉絲剛才那招叫什麼名字？"), ("其他", "npc:莉莉絲"))
+        self.assertEqual(g("向莉莉絲請教劍法"), (act["id"], "npc:莉莉絲"))
+        self.assertEqual(g("跟莉莉絲練劍術"), (act["id"], "npc:莉莉絲"))          # 名稱裡的「劍術」
+        self.assertEqual(g("跟著莉莉絲揮劍"), (act["id"], "npc:莉莉絲"))          # 不是在說話：交給模型

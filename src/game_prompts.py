@@ -226,18 +226,33 @@ def guard_go(scen: Scenario, state: dict, action: str, target: str, text: str,
         f"輸入沒有提到目的地「{loc.get('name', lid)}」，不當作移動，改為 {other}"
 
 
-# 「檢視」人物時，輸入其實是在說話：引號、問句或說話的動詞，而且沒有看的動詞（0.11.0 長局：問話常被判成檢視）
+# 「觀察」人物時，輸入其實是在說話：引號、問句或說話的動詞，而且沒有看的動詞（0.11.0 長局：問話常被判成檢視）
 _TALK = re.compile(r"[「『\"“?？]|問|打聽|說|告訴|聊|談|請教|表明|打招呼|商量")
 _LOOK = re.compile(r"看|觀察|打量|端詳|檢查|注視|盯|瞧|環顧")
 
 
 def guard_look(scen: Scenario, action: str, target: str, text: str, options: dict, other: str) -> tuple[str, str, str]:
-    """模型判成「檢視」某個人物，但玩家是在對他說話：改判「其他」、保留那個人（說書人才會寫成對話、照回應推展）。"""
+    """模型判成「觀察」某個人物，但玩家是在對他說話：改判「其他」、保留那個人（說書人才會寫成對話、照回應推展）。"""
     act = next((a for a in scen.actions if a["id"] == action), None)
     if (not act or act.get("builtin") != "look" or not target.startswith(("npc:", "absent:"))
             or target not in options.get(other, []) or not _TALK.search(text) or _LOOK.search(text)):
         return action, target, ""
-    return other, target, f"輸入是在對人說話，不當作檢視，改為 {other}"
+    return other, target, f"輸入是在對人說話，不當作觀察，改為 {other}"
+
+
+def guard_custom(scen: Scenario, action: str, target: str, text: str, options: dict, other: str) -> tuple[str, str, str]:
+    """模型判成世界自訂的輕行動（例如「請教劍術」），但玩家只是在對那個人說話、輸入裡沒有這個行動的說法
+    （名稱裡任兩個連續的字、words）：改判「其他」並保留那個人（0.13.1：只是問招式名稱卻變成請教）。
+    重行動另有確認（game_heavy），內建行動不在這裡處理。"""
+    import game_heavy as heavy
+    act = next((a for a in scen.actions if a["id"] == action), None)
+    if (not act or act.get("builtin") or heavy.is_heavy(act) or not target.startswith("npc:")
+            or target not in options.get(other, []) or not _TALK.search(text)):
+        return action, target, ""
+    words = [act.get("name", ""), *(w for w in act.get("words") or [] if isinstance(w, str))]
+    if any(_mentions(text, w) for w in words if w):
+        return action, target, ""
+    return other, target, f"輸入是在對人說話，沒有提到「{act['name']}」，改為 {other}"
 
 
 def route_step(scen: Scenario, state: dict, text: str, options: dict) -> tuple[str, str, str] | None:
@@ -405,8 +420,9 @@ def build_narrator_system(scen: Scenario, state: dict, layer: bool = False,
     fac = factions_text(scen)
     fac = f"【陣營】\n{fac}\n\n" if fac else ""
     ns = narration_settings(scen, state)
-    person = (f"以第二人稱敘事，用「你」稱呼主角（{pname}），不要寫出主角的名字。" if ns["person"] == "second"
-              else f"以第三人稱敘事，主角稱為「{pname}」。")
+    person = {"second": f"以第二人稱敘事，用「你」稱呼主角（{pname}），不要寫出主角的名字。",
+              "first": f"以第一人稱敘事，由主角（{pname}）用「我」自述，敘述裡不要寫出主角的名字，也不要用「你」稱呼主角。",
+              }.get(ns["person"], f"以第三人稱敘事，主角稱為「{pname}」。")
     person += ("採全知視角：可以寫出旁人的心思與主角不知道的動靜，但主角本人只知道他親眼所見、親耳所聞的事。"
                if ns["view"] == "omniscient" else
                "採限知視角：只寫主角看得到、聽得到、感覺得到的事，其他人的心思只能從言行神態推測。")

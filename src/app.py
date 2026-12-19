@@ -31,7 +31,7 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/quest_abandon {quest} | /api/quest_abandon_cancel {quest}   放棄進行中的任務（下一回合開始時生效，等同失敗）
   POST /api/quest_accept {quest} | /api/quest_accept_cancel {quest}     接下這裡接得到的委託（view.offers；下一回合開始時生效）
   GET  /api/map                       路線圖：去過的地點與相鄰的地點 {here, nodes, edges, graph}（game_geo.map_view）
-  POST /api/narration {values}        這一局的說書人設定 {preset, view, backstage}（下一回合生效；view.narration 是目前的值）
+  POST /api/narration {values}        這一局的說書人設定 {preset, view, backstage, person}（下一回合生效；view.narration 是目前的值）
   POST /api/save_as_world {name}      原世界＋這一局保留下來的 AI 新增事物另存成新世界 {world}（原世界不動）
   POST /api/create {kind, fields}     建立 AI 新增事物（character／item／location／quest）→ {created: {id, fact…}, view}
   POST /api/created_remove {id}       移除一項 AI 新增事物（依賴它的 AI 任務一起移除）→ {removed: [名稱], view}
@@ -80,7 +80,7 @@ API（POST 一律需要 X-LoreBox 標頭，阻擋其他網站跨站呼叫）：
   POST /api/workshop/delete {world, path, refs?, target?}  刪除人物／地點；refs：strip（一併移除引用）／retarget（改指向 target）
   POST /api/workshop/create_from_card {world, file}  data/cards 的人物卡另存成這個世界的人物檔 → {path, notes}
   POST /api/workshop/refs_preview {world, path, mode, target?}  刪除前看會改哪些地方 → {changes, manual, text}
-  POST /api/workshop/rename_id {world, kind, id, new, apply}  改 ID（kind：character／location／item）→ {changes, moves, text}
+  POST /api/workshop/rename_id {world, kind, id, new, apply}  改 ID（kind：ws_refs.KINDS，人物、地點、物品、任務、陣營、狀態…）→ {changes, moves, text}
   POST /api/workshop/order {world, kind, ids}     人物（characters）或劇本（scenarios）的排序，寫進 world.json 的 order
   POST /api/workshop/new_world {name, id, copy_from, template}  新建世界（空白範本、複製或從範本；從範本時同名自動改名），id 省略時從名稱產生
   POST /api/workshop/new_scenario {world, name, id, copy_from} 新建劇本，id 省略時從名稱產生
@@ -119,7 +119,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E40
 from game_game import Game  # noqa: E402
 from game_prompts import INPUT_MODES, OUTCOME_TEXT  # noqa: E402
 from game_heavy import ConfirmNeeded  # noqa: E402
-from game_rules import (InvalidAction, RuleError, actions_now, dice_rules, learned_skills,  # noqa: E402
+from game_rules import (InvalidAction, RuleError, actions_now, cost_label, dice_rules, learned_skills,  # noqa: E402
                         is_temporary, make_ref, mode_name, option_name, success_chance, summon_block, target_name,
                         target_options, visible, with_item_options)
 import game_cards  # noqa: E402
@@ -260,16 +260,34 @@ def next_chapters(scen, protagonist: str) -> list[dict]:
     return out
 
 
-def stat_list(scen, owner: str, values: dict, only: list[str] | None = None) -> list[dict]:
-    """畫面用的數值列：能力值、技能（only＝有值的）、狀態、關係值。標籤型狀態的 value 是文字、沒有 min／max。"""
+def _expr_max(scen, state: dict, cid: str, sid: str):
+    """狀態上限是運算式（例如 self.體魄 * 10）時，用規則引擎同一套算法替這個人物求值；算不出來回傳 None。"""
+    import random
+    from game_rules import _bounds
+    if cid != state["player"]["id"] and cid not in state["npcs"]:
+        return None
+    try:
+        hi = _bounds(scen, state, build_ctx(scen, state), "status", sid, cid, random.Random(0), "畫面")[1]
+    except (ExprError, RuleError):
+        return None
+    return hi if isinstance(hi, (int, float)) and not isinstance(hi, bool) else None
+
+
+def stat_list(scen, owner: str, values: dict, only: list[str] | None = None,
+              who: tuple[dict, str] | None = None) -> list[dict]:
+    """畫面用的數值列：能力值、技能（only＝有值的）、狀態、關係值。標籤型狀態的 value 是文字、沒有 min／max。
+    who＝(狀態, 人物 id)：狀態的上限是運算式時替這個人物算出數值（0.13.1，否則畫面沒有數值條）。"""
     out = []
     for sid, sd in scen.sheet[owner].items():
         if sd.get("hidden") or (only is not None and sid not in only):
             continue
         v = values[sid]
         hi = sd.get("max")
+        if isinstance(hi, str) and who and not is_tag(sd):
+            hi = _expr_max(scen, who[0], who[1], sid)
         item = {"id": sid, "name": sd.get("name", sid), "value": v, "min": sd.get("min"),
-                "max": hi if isinstance(hi, int) else None, "tier": scen.tier_label(owner, sid, v)}
+                "max": hi if isinstance(hi, (int, float)) and not isinstance(hi, bool) else None,
+                "tier": scen.tier_label(owner, sid, v)}
         if is_tag(sd):
             item["options"] = [o.get("name") for o in sd.get("options", []) if isinstance(o, dict)]
         out.append(item)
@@ -795,18 +813,20 @@ class App:
 
     def relations_graph(self) -> dict:
         """人際關係圖（0.12.0）：主角與活著的人物（在不在場、陣營），人物之間有記錄的關係與對主角的關係
-        （只送分級名稱與標籤，隱藏的數值不送），加上陣營之間的立場。"""
+        （只送分級名稱與標籤，隱藏的數值不送），加上陣營之間的立場。
+        0.13.1：只畫碰過面（state["met"]）、在場，或和主角之間有記錄關係的人物。"""
         s, scen = self.game.state, self.game.scen
         pid = s["player"]["id"]
         here = set(present_npcs(s))
-        ids = [pid] + [c for c, n in s["npcs"].items() if n.get("alive", True)]
+        stored = s.get("rel", {})
+        known = set(s.get("met", [])) | here | set(stored.get(pid, {})) | {c for c, r in stored.items() if pid in r}
+        ids = [pid] + [c for c, n in s["npcs"].items() if n.get("alive", True) and c in known]
         nodes = [{"id": pid, "name": s["player"]["name"], "player": True, "present": True,
                   "factions": faction_list(scen, s["player"].get("factions"))}]
         nodes += [{"id": c, "name": s["npcs"][c]["name"], "player": False, "present": c in here,
                    "minor": bool(scen.characters.get(c, {}).get("minor")),
                    "factions": faction_list(scen, s["npcs"][c].get("factions"))} for c in ids[1:]]
         edges = []
-        stored = s.get("rel", {})
         for a in ids:
             for b in ids:
                 if a == b or b not in stored.get(a, {}):
@@ -825,7 +845,7 @@ class App:
         """遊戲裡的說書人設定（0.13.0）：目前的 preset、view、backstage，世界原本的值，與可選的預設風格。"""
         g = self.game
         cur, base = narration_settings(g.scen, g.state), narration_settings(g.scen)
-        keys = ("preset", "view", "backstage")
+        keys = ("preset", "view", "backstage", "person")
         return {"current": {k: cur[k] for k in keys}, "base": {k: base[k] for k in keys},
                 "presets": [{"id": k, "label": v["label"]} for k, v in styles().items()], "novel": g.novel}
 
@@ -897,7 +917,7 @@ class App:
         def unit(u: str) -> dict:
             h = combat.unit(s, u)
             out = {"id": u, "ref": combat.ref_of(s, u), "name": h["name"], "foe": combat.is_foe(u),
-                   "status": stat_list(scen, "status", h["status"]), "dying": combat.dying(scen, s, u),
+                   "status": stat_list(scen, "status", h["status"], who=(s, u)), "dying": combat.dying(scen, s, u),
                    "standing": combat.standing(scen, s, u)}
             if combat.is_foe(u):
                 out["brief"] = scen.enemies.get(h["enemy"], {}).get("brief", "")
@@ -950,7 +970,7 @@ class App:
                          "leaving": any(q["npc"] == cid for q in s.get("send_offs", [])),
                          "party": cid in party, "factions": faction_list(scen, npc.get("factions")),
                          **stance_fields(scen, s, cid, pid),
-                         "status": stat_list(scen, "status", npc["status"]),   # 人物卡只顯示狀態
+                         "status": stat_list(scen, "status", npc["status"], who=(s, cid)),   # 人物卡只顯示狀態
                          "rel": [rel_pair(scen, s, cid, pid), rel_pair(scen, s, pid, cid)],   # 滑鼠提示框：雙向關係
                          "tags": rel.get("tags", [])})
         npcs.sort(key=lambda n: not n["present"])
@@ -964,6 +984,7 @@ class App:
                 locked.append(a["name"])
                 continue
             actions.append({"id": a["id"], "name": a["name"], "hint": a.get("hint", ""), "builtin": a.get("builtin"),
+                            "cost": cost_label(scen, s, a),   # 耗時（「1刻」；0.13.1，前端標在行動名稱後面）
                             "targets": [{"ref": t, "name": option_name(scen, s, a, t),
                                          "chance": success_chance(scen, s, a, t) if chance_on else None}
                                         for t in opts],
@@ -988,7 +1009,7 @@ class App:
                          "area": loc.get("area", ""), "indoor": loc.get("indoor")},
             # 季節與天氣（世界沒有時是空字串）；weather 已套用地點固定天氣
             "environment": {"season": season["name"], "season_desc": season["desc"], "weather": current_weather(scen, s)},
-            "player": {"id": pid, "name": s["player"]["name"], "status": stat_list(scen, "status", s["player"]["status"]),
+            "player": {"id": pid, "name": s["player"]["name"], "status": stat_list(scen, "status", s["player"]["status"], who=(s, pid)),
                        "factions": faction_list(scen, s["player"].get("factions")),
                        "items": [t for t in things if t["kind"] == "item"], "money": money},
             "drops": drops,   # 這裡留下的東西（搜刮）
@@ -1050,7 +1071,7 @@ class App:
                "gender": c.get("gender", ""), "age": h.get("age"), "brief": c.get("brief", ""),
                "desc": [{"id": f["id"], "name": f["name"], "text": desc.get(f["id"], ""), "ai": f.get("ai", True),
                          "multiline": bool(f.get("multiline"))} for f in scen.desc_defs],
-               "attrs": stat_list(scen, "attrs", h), "status": stat_list(scen, "status", h["status"]),
+               "attrs": stat_list(scen, "attrs", h), "status": stat_list(scen, "status", h["status"], who=(s, cid)),
                "skills": [dict(x, learned=x["id"] in learned) for x in stat_list(scen, "skills", h["skills"])],   # 詳細資訊只列學過的
                "path": "player" if cid == pid else f"npcs.{cid}",
                "factions": faction_list(scen, h.get("factions")),
