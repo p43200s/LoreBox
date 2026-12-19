@@ -1,6 +1,13 @@
 # LoreBox 專案交接筆記（給下一個 AI 對話）
 
-> **最後更新**：2026-12-18（**0.13.0 小說系統版完成，只提交在本機、還沒推上 GitHub**（推送要先問使用者）：git `0.13.0-1`～`0.13.0-10`，改格式、存檔第 4 版。內容見 CHANGELOG [0.13.0]，實作重點見下方。**下一步：等使用者試玩 0.13.0**；ROADMAP 留著「`show_chance`／`show_numbers` 要不要預設關閉」待試玩後決定，1.0.0 前只剩真正 4 GB 顯示卡驗證）  
+> **最後更新**：2026-12-19（**0.13.1 試玩回饋修正版完成，只提交在本機、還沒推上 GitHub**（推送要先問使用者；0.13.0 也還沒推）：git `0.13.1-1`～`0.13.1-3`，內容見 CHANGELOG [0.13.1]。**下一步：等使用者試玩 0.13.1**；`intent_cases.json` 的新案例還沒用真實模型跑 `tool_intent_eval`）  
+> **0.13.1 的實作重點**（2026-12-19）：
+> - **格式**：`faction_categories`／陣營 `category` 刪除（`game_relations.stance_detail` 照清單順序 `(i, j, s)` 取第一組）；`game_scenario.PERSONS = ("third", "second", "first")`；新狀態 `met`（`game_state.mark_met`，開局與每回合 `resolve` 後加入在場人物；reconcile、debug_state 都認得）。
+> - **後端**：`App.relations_graph` 節點只含 `met` ∪ 在場 ∪ 與主角有記錄關係者；`app._expr_max` 讓 `stat_list(who=(state, cid))` 算出運算式上限；`game_rules.cost_label` 給 `/api/view` 的 `actions[].cost`；內建「檢視」改名「觀察」，分刻度世界預設 `ticks: 1`；`game_prompts.guard_custom`（在 `guard_look` 之後）。
+> - **改 ID**：`ws_refs.KINDS` 擴充到 16 種，`REMOVE_KINDS` 只有人物、地點、物品；關係在運算式裡會被推成 `("attr", "relation")`，`_ok` 接受 tuple。`tests\test_examples.test_rename_every_kind` 每種各改一次。前端表格設 `renameKind` 就在 id 欄後多一個「改 ID」欄（`renameEntry(kind, row)`）。
+> - **前端**：工坊 `control()` 的 `select` 支援 `dflt`；遊戲對象選單 `turnItems`／`sysItems`；任務對話框 `#dlg-quest`（`openQuest`）；說書人設定在 `web_settings.renderGameNarration`，改了 `LB.emit("view", v)`；離開確認在 `web_menu` 的 `leaveOk()`。
+> - **測試**：388 項單元與伺服器 API＋離線腳本＋20 項瀏覽器測試全過。
+> **之前的最後更新**：2026-12-18（**0.13.0 小說系統版完成，只提交在本機、還沒推上 GitHub**（推送要先問使用者）：git `0.13.0-1`～`0.13.0-10`，改格式、存檔第 4 版。內容見 CHANGELOG [0.13.0]，實作重點見下方。**下一步：等使用者試玩 0.13.0**；ROADMAP 留著「`show_chance`／`show_numbers` 要不要預設關閉」待試玩後決定，1.0.0 前只剩真正 4 GB 顯示卡驗證）  
 > **0.13.0 的實作重點**（2026-12-18；功能清單見 CHANGELOG）：
 > - **新狀態**（`game_state.new_state`，`sys_saves` 的 reconcile 都認得）：`visited`、`hooks`、`director`、`skeleton`／`act`、`agendas`（AI 補的動機）、`narration`（玩家改的說書設定，只存和世界不同的欄位）。全部跟著撤回、重做走。
 > - **規則模組**：`game_hooks`（伏筆池：`apply(state, turn, new, progress)` 由回合後整理呼叫；常數 `MAX_ACTIVE`、`MAX_AGE`、`MIN_NEW_GAP`、`DUPLICATE`；`render_pool` 給說書人、`for_player` 給線索簿（不含 `truth`）；手動拋接用 `RELAY_REQUEST`／`parse_relay`）、`game_skeleton`（幕次、`until` 判定、`needs_report`→回合後整理的 `act_complete`、AI 規劃 `plan_request`／`clean_plan` 檢查專有名詞）、`game_director`（`due`／`decide`／`update`，亂數 `rng_for(state, turn)`；通用劇情牌在 `default_director.json`）、`game_heavy`（`ConfirmNeeded`、內建重行動 `HEAVY_BUILTINS` 與同義詞 `default_heavy.json`）、`game_prose`（重複率與 `QuoteFixer`）。路線圖資料 `game_geo.map_view`，前端排版 `web_layout.js` 和工坊共用。
