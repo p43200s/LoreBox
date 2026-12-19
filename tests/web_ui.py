@@ -960,6 +960,40 @@ class WebUITests(unittest.TestCase):
         self.assertTrue(p.js(f"!!{w}.querySelector('[data-fp=\"open\"] .cond-btn')"))
         self.no_errors(p)
 
+    def test_6e_workshop_widths_and_preset(self):
+        """0.14.1：表格的短欄位不平均撐滿；預設風格顯示預覽，「複製來改」寫進說書人口氣。"""
+        wid = "UI測試世界風格"
+        wdir = _paths.DATA / "worlds" / wid
+        shutil.rmtree(wdir, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, wdir, True)
+        w = "document.querySelector('#scr-workshop')"
+        p = self.ws_home()
+        p.click("#scr-workshop #btn-new-world")
+        p.wait(f"{w}.querySelector('#dlg-new').open")
+        p.set_value("#scr-workshop #new-name", wid)
+        p.set_value("#scr-workshop #new-from", "赤焰龍谷", "change")
+        p.click("#scr-workshop #new-ok")
+        p.wait(f"{w}.querySelector('#world-title').textContent === '{wid}' && !{w}.querySelector('#frame').hidden && {w}.querySelector('#doc-path').textContent.endsWith('world.json')", 15)
+        # 規則 › 人物卡欄位 › 描述：名稱欄不到表格寬度的一半
+        p.click('#scr-workshop #tabs [data-tab="rules"]')
+        p.wait(f"{w}.querySelector('tr[data-fp^=\"sheet.desc.\"]')", 10)
+        ratio = p.js(f"(() => {{ const tr = {w}.querySelector('tr[data-fp^=\"sheet.desc.\"]'); const td = tr.querySelector('td[data-fp$=\".name\"]');"
+                     " return td.getBoundingClientRect().width / tr.closest('table').getBoundingClientRect().width; })()")
+        self.assertLess(ratio, 0.5)
+        # 世界設定：預設風格的預覽與「複製來改」
+        p.click('#scr-workshop #tabs [data-tab="world"]')
+        p.wait(f"{w}.querySelector('.field[data-fp=\"narration.preset\"] select')", 10)
+        p.js(f"(() => {{ const s = {w}.querySelector('.field[data-fp=\"narration.preset\"] select'); s.value = s.options[1].value;"
+             " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
+        p.wait(f"{w}.querySelector('.preset-preview') && !{w}.querySelector('.preset-preview').hidden", 10)
+        text = p.js(f"{w}.querySelector('.preset-preview div').textContent")
+        self.assertTrue(text)
+        p.js(f"{w}.querySelector('.preset-preview button').click()")
+        self.assertIn(text, p.js(f"{w}.querySelector('[name=\"narration.style\"]').value"))
+        self.assertEqual(p.js(f"{w}.querySelector('.field[data-fp=\"narration.preset\"] select').value"), "")
+        self.assertTrue(p.js(f"{w}.querySelector('.preset-preview').hidden"))
+        self.no_errors(p)
+
     def test_6c_workshop_refs(self):
         """0.11.0：改 ID（預覽會改的地方，檔案跟著改名）、刪除時改指向其他地點。在複製出來的測試世界裡做。"""
         wid = "UI測試世界引用"

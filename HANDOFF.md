@@ -1,6 +1,14 @@
 # LoreBox 專案交接筆記（給下一個 AI 對話）
 
-> **最後更新**：2026-12-19（**0.14.0「向 Myriad 靠近」完成，只提交在本機、還沒推上 GitHub**（推送要先問使用者；0.13.0、0.13.1 也還沒推）：git `0.14.0-1`～`0.14.0-7`，改格式、存檔第 5 版。內容見 CHANGELOG [0.14.0]。**下一步：等使用者試玩 0.14.0**。
+> **最後更新**：2026-12-19（**0.14.1「0.14.0 試玩回饋修正版」完成，只提交在本機、還沒推上 GitHub**（推送要先問使用者；0.13.0、0.13.1、0.14.0 也還沒推）：git `0.14.1-1`～`0.14.1-4`，小幅改格式（只加欄位），存檔仍是第 5 版。內容見 CHANGELOG [0.14.1]。**下一步：等使用者試玩 0.14.1**；有模型時照 ROADMAP 0.14.1 的未勾選項實測）
+> **0.14.1 的實作重點**（2026-12-19）：
+> - **曆法**：`game_chrono.Calendar` 多了 `week`、`week_start`、`holidays`（`_holidays` 轉成 `{name, doy, rest, desc}`），方法 `weekday_no(day)`／`weekday`／`holiday(day)`／`is_rest(day)`；`FIELDS` 有 `weekday`、`holiday`。`game_state.day_kind(scen, day)` 併進運算式的 `time`（`weekday`、`weekday_no`、`holiday`、`rest`），`clock()` 也帶出。說書人環境的【今天】在 `game_prompts.environment_text`。
+> - **行程**：一律用 `game_state.scheduled_location(scen, state, cid, day, slot, opens)`：覆寫之外的順序是手寫時段（休息日只看 `schedule.rest`，`written_slots`）→ AI 行程（`state["plans"][cid]`，同一天才算）→ `default`；未知地點跳過、關閉的往下一層、都不行是 `away`。`refresh_npc_locations` 與 `game_rules._schedule_leaves` 都用它。地點 `open` 由 `location_open` 計算（運算式錯誤時視為開放）。`game_scenario.SCHEDULE_SPECIAL = ("rest", "ai")`，驗證在 `_check_schedule`。
+> - **AI 排行程**：`game_plans`（`due`、`build_request`、`parse`、`apply`、`describe`，`MAX_NPCS = 6`，目標是下一個時段那天）。`Game._aftermath` 在 `_apply_changes` 之後呼叫 `_plan_day()`（一次 `complete_json`，失敗只記一行說明），結果寫在 `record["plans"]` 與 `state["plans"]`，`_commit()` 後撤回、重做自然還原。**刻意不顯示在玩家畫面**（不在場人物的位置本來就不給玩家看），只在 `debug_state` 與回合紀錄。開關：人物卡 `schedule.ai` 優先，否則 world `ai.schedule`。**存檔版本沒加**：`sys_saves` 的 reconcile 會補上空的 `plans` 並過濾不存在的人物、時段、地點。
+> - **AI 生成人物**：`game_worldgen.name_hint(rng, avoid)` 指定名字開頭字，`generate_card(..., avoid, rng)` temperature 至少 1.0，撞名時用 `random_names` 換；前端送本次生成過的名字。`game_generate.FILL_MAX = 60`、`POLISH_MAX = 40`，token 隨欄位數增加。
+> - **前端**：關係圖浮動框 `web_game.relPop`（`.rg-pop`）；`LB.info` 不再聽 focus。工坊 `renderList` 頂層清單（`!d.scenario`）放進 `#tree`（`S.listSide`），`showTab` 只在非清單的 single 分頁隱藏 `#side`；`table()` 的 `colWidth`（`LONG_COL` 的長欄位伸縮，其餘固定寬度，沒有長欄位加 `fit`）；`AITools.fieldsOf` 收表格文字格子（key 是格子的 `data-fp`，測試掛勾 `Workshop.aiFields()`）；keyed 表格的 `keyed.keep`（行程表保留 `rest`／`ai`）；`presetPreview`（`/api/workshop/styles` 回傳 `texts`）。
+> - **測試**：415 項單元與伺服器 API＋離線腳本＋22 項瀏覽器測試全過。`tests\test_calendar.py` 是新的；web_ui 新增 `test_6d_workshop_week_schedule`、`test_6e_workshop_widths_and_preset`。
+> **之前的最後更新**：2026-12-19（**0.14.0「向 Myriad 靠近」完成，只提交在本機、還沒推上 GitHub**（推送要先問使用者；0.13.0、0.13.1 也還沒推）：git `0.14.0-1`～`0.14.0-7`，改格式、存檔第 5 版。內容見 CHANGELOG [0.14.0]。**下一步：等使用者試玩 0.14.0**。
 > **0.14.0 的實作重點**（2026-12-19）：
 > - **焦點**：意圖 prompt 加【正在交談的對象】；`game_prompts.guard_focus`（接在 `guard_custom` 後，`tool_intent_eval check` 也套用）。劇情建議的候選由 `game_generate` 與 `game_suggest` 共用，排除觀察、等待、邀請同行等操作型行動。
 > - **物品轉移**：`game_transfer`（不碰 LLM）。回合後整理 `transfers`，`Game._apply_changes` 檢查後套用、記在回合紀錄 `transfers`，不通過的寫進更正。世界 `ai: {items, verdict}`（`game_scenario.AI_KEYS`／`AI_DEFAULTS`，`Scenario.ai`）。`game_trade` 只剩 `inv`、贈送、搜刮；`ware:` ref 種類已無行動使用（`REF_KINDS` 還留著）。

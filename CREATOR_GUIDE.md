@@ -210,7 +210,7 @@
 5. 人物檔名是 `chr_<人物ID>.json`、地點檔名是 `loc_<地點ID>.json`，其他地方引用人物、地點都用這個 ID。
 6. 運算式裡的每個名稱都必須已經定義（能力值、技能、狀態、關係值、物品、人物、地點）；旗標 `flags.<名稱>` 不必事先定義。
 7. 行動的 `target` 只能是[行動](#行動)表格裡的值；有 `check` 的行動，`effects` 和 `fact` 寫在 `success`、`failure` 裡。
-8. 人物行程 `schedule` 的鍵必須是 `calendar.time_slots` 裡的時段名稱，或 `default`。
+8. 人物行程 `schedule` 的鍵必須是 `calendar.time_slots` 裡的時段名稱，或 `default`；另外可以有 `rest`（休息日行程，鍵的規則相同，世界要有 `week` 或 `holidays`）與 `ai`（true／false）。
 9. 機器檢查用的格式定義在根目錄的 `CREATOR_SCHEMA.json`（JSON Schema），可以請 AI 照著產生並自我檢查。
 
 ---
@@ -227,7 +227,7 @@
 
 | 檔名 | 內容 |
 |---|---|
-| `world.json` | 世界名稱、世界觀、說書人口氣、曆法、擲骰規則、人物卡欄位 `sheet`、地點與物品的自訂欄位 `fields`、模式 `modes`、陣營 `factions`、交給 AI 的部分 `ai`（物品轉移、AI 裁定）、AI 新增事物的開關 `generate`、敘事導演 `director` |
+| `world.json` | 世界名稱、世界觀、說書人口氣、曆法、擲骰規則、人物卡欄位 `sheet`、地點與物品的自訂欄位 `fields`、模式 `modes`、陣營 `factions`、交給 AI 的部分 `ai`（物品轉移、AI 裁定、AI 排行程）、AI 新增事物的開關 `generate`、敘事導演 `director` |
 | `chr_<id>.json` | 人物卡（主角、NPC、配角共用），一個人物一個檔 |
 | `loc_<id>.json` | 地點（含出口與環境物），一個地點一個檔 |
 | `actions.json` | （選用）行動 |
@@ -373,6 +373,7 @@
 | `location` | 主角目前所在地點的 ID；`here.name` 是地點名稱 |
 | `time.day`、`time.slot`、`time.slot_name`、`time.tick` | 故事第幾天、第幾個時段（從 0 起算）、時段名稱、時段內的第幾刻（從 0 起算） |
 | `time.new_day` | 這回合是否剛跨日 |
+| `time.weekday`、`time.weekday_no`、`time.holiday`、`time.rest` | 星期名稱、星期的索引（沒有星期時是 -1）、假日名稱（平常是空字串）、是否休息日（見[星期、假日與休息日](#星期假日與休息日)） |
 | `time.crossed` | 這回合**經過**的時段名稱清單（見[事件](#事件)的 `check_on: "slot"`） |
 | `time.year`、`time.month`、`time.month_name`、`time.date`、`time.day_of_year` | 曆法日期 |
 | `mode` | 目前的模式 ID，探索時是空字串（見[模式](#模式)） |
@@ -489,11 +490,27 @@
 | `desc` | | 描述，鍵是 `sheet.desc` 的 ID |
 | `status`、`attrs`、`skills` | | 只寫和初始值不同的 |
 | `agenda` | | 動機：`{"want": 想要什麼, "hide": 隱瞞什麼, "next": 接下來會主動做什麼}`，都是文字。說書人據此讓人物主動行事 |
-| `schedule` | | 行程：`default` 是平時所在的地點（工坊顯示為「平時」），也可以依時段名稱指定；`"away"` 表示不在任何地點。當主角或同行時行程不生效 |
+| `schedule` | | 行程：`default` 是平時所在的地點（工坊顯示為「平時」），也可以依時段名稱指定；`"away"` 表示不在任何地點。當主角或同行時行程不生效。`rest` 是休息日行程、`ai: true` 由 AI 排行程（見下方「行程的優先順序」） |
 | `summon` | | 玩家能不能「安排出場」這個人物：沒寫＝可以、`false`＝不能、`{"when": …, "deny_text": …}`＝有條件，見[讓人物到別的地方去](#讓人物到別的地方去) |
 | `inventory`、`on_give` | | 身上的物品、收到東西時的反應，見[物品轉移與店家](#物品轉移與店家) |
 
 人物卡不寫人際關係，關係寫在劇本裡，這樣同一張人物卡可以用在不同劇本。
+
+### 行程的優先順序
+
+```json
+"schedule": {"早晨": "教室", "白天": "教室", "午後": "圖書室",
+             "rest": {"白天": "海濱公園"}, "ai": true}
+```
+
+人物在某個時段的位置依序取第一個有的：
+
+1. 位置覆寫（事件、安排出場，見[讓人物到別的地方去](#讓人物到別的地方去)）；
+2. 手寫的時段：平日看 `schedule` 的時段，**休息日只看 `schedule.rest`**（平日的課表不套用，週日不會去上學）；`rest` 裡的 `default` 在休息日蓋過全部時段；
+3. AI 行程（人物卡 `schedule.ai: true`，或 `world.json` 的 `"ai": {"schedule": true}`；人物卡寫 `false` 可以單獨關掉）：每天換日後 AI 替最多 6 位人物排一次，只補沒寫的時段，只能選存在且當時開放的地點；
+4. `default`。
+
+排到的地點關閉（地點的 `open` 不成立）時往下一層找；全部都不行就是 `away`。沒有模型或手動拋接時不排 AI 行程。AI 排的行程不顯示在玩家畫面。
 
 ### 配角
 
@@ -726,6 +743,32 @@
 | `months` | | 月份：`{"name", "days", "season", "weather"}`，`name`、`days` 必填，`season` 是所屬季節、`weather` 是這個月專屬的天氣權重（見[季節與天氣](#季節與天氣)）。沒寫月份時用 `days_per_year`（預設 360）和 `start.day_of_year` |
 | `seasons`、`weather` | | 季節與天氣（見下） |
 | `format` | | 顯示格式（見下） |
+| `week`、`week_start`、`holidays` | | 星期與假日（見[星期、假日與休息日](#星期假日與休息日)） |
+
+想做 24 小時制時，寫 24 個時段（例如「0 時」～「23 時」），天色重複使用（0～4 時都寫「深夜」），`ticks: 60`、`tick_unit: "分鐘"`。
+
+### 星期、假日與休息日
+
+```json
+"week": [{"name": "週一"}, {"name": "週二"}, {"name": "週三"}, {"name": "週四"}, {"name": "週五"},
+         {"name": "週六", "rest": true}, {"name": "週日", "rest": true}],
+"week_start": 0,
+"holidays": [
+    {"name": "文化祭", "month": 11, "date": 3, "rest": false, "desc": "校園裡擺滿各班的攤位"},
+    {"name": "聖誕節", "month": 12, "date": 25, "desc": "商店街掛滿燈飾，情侶們相約出門"}
+]
+```
+
+| 欄位 | 意思 |
+|---|---|
+| `week` | 一週的每一天，`rest: true` 是休息日。長度不限（例如十天一旬） |
+| `week_start` | 劇本開場那天是 `week` 的第幾天（從 0 起算，預設 0） |
+| `holidays` | 假日：`name`、`month`＋`date`（沒有月份時寫 `day_of_year`）、`rest`（是否放假，預設 `true`）、`desc`（當天告訴說書人與 AI 行程的說明） |
+
+- 休息日＝`week` 標了 `rest` 的那天，或 `rest` 不是 `false` 的假日。
+- 運算式可讀 `time.weekday`（名稱）、`time.weekday_no`、`time.holiday`（假日名稱，平常是空字串）、`time.rest`（是否休息日），例如 `time.rest`、`time.holiday == '聖誕節'`。
+- 說書人每回合的環境資訊有【今天】：星期、休息日或平日、假日與說明。
+- 人物在休息日的行程見[人物卡](#人物卡)的 `schedule.rest`；地點休息日不開放見[地點](#地點出口與環境物)的 `open`。
 
 ### 耗時
 
@@ -744,7 +787,7 @@
 ### 開場時間與顯示
 
 - 劇本的 `start` 寫開場時間：赤焰龍谷第一章的 `{"year": 742, "month": 8, "date": 1, "day": 1, "slot": 0, "tick": 0}` 顯示成「星曆742年紅葉月初一・清晨」。`day` 是故事的第幾天；`slot` 是時段、`tick` 是第幾刻，都從 0 起算；`month`、`date` 是第幾個月的第幾天（從 1 起算），沒有月份時改用 `day_of_year`（一年中的第幾天）。沒寫 `year` 時顯示成「第 1 天・清晨」。
-- `format` 可用：`{era}`、`{year}`、`{year_cn}`（十二）、`{month}`（月名）、`{season}`（季節）、`{month_no}`、`{date}`、`{day_cn}`（初五）、`{day_of_year}`、`{n}`（故事第幾天）、`{slot}`、`{tick}`、`{tick_cn}`（三）、`{tick_unit}`、`{tick_text}`（「三刻」；不分刻度或第 0 刻時是空的）。
+- `format` 可用：`{era}`、`{year}`、`{year_cn}`（十二）、`{month}`（月名）、`{season}`（季節）、`{month_no}`、`{date}`、`{day_cn}`（初五）、`{day_of_year}`、`{n}`（故事第幾天）、`{weekday}`（星期）、`{holiday}`（假日名稱，平常是空的）、`{slot}`、`{tick}`、`{tick_cn}`（三）、`{tick_unit}`、`{tick_text}`（「三刻」；不分刻度或第 0 刻時是空的）。
 - 主角或在場人物生辰當天、跨入新年時，說書人會收到對應的事實。
 - 人物行程以**時段**為單位，刻度變動不會讓人物移動。
 
@@ -803,6 +846,7 @@
 | `aliases` | | 別名清單，例如 `["酒館", "tavern"]`：玩家用這些說法也算提到這個地點（判斷要不要移動過去）。英文名稱與別名比對整個單字 |
 | `indoor` | | `true`／`false`：告訴說書人是室內還是室外（室內時天氣只從窗外感知） |
 | `slot_desc` | | 依時段切換的描述 `{時段: 描述}`；這個時段有寫就取代 `desc`，畫面上的地點描述也跟著換 |
+| `open` | | 開放條件（運算式），例如 `not time.rest`（休息日不開）、`time.slot_name != '深夜'`。不成立時人物的行程與 AI 行程不會把人排到這裡；玩家能不能進去仍由出口的 `when` 決定 |
 | `weather` | | 固定天氣（見[季節與天氣](#季節與天氣)） |
 | `fields` | | `world.json` 的 `fields.location` 定義的自訂欄位 |
 | `exits` | | 出口（見下） |
@@ -912,7 +956,7 @@
 不通過的提議不套用，記成「更正」，下一回合說書人會知道（例如「巴林身上沒有寒冰卷軸」）。物品變化顯示在那一回合的裁定區，撤回時一起還原。手動拋接時，貼回格式有「物品」區塊，同樣經過檢查。
 
 ```json
-"ai": {"items": 10, "verdict": true}
+"ai": {"items": 10, "verdict": true, "schedule": false}
 ```
 
 說書人每回合看得到在場人物身上的東西與物品的 `value`（參考價值），所以會寫出合理的價錢；錢就是物品（例如 `金幣`），付錢就是一筆「主角 → 店家」的轉移。
