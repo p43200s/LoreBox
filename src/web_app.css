@@ -513,6 +513,8 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop .form .field.wide > .flabel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 #scr-workshop .form .field.wide .field-tools { margin-top: 0; }
 #scr-workshop .form .field .note { grid-column: 2; }
+#scr-workshop .form .field .preset-preview { grid-column: 2; max-width: 860px; padding: 6px 10px; border-left: 3px solid var(--accent);
+  background: var(--bg); display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 #scr-workshop .form .field.wide .note { grid-column: 1; }
 #scr-workshop .form .field.has-long { grid-template-columns: var(--lw, 170px) minmax(0, 860px) auto; justify-content: start; }
 #scr-workshop .form .field .expr-msg { grid-column: 2; }
@@ -549,6 +551,7 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-workshop .form input::placeholder { color: var(--placeholder); }
 #scr-workshop .bad { border-color: var(--bad) !important; background: var(--bad-bg) !important; }
 #scr-workshop .table table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+#scr-workshop .table table.fit { width: auto; max-width: 100%; }
 #scr-workshop .table th { text-align: left; font-weight: normal; font-size: 12px; color: var(--muted); padding: 2px 4px; }
 #scr-workshop .table td { padding: 2px 3px; vertical-align: top; }
 #scr-workshop .table td input[type=checkbox] { margin: 6px auto 0; display: block; }

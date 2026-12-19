@@ -467,6 +467,18 @@ const Forms = (() => {
   }
 
   // 表格：清單（陣列或物件）的每一項一列
+  // 表格欄寬（0.14.1）：以前整個表格撐滿寬度、沒寫寬度的欄平分剩下的空間，名稱、ID 這種短欄常常拉得超寬。
+  // 現在只有長文字（多行、運算式、描述、事實、子表單）會伸展，其他欄依型別給固定寬度；沒有會伸展的欄時表格不撐滿。
+  const LONG_COL = /(^|\.)(desc|fact|text|hint|content|note|opening|reveal_text|deny_text|fail_fact|exit_when|when|requires|effects)$/;
+  function colWidth(c) {
+    if (c.type === "sub") return c.width || "";
+    const long = c.type === "textarea" || c.mono || c.expr || LONG_COL.test(String(c.key || ""))
+      || (c.type === "value" && !/^\d+(px|em)$/.test(c.width || ""));
+    if (long) return c.width || "";
+    if (c.width && !c.width.endsWith("%")) return c.width;
+    return { int: "6em", bool: "4.5em", select: "9em", aistep: "90px", button: "76px" }[c.type] || "11em";
+  }
+
   function table(f, work, onChange) {
     const box = el("div", "table" + (f.sheet ? " sheet" : ""));
     const cols = f.columns;
@@ -475,8 +487,10 @@ const Forms = (() => {
     const fromRow = f.fromRow || ((row) => row);
     let rows = [];
     const raw = getPath(work, f.key);
-    if (keyed) {
-      for (const [k, v] of Object.entries(raw || {})) rows.push({ $key: k, ...(typeof v === "object" && v ? v : { $value: v }) });
+    if (keyed) {   // keyed.keep：這些鍵不是一列（例如行程的 rest、ai），表格不顯示，存檔時原樣保留（0.14.1）
+      for (const [k, v] of Object.entries(raw || {})) {
+        if (!(keyed.keep || []).includes(k)) rows.push({ $key: k, ...(typeof v === "object" && v ? v : { $value: v }) });
+      }
     } else {
       rows = (raw || []).map((item) => (f.array ? Object.assign({}, item) : toRow(item)));
     }
@@ -497,6 +511,8 @@ const Forms = (() => {
           const { $key, $value, ...rest } = r;
           v[$key] = keyed.scalar ? $value : rest;
         }
+        const now = getPath(work, f.key);
+        for (const k of keyed.keep || []) if (now && now[k] !== undefined) v[k] = now[k];
         if (!Object.keys(v).length) v = undefined;
       } else if (f.array) {
         v = rows.map((r) => cols.map((c) => r[c.key]));
@@ -516,9 +532,11 @@ const Forms = (() => {
       const allCols = keyed ? [{ ...keyed, key: "$key" }, ...cols] : cols;
       const ops0 = !f.fixed || f.reorder;   // reorder：固定列（不能刪、不能新增）但可以調整順序
       if (ops0) head.append(el("th", "ops"));   // 刪除、上移、下移放在每一列的最左邊
-      for (const c of allCols) {
+      const widths = allCols.map((c) => (f.sheet ? c.width || "" : colWidth(c)));
+      if (!f.sheet && widths.every(Boolean)) tbl.classList.add("fit");   // 沒有會伸展的欄：照欄寬，不撐滿
+      for (const [ci, c] of allCols.entries()) {
         const th = el("th", null, c.label);
-        if (c.width) th.style.width = c.width;
+        if (widths[ci]) th.style.width = widths[ci];
         if (c.title) th.title = c.title;
         if (c.group) th.className = "g-" + c.group;   // 角色表：能力值、技能、狀態的欄位標題分色
         head.append(th);
@@ -793,7 +811,7 @@ const Forms = (() => {
       const kind = exprKind(f);
       const tools = el("div", "field-tools");
       if (kind && hooks.names) tools.append(hooks.names(() => input, kind));
-      if (kind === "expr" && hooks.cond && !f.readonly && /(^|\.)(when|requires|fail_when)$/.test(f.key || "")) tools.append(hooks.cond(() => input));
+      if (kind === "expr" && hooks.cond && !f.readonly && /(^|\.)(when|requires|fail_when|open)$/.test(f.key || "")) tools.append(hooks.cond(() => input));
       if (f.ai && hooks.ai && !f.readonly) tools.append(hooks.ai(() => input, f));
       if (f.key === "name" && hooks.dice && !f.readonly && (f.type || "text") === "text") tools.append(hooks.dice(() => input));
       if (tools.childElementCount) head.append(tools);
@@ -991,7 +1009,7 @@ const Editors = (() => {
 
       { type: "section", label: "說書人", tab: "world", note: "說書人（AI）寫故事的方式。劇本可以再覆寫；玩家也可以在遊戲裡換風格與視角（只影響那一局）。" },
       { key: "narration.preset", label: "預設風格", type: "select", options: () => S.styles || [], empty: "（不用預設風格）",
-        note: "內建的文風與寫作規則；下面的「說書人口氣」會接在後面" },
+        note: "內建的文風與寫作規則（內容見下方）；下面的「說書人口氣」會接在後面。想改內容就按「複製來改」" },
       { key: "narration.style", label: "說書人口氣", type: "textarea", rows: 3, placeholder: "例如：冷靜克制，多寫環境聲音" },
       { key: "narration.view", label: "視角", type: "select", dflt: "limited",
         options: [["limited", "限知：只寫主角看得到、聽得到的"], ["omniscient", "全知：可以寫人物內心與遠處發生的事"]] },
@@ -1020,10 +1038,22 @@ const Editors = (() => {
           { key: "season", label: "季節（選填）", type: "select", options: seasonOpts, empty: "（無）", width: "110px" },
           { key: "weather", label: "天氣", type: "weights", addLabel: "天氣", namePlaceholder: "天氣" }] },
       { key: "calendar.days_per_year", label: "一年天數（沒有月份時）", type: "int", placeholder: 360 },
-      { key: "calendar.format", label: "時間顯示格式", placeholder: "{era}{year_cn}年{month}{day_cn}・{slot}{tick_text}",
-        note: "可用 {season} 顯示季節" },
+      { key: "calendar.format", label: "時間顯示格式", placeholder: "{era}{year_cn}年{month}{day_cn}・{slot}{tick_text}", size: "l",
+        note: "可用的項目（大括號照抄）：{era} 紀元名稱；{year} 年（數字）、{year_cn} 年（中文數字）；{month} 月份名稱、{month_no} 第幾月（數字）；{date} 日（數字）、{day_cn} 日（初五、廿三）；{day_of_year} 一年中的第幾天；{n} 故事的第幾天；{season} 季節名稱；{weekday} 星期（「星期」表）；{holiday} 假日名稱（不是假日時空白）；{slot} 時段名稱；{tick} 時段裡的第幾刻（數字）、{tick_cn} 中文數字；{tick_unit} 刻度單位；{tick_text} 「三刻」這樣的文字（不分刻度或第 0 刻時空白）。例如「{era}{year_cn}年{month}{day_cn}（{weekday}）・{slot}{tick_text}」→「永寧十二年三月初五（週二）・清晨三刻」。沒有的項目會是空白。" },
 
-      { type: "section", label: "時段與刻度", tab: "calendar", note: "時段是一天切成的段落（例如清晨、正午、黃昏、深夜）。天色決定畫面上時段格子的顏色，由你決定哪個時段是凌晨、哪個是晚上。每個時段可以再分成幾個刻度（0＝不分）。" },
+      { type: "section", label: "星期與假日", tab: "calendar", folded: !(ctx.world.calendar?.week || ctx.world.calendar?.holidays),
+        note: "星期與假日都是選填。勾了「休息日」的星期、和放假的假日是休息日：人物照行程裡的「休息日行程」走（平日的時段不套用，沒寫的交給 AI 或待在平時的地點），地點可以用開放條件（例如 not time.rest）在休息日關門。運算式可用 time.weekday、time.holiday、time.rest。" },
+      { key: "calendar.week", label: "星期", type: "table", note: "一週的每一天，從第一天排起；例如週一～週日，週六、週日勾休息日",
+        columns: [{ key: "name", label: "名稱" }, { key: "rest", label: "休息日", type: "bool" }] },
+      { key: "calendar.week_start", label: "開場是星期幾", type: "select", empty: "（第一天）", num: true,
+        options: () => (ctx.world.calendar?.week || []).map((w, i) => [i, w?.name || `第 ${i + 1} 天`]),
+        note: "劇本開場那天是「星期」表的哪一天" },
+      { key: "calendar.holidays", label: "假日", type: "table",
+        note: "每年固定的日子。放假＝休息日；說明會在當天告訴說書人與排行程的 AI（例如「街上掛滿燈飾，情侶相約」）。沒有月份的世界用 JSON 寫 day_of_year",
+        columns: [{ key: "name", label: "名稱" }, { key: "month", label: "月", type: "int" }, { key: "date", label: "日", type: "int" },
+          { key: "rest", label: "放假", type: "bool", default: true }, { key: "desc", label: "說明（給說書人與 AI）" }] },
+
+      { type: "section", label: "時段與刻度", tab: "calendar", note: "時段是一天切成的段落（例如清晨、正午、黃昏、深夜）。天色決定畫面上時段格子的顏色，由你決定哪個時段是凌晨、哪個是晚上；同一種天色可以給好幾個時段用（例如 24 個一小時的時段，0～4 時都選「深夜」）。每個時段可以再分成幾個刻度（0＝不分，例如每時段 60 刻、單位「分鐘」）。" },
       { key: "calendar.time_slots", label: "時段", type: "slots", skies: SKIES, optional: false },
       { key: "calendar.ticks", label: "每個時段的刻度數", type: "int", placeholder: 0, note: "0～999；例如 8，社交行動就能寫「耗時 2 刻」" },
       { key: "calendar.tick_unit", label: "刻度的單位", placeholder: "刻" },
@@ -1099,6 +1129,8 @@ const Editors = (() => {
         note: "劇情寫到付錢、買賣、收下、交出、偷走時，AI 提議雙方物品的增減，一筆最多幾個；0＝不讓 AI 動物品。要向人物買東西，人物要有「身上的物品」" },
       { key: "ai.verdict", label: "其他行動由 AI 裁定", type: "bool", default: true,
         note: "玩家做了清單外的事（說服、欺騙、攀爬……）時，由 AI 依情境判斷成功、部分成功或失敗，說書人照結果寫；取消勾選＝不判定。AI 可依劇情調整的數值在「人物卡欄位」各表的「AI 調整」欄勾選" },
+      { key: "ai.schedule", label: "AI 安排所有人物的行程", type: "bool", default: false,
+        note: "每個遊戲日由 AI 替人物排一次行程（一天多一次 AI 呼叫），只排你沒手寫的時段，只能選開放中的地點。也可以只在個別人物的「行程」勾選；人物那邊的設定優先" },
 
       ...generateFields(ctx),
     ];
@@ -1174,11 +1206,19 @@ const Editors = (() => {
       ...combatFields(ctx));
     out.push({ type: "section", label: "身上的物品", folded: !(ctx.items || []).length,
       note: "劇情寫到買賣、付錢、交出、偷走時，回合後整理會照劇情調整雙方的物品（程式檢查真的有才套用）；死亡時留在原地。" }, ...tradeFields(ctx));
-    out.push({ type: "section", label: "行程", note: "「平時」是平常所在的地點，也可以依時段另外指定。當主角或同行時行程不生效。" },
-      { key: "schedule", label: "所在地點", type: "table",
+    const restOn = !!(ctx.world.calendar?.week || ctx.world.calendar?.holidays);
+    out.push({ type: "section", label: "行程", note: "「平時」是平常所在的地點，也可以依時段另外指定。當主角或同行時行程不生效。"
+        + "每個時段照這個順序決定：手寫的時段（休息日看「休息日行程」，平日的時段不套用）→ AI 排的行程（有勾選時）→ 平時。排到沒開放的地點就往下一個退。" },
+      { key: "schedule", label: restOn ? "平日" : "所在地點", type: "table",
         keyed: { label: "時段", type: "select", options: [["default", "平時"], ...slots(ctx).map((s) => [s, s])],
-          scalar: true, width: "40%" },
-        columns: [{ key: "$value", label: "地點", type: "select", options: locs }] });
+          scalar: true, width: "11em", keep: ["rest", "ai"] },
+        columns: [{ key: "$value", label: "地點", type: "select", options: locs, width: "15em" }] },
+      ...(restOn ? [{ key: "schedule.rest", label: "休息日行程", type: "table",
+        note: "週休與放假的假日。沒寫的時段交給 AI（有勾選時）或待在平時的地點；寫「平時」等於整天都照這裡",
+        keyed: { label: "時段", type: "select", options: [["default", "平時"], ...slots(ctx).map((s) => [s, s])], scalar: true, width: "11em" },
+        columns: [{ key: "$value", label: "地點", type: "select", options: locs, width: "15em" }] }] : []),
+      { key: "schedule.ai", label: "由 AI 安排行程", type: "tri", yes: "是", no: "否",
+        note: "每個遊戲日由 AI 排一次沒手寫的時段（依人物的簡介、動機與當天是不是休息日、假日）。不選＝照世界設定（規則 › 交給 AI 的部分）" });
     return out;
   }
 
@@ -1192,6 +1232,8 @@ const Editors = (() => {
       { key: "area", label: "區域", note: "例如：邊境荒野。目前只用於顯示與分組" },
       { key: "indoor", label: "室內／室外", type: "tri", yes: "室內", no: "室外" },
       { key: "desc", label: "描述", type: "textarea", rows: 4, ai: { kind: "location", pick: "desc" }, note: "避免寫特定時段的景象（例如「清晨霧最濃」），模型容易在其他時段照抄；特定時段的景象寫在下方「時段描述」" },
+      { key: "open", label: "開放條件", type: "text", expr: true,
+        note: "選填的運算式：不成立時，人物的行程與 AI 行程不會把人排到這裡（例如休息日不開：not time.rest；深夜不開：time.slot_name != '深夜'）。玩家能不能走進來由出口的條件決定" },
       { key: "slot_desc", label: "時段描述", type: "table",
         note: "這個時段改用這段描述（例如深夜的酒館），沒寫的時段用上方的描述",
         keyed: { label: "時段", type: "select", options: slots(ctx).map((s) => [s, s]), scalar: true, width: "18%" },
@@ -1986,6 +2028,22 @@ const AITools = (() => {
       const kind = input.tagName === "TEXTAREA" ? "long" : input.tagName === "SELECT" ? "choice" : input.type === "number" ? "int" : "text";
       out.push({ input, key: input.name, label, kind });
     }
+    // 表格裡的文字格子（0.14.1）：季節說明、陣營說明這類。標籤寫成「表格・那一列・欄位」，key 是格子的欄位路徑
+    for (const td of form.querySelectorAll(".table td[data-fp]")) {
+      if (td.closest(".table").closest(".field")?.parentElement?.closest(".table")) continue;   // 表格裡的表格（子表單）不算
+      const input = td.querySelector(":scope > input[type=text], :scope > input:not([type]), :scope > textarea");
+      const fp = td.dataset.fp;
+      if (!input || input.disabled || input.readOnly || input.classList.contains("mono")) continue;
+      if (SKIP.test(fp) || /\.\$key$/.test(fp) || /(^|\.)name$/.test(fp)) continue;   // 名稱、ID、鍵、運算式不交給 AI
+      const field = td.closest(".field[data-fp]");
+      const tr = td.closest("tr");
+      const ths = [...td.closest("table").querySelectorAll("tr:first-child th")];
+      const col = ths[[...tr.children].indexOf(td)]?.textContent.trim() || fp.split(".").pop();
+      const rowName = tr.querySelector('td[data-fp$=".name"] input, td[data-fp$=".$key"] input')?.value.trim()
+        || `第 ${Number(fp.split(".").slice(-2, -1)[0]) + 1 || "?"} 列`;
+      const table = field?.querySelector(":scope > .flabel > label")?.firstChild?.textContent?.trim() || "";
+      out.push({ input, key: fp, label: [table, rowName, col].filter(Boolean).join("・"), kind: input.tagName === "TEXTAREA" ? "long" : "text" });
+    }
     return out;
   }
 
@@ -2182,7 +2240,7 @@ Forms.hooks.dice = AITools.dice;
 const CondHelp = (() => {
   const el = LB.el;
   const TYPES = [["rel", "關係達到分級"], ["flag", "旗標成立"], ["noflag", "旗標不成立"], ["item", "持有物品"],
-    ["slot", "時段是"], ["quest", "任務狀態"], ["stage", "任務進行到第幾階段"]];
+    ["slot", "時段是"], ["rest", "今天是休息日"], ["norest", "今天不是休息日"], ["quest", "任務狀態"], ["stage", "任務進行到第幾階段"]];
   const QSTATUS = [["active", "進行中"], ["done", "已完成"], ["failed", "失敗"], ["pending", "還沒接下"]];
   let input = null;
   let rows = [];
@@ -2201,6 +2259,8 @@ const CondHelp = (() => {
       case "noflag": return `not flags.${r.flag}`;
       case "item": return `inv.${r.item} >= ${r.count || 1}`;
       case "slot": return `time.slot_name == '${r.slot}'`;
+      case "rest": return "time.rest";
+      case "norest": return "not time.rest";
       case "quest": return `quests.${r.quest}.status == '${r.status}'`;
       case "stage": return `quests.${r.quest}.stage >= ${r.count || 0}`;
     }
@@ -2225,6 +2285,8 @@ const CondHelp = (() => {
       } else if ((m = p.match(/^not flags\.([\p{L}\p{N}_]+)$/u))) out.push({ type: "noflag", flag: m[1] });
       else if ((m = p.match(/^flags\.([\p{L}\p{N}_]+)$/u))) out.push({ type: "flag", flag: m[1] });
       else if ((m = p.match(/^inv\.([\p{L}\p{N}_]+) >= (\d+)$/u))) out.push({ type: "item", item: m[1], count: Number(m[2]) });
+      else if (p === "time.rest") out.push({ type: "rest" });
+      else if (p === "not time.rest") out.push({ type: "norest" });
       else if ((m = p.match(/^time\.slot_name == '([^']+)'$/u))) out.push({ type: "slot", slot: m[1] });
       else if ((m = p.match(/^quests\.([\p{L}\p{N}_]+)\.status == '(\w+)'$/u))) out.push({ type: "quest", quest: m[1], status: m[2] });
       else if ((m = p.match(/^quests\.([\p{L}\p{N}_]+)\.stage >= (\d+)$/u))) out.push({ type: "stage", quest: m[1], count: Number(m[2]) });
@@ -2304,7 +2366,7 @@ const CondHelp = (() => {
 
   function complete(r) {
     return { rel: r.npc && r.stat && r.tier, flag: r.flag && ident(r.flag), noflag: r.flag && ident(r.flag), item: r.item,
-      slot: r.slot, quest: r.quest && r.status, stage: r.quest }[r.type];
+      slot: r.slot, rest: true, norest: true, quest: r.quest && r.status, stage: r.quest }[r.type];
   }
 
   function result() {
@@ -2325,7 +2387,7 @@ const CondHelp = (() => {
   function button(getInput) {
     const b = el("button", "mini cond-btn", "條件…");
     b.type = "button";
-    b.title = "用下拉選單組合常用的條件（好感分級、旗標、物品、時段、任務），自動轉成運算式";
+    b.title = "用下拉選單組合常用的條件（好感分級、旗標、物品、時段、休息日、任務），自動轉成運算式";
     b.onclick = () => open(getInput());
     return b;
   }
@@ -2365,7 +2427,11 @@ Forms.hooks.cond = CondHelp.button;
 
 async function loadWorlds(selectWorld) {
   S.worlds = await api("/api/workshop/worlds");
-  if (!S.styles) S.styles = (await api("/api/workshop/styles")).styles;   // 說書人的預設風格 [[鍵, 名稱]]
+  if (!S.styles) {   // 說書人的預設風格 [[鍵, 名稱]]，全文 {鍵: {text, rules}} 給預覽（0.14.1）
+    const r = await api("/api/workshop/styles");
+    S.styles = r.styles;
+    S.styleTexts = r.texts || {};
+  }
   const want = selectWorld || S.world;
   if (want !== S.world) {
     S.world = want;
@@ -2433,7 +2499,7 @@ function renderTabs() {
 async function showTab(id) {
   const t = TABS.find((x) => x.id === id) || TABS[0];
   S.tab = t.id;
-  $("#side").hidden = !!t.single;
+  $("#side").hidden = !!t.single && t.single.kind !== "list";   // 清單檔（物品、行動…）的清單也在左側欄（0.14.1）
   renderTabs();
   renderTree();
   if (t.single) {
@@ -2456,6 +2522,7 @@ function renderTree() {
   if (S.tab === "characters") box.replaceChildren(entityPanel(w, "character"));
   else if (S.tab === "locations") box.replaceChildren(entityPanel(w, "location"));
   else if (S.tab === "scenarios") box.replaceChildren(scenarioPanel(w));
+  else if (S.listSide && S.doc?.tab === S.tab && S.doc.kind === "list") box.replaceChildren(S.listSide);   // 清單檔：renderList 畫的面板
   else box.replaceChildren();
   markActive();
   markInvalid();
@@ -2586,6 +2653,7 @@ async function aiCharacter() {
   await saver.flush();
   const dlg = $("#dlg-ai-card"), note = $("#aic-note"), view = $("#aic-preview"), ok = $("#aic-ok");
   let fields = null;
+  const made = [];   // 這次打開對話框以來生成過的名字：再生成時請 AI 避開（0.14.1）
   note.textContent = "";
   view.hidden = true;
   ok.disabled = true;
@@ -2594,8 +2662,9 @@ async function aiCharacter() {
     note.textContent = "AI 正在寫人物卡…（要等模型就緒）";
     ok.disabled = true;
     try {
-      const r = await api("/api/generate", { kind: "card", scenario: sid, idea: $("#aic-idea").value.trim() });
+      const r = await api("/api/generate", { kind: "card", scenario: sid, idea: $("#aic-idea").value.trim(), avoid: made });
       fields = r.fields;
+      if (fields.name) made.push(fields.name);
       view.replaceChildren(...cardPreview(fields));
       view.hidden = false;
       ok.disabled = false;
@@ -2871,7 +2940,7 @@ async function deleteScenario(s) {
 
 function markActive() {
   const key = S.doc ? docKey(S.doc) : null;
-  for (const b of root.querySelectorAll("#tree .litem")) {
+  for (const b of root.querySelectorAll("#tree .litem[data-key]")) {   // 清單檔的項目（data-i）由 renderList 自己標
     b.classList.toggle("active", b.dataset.key === key || (!!b.dataset.scen && b.dataset.scen === S.doc?.scenario));
   }
   markInvalid();
@@ -2891,7 +2960,7 @@ function markInvalid() {
     bad.add(list ? `${e.file}#${list}` : e.file);
   }
   const errs = S.validation ? S.validation.errors : [];
-  for (const b of root.querySelectorAll("#tree .litem")) {
+  for (const b of root.querySelectorAll("#tree .litem[data-key]")) {
     if (b.dataset.scen) {   // 劇本：劇本檔或任何專屬檔案有錯
       b.classList.toggle("invalid", errs.some((e) => scnSubOf(e, b.dataset.scen)));
       continue;
@@ -3048,6 +3117,10 @@ function render() {
     };
     S.form = { errors: () => (ta.classList.contains("bad") ? ["JSON 格式錯誤"] : []) };
     body.replaceChildren(ta);
+    if (d.kind === "list" && !d.scenario) {   // 清單檔在左側欄的清單：JSON 模式編輯的是整份清單
+      S.listSide = null;
+      $("#tree").replaceChildren(el("p", "small json-note", "JSON 模式：右邊是整份清單。切回表單就會看到清單。"));
+    }
   } else if (d.kind === "list") {
     renderList(d, body);
   } else if (d.kind === "map") {
@@ -3055,10 +3128,42 @@ function render() {
   } else {
     S.form = Forms.build(Editors[d.kind](context(d)), d.work, touched, d.kind);
     body.replaceChildren(S.form.node);
+    presetPreview(S.form.node);
   }
   $("#doc-error").hidden = true;
   markFields();
   updateButtons();
+}
+
+// 說書人的預設風格（0.14.1）：下拉選單下方顯示這個風格的文風與寫作規則；「複製來改」把它們寫進
+// 「說書人口氣」與「額外的寫作規則」並取消預設風格（不然同樣的內容會送兩次）
+function presetPreview(form) {
+  const row = form.querySelector('.field[data-fp="narration.preset"]');
+  const sel = row?.querySelector("select");
+  if (!sel) return;
+  const box = el("div", "preset-preview small");
+  row.append(box);
+  const fire = (input) => { for (const t of ["input", "change"]) input.dispatchEvent(new Event(t, { bubbles: true })); };
+  const draw = () => {
+    const t = (S.styleTexts || {})[sel.value];
+    box.hidden = !t;
+    if (!t) return box.replaceChildren();
+    const copy = el("button", "mini", "複製來改");
+    copy.type = "button";
+    copy.title = "把這個風格的文字寫進「說書人口氣」、規則寫進「額外的寫作規則」，並改成不用預設風格";
+    copy.onclick = () => {
+      const style = form.querySelector('[name="narration.style"]');
+      const rules = form.querySelector('[name="narration.rules"]');
+      if (style) { style.value = [t.text, style.value.trim()].filter(Boolean).join("\n"); fire(style); }
+      if (rules && t.rules.length) { rules.value = [rules.value.trim(), ...t.rules].filter(Boolean).join("\n"); fire(rules); }
+      sel.value = "";
+      fire(sel);
+      draw();
+    };
+    box.replaceChildren(el("div", null, t.text), ...(t.rules.length ? [el("div", null, "寫作規則：" + t.rules.join("；"))] : []), copy);
+  };
+  sel.addEventListener("change", draw);
+  draw();
 }
 
 // 表單每次修改：約 1 秒後存檔（存檔時記成一步撤銷）
@@ -3421,8 +3526,11 @@ function renderList(d, body) {
   const ctx = context(d);
   Editors.setNames(ctx);
   const arr = () => (def.listKey ? d.work[def.listKey] || [] : d.work);
-  const wrap = el("div", "listedit");
-  const P = listShell("items");
+  // 頂層分頁（物品、招式、敵人、行動、事件、關鍵字、任務）的清單放在左側欄，和角色、地點、劇本一樣（0.14.1）；
+  // 劇本子分頁裡的清單（結局、人際關係、劇本任務…）是第二層，仍放在內容區左邊
+  const top = !d.scenario;
+  const wrap = el("div", "listedit" + (top ? " side-list" : ""));
+  const P = listShell(top ? "items tree-panel" : "items");
   const ul = P.ul;
   const pane = el("div", "itemform");
   let itemForm = null;
@@ -3533,7 +3641,13 @@ function renderList(d, body) {
     fsel.onchange = () => { d.f = fsel.value; draw(); };
     P.find.append(fsel);
   }
-  wrap.append(P.side, pane);
+  if (top) {
+    S.listSide = P.side;
+    $("#tree").replaceChildren(P.side);
+    wrap.append(pane);
+  } else {
+    wrap.append(P.side, pane);
+  }
   body.replaceChildren(wrap);
   S.form = { errors: () => (itemForm ? itemForm.errors() : []) };
   draw();
@@ -4146,5 +4260,7 @@ function onShow(opts = {}) {
 bind();
 
 // 離開工坊時立即存檔（關閉視窗時由 LB.saver 在 pagehide 以 keepalive 送出），不必詢問
-return { show: onShow, canLeave: (silent) => { if (!silent) saver.flush(); return true; }, atHome: () => S.view !== "edit" };
+return { show: onShow, canLeave: (silent) => { if (!silent) saver.flush(); return true; }, atHome: () => S.view !== "edit",
+  // 測試用：目前表單裡 AI 補齊／潤飾看得到的欄位 [key, 標籤]
+  aiFields: () => { const f = $("#doc-body .itemform > .form") || $("#doc-body > .form"); return f ? AITools.fieldsOf(f).map((x) => [x.key, x.label]) : []; } };
 })();

@@ -207,5 +207,26 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(g.state.get("plans"), {})
 
 
+class SchoolSampleTests(unittest.TestCase):
+    """星見學園的範例：週末教室不開、千鶴休息日去海濱公園。"""
+
+    def test_weekend_in_school(self):
+        scen = load_scenario(_paths.DATA, f"{_paths.WORLD_SCHOOL}.青春三年戀愛物語")
+        cal = scen.calendar
+        st = new_state(scen)
+        start = st["time"]["day"]
+        self.assertEqual(cal.weekday(start), "週一")
+        self.assertEqual(cal.holiday(start)["name"], "開學典禮")
+        sat = start + 5
+        self.assertTrue(cal.is_rest(sat))
+        slot = scen.time_slots.index("白天")
+        self.assertEqual(scheduled_location(scen, st, "白川詩織", start, slot), "教室")
+        self.assertEqual(scheduled_location(scen, st, "葉山千鶴", start, slot), "星見商店街")
+        self.assertEqual(scheduled_location(scen, st, "葉山千鶴", sat, slot), "海濱公園")
+        self.assertNotEqual(scheduled_location(scen, st, "白川詩織", sat, slot), "教室")   # 週末教室不開
+        self.assertIn("白川詩織", plans.due(scen, st))          # 學生開了 schedule.ai
+        self.assertNotIn("葉山千鶴", plans.due(scen, st))
+
+
 if __name__ == "__main__":
     unittest.main()

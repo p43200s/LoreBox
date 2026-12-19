@@ -826,7 +826,13 @@ class WebUITests(unittest.TestCase):
         for tab in tabs:
             p.click(f'#scr-workshop #tabs [data-tab="{tab}"]')
             p.wait(f"document.querySelector('#scr-workshop #tabs [data-tab=\"{tab}\"]').classList.contains('active') && !document.querySelector('#scr-workshop #editor').hidden", 10)
-            keys = p.js("[...document.querySelectorAll('#scr-workshop #tree .litem')].map(b => b.dataset.key)") or [None]
+            if tab in ("items", "moves", "enemies", "actions", "events", "keywords", "quests"):   # 0.14.1：清單也在左側欄
+                p.wait(f"document.querySelector('#scr-workshop #doc-path').textContent.endsWith('{tab}.json')"
+                       " && !!document.querySelector('#scr-workshop #tree .lpanel.items')", 10)
+                self.assertFalse(p.js("document.querySelector('#scr-workshop #side').hidden"))
+            if tab == "calendar":   # 季節和規則同一個檔案，等表單換掉再截圖；0.14.1 新增「星期與假日」
+                p.wait("document.querySelector('#scr-workshop #editor').textContent.includes('星期與假日')", 10)
+            keys = p.js("[...document.querySelectorAll('#scr-workshop #tree .litem[data-key]')].map(b => b.dataset.key)") or [None]
             for k in keys:
                 with self.subTest(tab=tab, node=k):
                     if k:
@@ -882,6 +888,14 @@ class WebUITests(unittest.TestCase):
         p.wait(f"{w}.querySelector('#ai-note').textContent.includes('模型')", 10)   # 離線：模型尚未就緒
         self.assertTrue(p.js(f"{w}.querySelector('#ai-apply').disabled"))
         p.click("#scr-workshop #ai-close")
+        # 0.14.1：AI 補齊／潤飾也看得到表格裡的文字格子（季節說明、陣營說明），名稱與 ID 不交給 AI
+        p.click('#scr-workshop #tabs [data-tab="factions"]')
+        p.wait(f"{w}.querySelector('#doc-body .field[data-fp=\"factions\"] td[data-fp$=\".desc\"]')", 10)
+        keys = [k for k, _ in p.js("Workshop.aiFields()")]
+        self.assertTrue(any(k.startswith("factions.") and k.endswith(".desc") for k in keys), keys)
+        self.assertFalse(any(k.endswith(".name") or k.endswith(".id") for k in keys), keys)
+        label = next(lb for k, lb in p.js("Workshop.aiFields()") if k.endswith(".desc"))
+        self.assertIn("・", label)
         # 條件產生器：事件的條件
         p.click('#scr-workshop #tabs [data-tab="events"]')
         p.wait(f"{w}.querySelector('.litem')", 10)
@@ -899,6 +913,51 @@ class WebUITests(unittest.TestCase):
         p.click('#scr-workshop .itemform .field[data-fp="when"] .cond-btn')
         p.wait(f"{w}.querySelector('#dlg-cond').open && !{w}.querySelector('#cond-unknown').hidden", 5)
         p.click("#scr-workshop #cond-close")
+        self.no_errors(p)
+
+    def test_6d_workshop_week_schedule(self):
+        """0.14.1：星期與假日、休息日行程、AI 排行程、地點開放條件的表單（複製星見學園來看）。"""
+        wid = "UI測試世界星期"
+        wdir = _paths.DATA / "worlds" / wid
+        shutil.rmtree(wdir, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, wdir, True)
+        w = "document.querySelector('#scr-workshop')"
+        p = self.ws_home()
+        p.click("#scr-workshop #btn-new-world")
+        p.wait(f"{w}.querySelector('#dlg-new').open")
+        p.set_value("#scr-workshop #new-name", wid)
+        p.set_value("#scr-workshop #new-from", "星見學園", "change")
+        p.click("#scr-workshop #new-ok")
+        p.wait(f"{w}.querySelector('#world-title').textContent === '{wid}' && !{w}.querySelector('#frame').hidden && {w}.querySelector('#doc-path').textContent.endsWith('world.json')", 15)
+        p.click('#scr-workshop #tabs [data-tab="calendar"]')
+        p.wait(f"{w}.querySelector('#editor').textContent.includes('星期與假日') && {w}.querySelector('tr[data-fp^=\"calendar.week.\"]')", 10)
+        self.assertEqual(p.js(f"{w}.querySelectorAll('tr[data-fp^=\"calendar.week.\"]').length"), 7)
+        self.assertEqual(p.js(f"{w}.querySelectorAll('tr[data-fp^=\"calendar.holidays.\"]').length"), 6)
+        self.assertEqual(p.js(f"{w}.querySelector('[data-fp=\"calendar.week_start\"] select').value"), "0")
+        p.js(f"{w}.querySelector('tr[data-fp^=\"calendar.week.\"]').scrollIntoView()")
+        p.screenshot(SHOTS / "06_workshop_week.png")
+        # 人物：平日行程、休息日行程、AI 排行程
+        p.click('#scr-workshop #tabs [data-tab="characters"]')
+        p.wait(f"{w}.querySelector('#tree [data-path=\"chr_葉山千鶴.json\"]')", 10)
+        p.click('#scr-workshop #tree [data-path="chr_葉山千鶴.json"]')
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('chr_葉山千鶴.json') && {w}.querySelector('tr[data-fp^=\"schedule.rest.\"]')", 10)
+        self.assertEqual(p.js(f"[...{w}.querySelectorAll('tr[data-fp^=\"schedule.rest.\"]')].map(r => r.dataset.fp).sort().join()"),
+                         "schedule.rest.default,schedule.rest.午後,schedule.rest.白天,schedule.rest.黃昏")
+        self.assertFalse(p.js(f"[...{w}.querySelectorAll('tr[data-fp^=\"schedule.\"]')].some(r => /^schedule\\.(rest|ai)$/.test(r.dataset.fp))"))
+        p.js(f"{w}.querySelector('tr[data-fp^=\"schedule.rest.\"]').scrollIntoView()")
+        p.screenshot(SHOTS / "06_workshop_rest_schedule.png")
+        # 改平日行程的一格，休息日行程與 ai 不能被吃掉
+        p.click('#scr-workshop #tree [data-path="chr_白川詩織.json"]')
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('chr_白川詩織.json') && {w}.querySelector('[data-fp=\"schedule.ai\"] select')", 10)
+        self.assertEqual(p.js(f"{w}.querySelector('[data-fp=\"schedule.ai\"] select').value"), "true")
+        self.no_errors(p)
+        # 地點：開放條件有「條件…」按鈕
+        p.click('#scr-workshop #tabs [data-tab="locations"]')
+        p.wait(f"{w}.querySelector('#tree [data-path=\"loc_教室.json\"]')", 10)
+        p.click('#scr-workshop #tree [data-path="loc_教室.json"]')
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('loc_教室.json') && {w}.querySelector('[data-fp=\"open\"] input')", 10)
+        self.assertEqual(p.js(f"{w}.querySelector('[data-fp=\"open\"] input').value"), "not time.rest")
+        self.assertTrue(p.js(f"!!{w}.querySelector('[data-fp=\"open\"] .cond-btn')"))
         self.no_errors(p)
 
     def test_6c_workshop_refs(self):
@@ -942,8 +1001,8 @@ class WebUITests(unittest.TestCase):
         self.assertEqual([e["to"] for e in village["exits"]], ["北門哨站"])   # 指向北門哨站的出口原本就有：只留一個
         # 0.11.1：物品改名稱時固定原本的 ID；「改 ID」一起改用到它的地方（0.14.0：物品改成清單面板）
         p.click('#scr-workshop #tabs [data-tab="items"]')
-        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('items.json') && {w}.querySelector('.listedit .litem')", 10)
-        p.js(f"[...{w}.querySelectorAll('.listedit .litem')].find(b => b.querySelector('.lname').textContent === '治療藥水').click()")
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('items.json') && {w}.querySelector('.lpanel.items .litem')", 10)
+        p.js(f"[...{w}.querySelectorAll('.lpanel.items .litem')].find(b => b.querySelector('.lname').textContent === '治療藥水').click()")
         p.wait(f"{w}.querySelector('.itemform input[name=\"name\"]')?.value === '治療藥水'", 5)
         p.set_value('#scr-workshop .itemform input[name="name"]', "紅色藥水")
         self.assertEqual(p.js(f"{w}.querySelector('.itemform input[name=\"id\"]').value"), "治療藥水")
@@ -956,7 +1015,7 @@ class WebUITests(unittest.TestCase):
                 self.fail("等待自動存檔逾時：物品改名")
             time.sleep(0.1)
         self.assertEqual(item(lambda x: x.get("name") == "紅色藥水").get("id"), "治療藥水")
-        p.click('#scr-workshop .listedit [data-op="rename"]')
+        p.click('#scr-workshop .lpanel.items [data-op="rename"]')
         p.wait(f"{w}.querySelector('#dlg-refs').open", 5)
         p.set_value("#scr-workshop #refs-new", "紅色藥水")
         p.wait(f"{w}.querySelectorAll('#refs-list li').length >= 2 && !{w}.querySelector('#refs-ok').disabled", 10)
@@ -1209,29 +1268,29 @@ class WebUITests(unittest.TestCase):
         def file_json(name):
             return json.loads(appinfo.read_text(wdir / name))
         p.click('#scr-workshop #tabs [data-tab="items"]')
-        p.wait(f"{w}.querySelector('.listedit .litem') && {w}.querySelector('.itemform [data-fp=\"desc\"] textarea')", 10)
+        p.wait(f"{w}.querySelector('.lpanel.items .litem') && {w}.querySelector('.itemform [data-fp=\"desc\"] textarea')", 10)
         n_items = len(file_json("items.json"))
         p.set_value('#scr-workshop .itemform [data-fp="desc"] textarea', "清單裡改的描述")
         wait_file(lambda: file_json("items.json")[0]["desc"] == "清單裡改的描述", "物品描述")
-        p.wait(f"{w}.querySelector('.listedit .litem.active .lbrief').textContent.includes('清單裡改的描述')", 5)
-        p.click('#scr-workshop .listedit [data-op="add"]')
-        p.click('#scr-workshop .listedit [data-op="add"]')
+        p.wait(f"{w}.querySelector('.lpanel.items .litem.active .lbrief').textContent.includes('清單裡改的描述')", 5)
+        p.click('#scr-workshop .lpanel.items [data-op="add"]')
+        p.click('#scr-workshop .lpanel.items [data-op="add"]')
         wait_file(lambda: [x["name"] for x in file_json("items.json")[n_items:]] == ["新物品", "新物品2"], "新增物品")
         p.screenshot(SHOTS / "11_items.png")
         # 0.12.0：刪除物品先問怎麼處理用到它的地方，按「刪除」才從清單拿掉
-        p.click('#scr-workshop .listedit [data-op="del"]')
+        p.click('#scr-workshop .lpanel.items [data-op="del"]')
         p.wait(f"{w}.querySelector('#dlg-refs').open && {w}.querySelector('#refs-summary').textContent", 10)
         self.assertIn("物品", p.js(f"{w}.querySelector('#refs-title').textContent"))
         p.click("#scr-workshop #refs-ok")
         p.wait(f"!{w}.querySelector('#dlg-refs').open", 10)
         wait_file(lambda: [x["name"] for x in file_json("items.json")[n_items:]] == ["新物品"], "刪除物品")
-        p.wait(f"{w}.querySelector('.listedit .litem')", 10)
+        p.wait(f"{w}.querySelector('.lpanel.items .litem')", 10)
         p.click('#scr-workshop #tabs [data-tab="keywords"]')
-        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('keywords.json') && {w}.querySelector('.listedit .litem')", 10)
+        p.wait(f"{w}.querySelector('#doc-path').textContent.endsWith('keywords.json') && {w}.querySelector('.lpanel.items .litem')", 10)
         kw = file_json("keywords.json")
         i = next(k for k, e in enumerate(kw) if e.get("type") == "secret")
-        p.js(f"{w}.querySelector('.listedit .litem[data-i=\"{i}\"]').click()")   # 可能捲在清單外：用程式點
-        p.wait(f"{w}.querySelector('.listedit .litem.active')?.dataset.i === '{i}' && {w}.querySelector('.itemform [data-fp=\"reveal.keys\"]')", 5)
+        p.js(f"{w}.querySelector('.lpanel.items .litem[data-i=\"{i}\"]').click()")   # 可能捲在清單外：用程式點
+        p.wait(f"{w}.querySelector('.lpanel.items .litem.active')?.dataset.i === '{i}' && {w}.querySelector('.itemform [data-fp=\"reveal.keys\"]')", 5)
         p.screenshot(SHOTS / "11_keyword_more.png")
         p.set_value('#scr-workshop .itemform [data-fp="keys"] input', "甲, 乙")
         wait_file(lambda: file_json("keywords.json")[i]["keys"] == ["甲", "乙"], "關鍵字")
