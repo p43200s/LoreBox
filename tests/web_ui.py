@@ -320,9 +320,15 @@ class WebUITests(unittest.TestCase):
         p.click("#scr-game #btn-relgraph")
         p.wait(f"{g}.querySelector('#dlg-relgraph').open && {g}.querySelectorAll('#relgraph-box .rg-node').length > 1", 10)
         n_all = p.js(f"{g}.querySelectorAll('#relgraph-box .rg-node').length")
-        p.js(f"{g}.querySelector('#relgraph-box .rg-node:not(.player)').dispatchEvent(new MouseEvent('click'))")
+        # 0.14.1：對話框打開時 ⓘ 的說明不會自己攤開（以前自動聚焦到 ⓘ 就顯示）
+        self.assertFalse(p.js("!!document.querySelector('.lb-tip:not([hidden])')"))
+        p.js(f"{g}.querySelector('#relgraph-box .rg-node:not(.player)').dispatchEvent(new MouseEvent('click', {{bubbles: true}}))")
         self.assertTrue(p.js(f"{g}.querySelector('#relgraph-info').textContent.length > 0"))
+        # 0.14.1：點人物在旁邊開浮動框，一條關係一行
+        p.wait(f"!!{g}.querySelector('#dlg-relgraph .rg-pop:not([hidden])') && {g}.querySelectorAll('#dlg-relgraph .rg-pop-row').length > 0", 5)
         p.screenshot(SHOTS / "05_game_relgraph.png")
+        p.js(f"{g}.querySelector('#relgraph-box').dispatchEvent(new MouseEvent('click', {{bubbles: true}}))")
+        self.assertTrue(p.js(f"{g}.querySelector('#dlg-relgraph .rg-pop').hidden"))   # 點旁邊就關
         p.click("#scr-game #relgraph-here")
         p.wait(f"{g}.querySelectorAll('#relgraph-box .rg-node').length <= {n_all}", 5)
         p.js(f"{g}.querySelector('#dlg-relgraph').close()")

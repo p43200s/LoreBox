@@ -168,8 +168,12 @@ function openMenu(ref, anchor) {
     }
     if (ref.startsWith("absent:")) {
       const queued = view.summons.some((q) => q.id === cid);
-      item(sysItems, queued ? "取消安排出場" : "安排出場…", "extra", "讓這個人物在下一回合來到你身邊（巧遇、救援、偷襲……），不占回合",
-        busy || !!view.ending, () => { closeMenu(); queued ? cancelSummon(cid) : openSummon(cid); });
+      // 人物卡不允許安排出場時照樣列出但停用，並寫出原因（0.14.1：和右欄未登場角色一致）
+      const block = !queued && view.npcs.find((n) => n.id === cid)?.summon_block;
+      item(sysItems, queued ? "取消安排出場" : "安排出場…", "extra",
+        block ? `不能安排出場：${block}` : "讓這個人物在下一回合來到你身邊（巧遇、救援、偷襲……），不占回合",
+        busy || !!view.ending || !!block, () => { closeMenu(); queued ? cancelSummon(cid) : openSummon(cid); });
+      if (block) sysItems.push(el("div", "pop-desc", block));
     }
     if (cid) item(sysItems, "詳細資訊…", "extra", "看描述、陣營、數值與關係，也可以修改（不花時間）", false, () => { closeMenu(); openCard(cid); });
     if (!turnItems.length && !offers.length) pop.append(el("div", "pop-desc", "現在沒有能做的事"));
@@ -549,8 +553,36 @@ async function openRelGraph() {
   openDialog("dlg-relgraph");
 }
 
+// 點人物或線：在旁邊開一個浮動框，一條關係一行（0.14.1；以前全擠在標題列右上角的一行字裡）
+function relPop(anchor, title, sub, rows) {
+  const dlg = $("#dlg-relgraph");
+  let pop = dlg.querySelector(".rg-pop");
+  if (!pop) {
+    pop = el("div", "rg-pop");
+    pop.addEventListener("click", (e) => e.stopPropagation());
+    dlg.append(pop);
+    dlg.addEventListener("click", () => { pop.hidden = true; });
+    dlg.addEventListener("close", () => { pop.hidden = true; });
+  }
+  const head = el("div", "rg-pop-title", title);
+  if (sub) head.append(el("small", null, "　" + sub));
+  const list = el("div", "rg-pop-list");
+  for (const r of rows.length ? rows : [{ text: "（沒有記錄的關係）" }]) {
+    const line = el("div", "rg-pop-row" + (r.k ? " rg-" + r.k : ""));
+    if (r.who) line.append(el("b", null, r.who + "："));
+    line.append(r.text);
+    if (r.stance) line.append(el("span", "rg-stance", r.stance));
+    list.append(line);
+  }
+  pop.replaceChildren(head, list);
+  pop.hidden = false;
+  LB.place(pop, anchor);
+}
+
 function drawRelGraph() {
   const g = relGraph;
+  const old = $("#dlg-relgraph .rg-pop");
+  if (old) old.hidden = true;
   const onlyHere = $("#relgraph-here").checked;
   const nodes = g.nodes.filter((n) => n.player || !onlyHere || n.present).filter((n) => n.player || !n.minor || n.present);
   const ids = new Set(nodes.map((n) => n.id));
@@ -591,7 +623,12 @@ function drawRelGraph() {
     const text = list.map((e) => `${name(e.from)} → ${name(e.to)}：${e.text || "（沒有特別的關係）"}・${e.stance}${e.conflicted ? "（立場矛盾）" : ""}`).join("；");
     line.append(mk("title", {}));
     line.firstChild.textContent = text;
-    line.addEventListener("click", () => { info.textContent = text; });
+    line.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      relPop(line, list.map((e) => name(e.from)).concat(name(list[0].to)).filter((x, i, a) => a.indexOf(x) === i).join(" ⇄ "), "",
+        list.map((e) => ({ who: `${name(e.from)} → ${name(e.to)}`, text: e.text || "（沒有特別的關係）",
+          stance: e.stance + (e.conflicted ? "・立場矛盾" : ""), k: e.stance === "敵對" ? "bad" : e.stance === "盟友" ? "good" : "" })));
+    });
     svg.append(line);
   }
   for (const n of nodes) {
@@ -601,11 +638,12 @@ function drawRelGraph() {
     const t = mk("text", { y: n.player ? 40 : 34, "text-anchor": "middle" });
     t.textContent = n.name;
     grp.append(t);
-    grp.addEventListener("click", () => {
-      const lines = g.edges.filter((e) => e.from === n.id || e.to === n.id)
-        .map((e) => `${name(e.from)} → ${name(e.to)}：${e.text || e.stance}`);
-      info.textContent = `${n.name}${n.factions.length ? `（${n.factions.map((f) => f.name).join("、")}）` : ""}${n.present ? "" : "・不在場"}`
-        + (lines.length ? "　" + lines.join("；") : "　（沒有記錄的關係）");
+    grp.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const rows = g.edges.filter((e) => e.from === n.id || e.to === n.id)
+        .map((e) => ({ who: `${name(e.from)} → ${name(e.to)}`, text: e.text || "（沒有特別的關係）",
+          stance: e.stance + (e.conflicted ? "・立場矛盾" : ""), k: e.stance === "敵對" ? "bad" : e.stance === "盟友" ? "good" : "" }));
+      relPop(grp, n.name, [n.factions.map((f) => f.name).join("、"), n.present ? "" : "不在場"].filter(Boolean).join("・"), rows);
     });
     svg.append(grp);
   }
@@ -1324,8 +1362,11 @@ function renderSide() {
     const name = refNode("span", n.ref, n.name);
     name.title = n.brief || "";
     row.append(name, el("small", null, n.minor ? "配角" : ""));
-    if (n.summon_block && !n.summoned) {   // 人物卡不允許：不給按鈕，滑過顯示原因
+    if (n.summon_block && !n.summoned) {   // 人物卡不允許：不給按鈕，改寫「不能安排」，滑過顯示原因
       row.title = n.summon_block;
+      const no = el("small", "pool-no", "不能安排");
+      no.title = n.summon_block;
+      row.append(no);
       return row;
     }
     const btn = el("button", "mini", n.summoned ? "已安排 ✕" : "安排出場");

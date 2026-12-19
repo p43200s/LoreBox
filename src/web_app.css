@@ -368,6 +368,7 @@ body[data-nav="overlay"] #mainnav .spacer { flex: none; height: 6px; }
 #scr-game .pool-row { display: flex; align-items: center; gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--soft); font-size: 13px; }
 #scr-game .pool-row > span { flex: 1; }
 #scr-game .pool-row.queued > span { color: var(--accent); font-weight: bold; }
+#scr-game .pool-row .pool-no { color: var(--muted); cursor: help; }
 #scr-game #pool { margin-top: 4px; }
 #scr-game .pre { white-space: pre-wrap; font-size: 13px; }
 /* 記憶面板的五段（0.13.1）：同一種小標題、字級與條列 */
@@ -733,6 +734,15 @@ button[data-ico]::before { content: attr(data-ico); margin-right: .3em; opacity:
   background: var(--panel); font-size: 12px; line-height: 1.6; box-shadow: 0 4px 16px var(--backdrop); pointer-events: none; }
 #scr-game .rel-tip .rsec + .rsec { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 #scr-game .rel-tip .rlabel { font-weight: bold; color: var(--accent); }
+/* 關係圖：點人物或線的浮動框（0.14.1） */
+#scr-game .rg-pop { position: fixed; z-index: 30; width: max-content; max-width: 340px; padding: 8px 12px; border: 1px solid var(--accent);
+  border-radius: 6px; background: var(--panel); font-size: 13px; line-height: 1.6; box-shadow: 0 4px 16px var(--backdrop); }
+#scr-game .rg-pop-title { font-weight: bold; color: var(--accent); margin-bottom: 4px; }
+#scr-game .rg-pop-title small { color: var(--muted); font-weight: normal; }
+#scr-game .rg-pop-row { padding: 3px 0 3px 8px; border-left: 3px solid var(--line); margin: 2px 0; }
+#scr-game .rg-pop-row.rg-good { border-left-color: var(--good); }
+#scr-game .rg-pop-row.rg-bad { border-left-color: var(--bad); }
+#scr-game .rg-pop-row .rg-stance { margin-left: 6px; color: var(--muted); font-size: 12px; }
 
 /* 時段天色 */
 #scr-game .slots.sky i { opacity: .55; }

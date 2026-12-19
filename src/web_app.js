@@ -157,7 +157,8 @@ const LB = (() => {
     head.append(b);
   }
 
-  // 「ⓘ」說明：滑鼠移上去（或鍵盤聚焦）時顯示；點一下（觸控螢幕）固定顯示，再點一次或點旁邊就關閉。
+  // 「ⓘ」說明：滑鼠移上去時顯示；點一下（觸控螢幕）或按 Enter／空白鍵固定顯示，再點一次或點旁邊就關閉。
+  // 聚焦時不自動顯示（0.14.1）：對話框打開時會自動聚焦第一個可聚焦的東西，常常就是標題旁的 ⓘ，說明就整段攤開了。
   // 提示框放在最上層的對話框裡（否則會被對話框蓋住）。
   let tip = null, pinned = null;
   const hideTip = () => { if (tip) tip.hidden = true; };
@@ -183,7 +184,6 @@ const LB = (() => {
       if (pinned === s && tip && !tip.hidden) { pinned = null; hideTip(); } else { pinned = s; show(); }
     };
     s.addEventListener("mouseenter", show);
-    s.addEventListener("focus", show);
     s.addEventListener("mouseleave", hide);
     s.addEventListener("blur", () => { if (pinned === s) pinned = null; hideTip(); });
     s.addEventListener("click", toggle);
